@@ -23,6 +23,7 @@ from ..datamodels import hispec_config
 from ..driver.logging import quiet_pipeline_logging
 from ..primitives.utils.ccf import doppler_paint_lanczos
 from ..primitives.utils.ccf.ccf_utils import prepare_template_for_doppler_paint
+from ..primitives.utils.sky import get_sky_spectrum
 from ..utils.spectral_template_utils import get_spectral_template_path, load_template_from_path
 from ..utils.line_mask_utils import (
     CCFOPT_SINGLE_LINE_STELLAR_RV_KW,
@@ -59,42 +60,30 @@ def apply_tellurics(wavelength: Quantity, flux: Quantity) -> Quantity:
 
 
 def add_sky_background(
-    wavelength: Quantity | None = None,
-    flux: Quantity | None = None,
+    wavelength: Quantity,
+    flux: Quantity,
     sky_filename: str = 'mk_skybg_zm_1.0_1.0_ph.dat',
 ) -> tuple[Quantity, Quantity]:
     """
-    Add the sky background to a spectrum, or return the sky alone.
+    Adds the sky background to a spectrum.
 
     Apply it AFTER tellurics but BEFORE throughput.
 
     Parameters
     ----------
-    wavelength, flux : Quantity or None
+    wavelength, flux : Quantity
         Spectrum to add the sky to. The sky is interpolated onto wavelength and converted to the
-        unit of flux. If None, the sky spectrum itself is returned, upsampled to R >= 3e5.
+        unit of flux.
     sky_filename : str
         Sky background file in the atmosphere data directory.
 
     Returns
     -------
     wavelength, flux : Quantity
+        The input wavelength grid and the flux with the sky added.
     """
-    if sky_filename is None:
-        raise ValueError("Sky background filename must be provided.")
-
-    from . import e2e_support
-    from ..utils.spectral_template_utils import get_skybackground_path, load_sky_spectrum
-
-    sky_template_path = get_skybackground_path(sky_filename, base_dir=e2e_support.atmosphere_data_dir())
-    sky_wl, sky_flux = load_sky_spectrum(sky_template_path)
-
-    if wavelength is None:
-        return _upsample_spectrum(sky_wl, sky_flux, desired_sampling_resolution=3e5)
-
-    sky_flux = sky_flux.to(flux.unit)
-    sky_flux_interp = np.interp(wavelength.value, sky_wl.value, sky_flux.value) * sky_flux.unit
-    return wavelength, flux + sky_flux_interp
+    _, sky_flux = get_sky_spectrum(wavelength, sky_filename=sky_filename)
+    return wavelength, flux + sky_flux.to(flux.unit)
 
 
 @dataclass

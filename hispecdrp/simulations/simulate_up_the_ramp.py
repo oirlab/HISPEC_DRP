@@ -34,6 +34,7 @@ from . import e2e_support
 from .utr import create_ramp
 from ..calibrations.run_caldb import get_master_calibrations
 from .simulate_rate_map import DEFAULT_RATE_MAP_FILENAME, SimulateRateMap, Simulator
+from ..primitives.utils.sky import get_sky_spectrum
 from .simulate_spectra import add_sky_background
 from .throughput import apply_throughput_total
 
@@ -2212,7 +2213,7 @@ def create_ramp_and_calibrations(
                     )
                 else:
                     # Sky-only fiber
-                    sky_wl, sky_flux = add_sky_background(sky_filename=sky_filename)
+                    sky_wl, sky_flux = get_sky_spectrum(sky_filename=sky_filename)
                     srm.fibers[f] = {
                         "wavelength": sky_wl,
                         "flux": sky_flux,
