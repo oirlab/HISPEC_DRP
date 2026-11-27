@@ -1,7 +1,8 @@
 import importlib.resources
 import logging
 
-from astropy.units import Hz
+import astropy.units as u
+from astropy.units import Hz, Quantity
 from .base_model import DataModel
 from .meta_data import read_meta_schema
 from .utils import echelle_order_list
@@ -20,6 +21,9 @@ class HISPECConfig:
     instrument_name : ClassVar[str] = 'HISPEC'
     instrument_aliases : ClassVar[dict[str, str]] = {'BSPEC': 'HB', 'RSPEC': 'HR'}
     num_fibers : ClassVar[int] = 3
+
+    # Effective diameter of the Keck primary mirror.
+    telescope_primary_diameter : ClassVar[Quantity] = 9.96 * u.m
 
     # (ny, nx) of the detector plane. Read by DataModel.default_detector_size
     # (the base implementation just returns config.DETECTOR_SIZE) to resolve
