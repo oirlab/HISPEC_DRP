@@ -2,10 +2,11 @@ import importlib.resources
 import logging
 
 import astropy.units as u
-from astropy.units import Hz, Quantity
+from astropy.units import Quantity
 from .base_model import DataModel
 from .meta_data import read_meta_schema
 from .utils import echelle_order_list
+import numpy as np
 
 import scipy.constants
 from typing import ClassVar
@@ -22,9 +23,12 @@ class HISPECConfig:
     instrument_aliases : ClassVar[dict[str, str]] = {'BSPEC': 'HB', 'RSPEC': 'HR'}
     num_fibers : ClassVar[int] = 3
 
-    # Effective diameter of the Keck primary mirror.
+    # Effective diameter of the Keck primary mirror (for spatial resolution).
     telescope_primary_diameter : ClassVar[Quantity] = 9.96 * u.m
 
+    # Effective area of the Keck primary mirror, after obscuration (D~9.84 m).
+    telescope_primary_area : ClassVar[Quantity] = 76.0 * u.m**2
+    
     # (ny, nx) of the detector plane. Read by DataModel.default_detector_size
     # (the base implementation just returns config.DETECTOR_SIZE) to resolve
     # the DETECTOR_SIZE_Y/DETECTOR_SIZE_X symbols in an IMAGE_HDU `shape=`
