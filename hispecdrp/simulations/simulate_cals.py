@@ -7,11 +7,13 @@ in the calibration store at ``KOA_CALIBRATION_CACHE`` unless ``register=False``.
 
 `make_hispec_cals` makes the calibrations for BSPEC and RSPEC in dependency order:
 
-1. Detector cals (`make_stage0_cals` defaults at full detector size, reference pixels flagged in the DQ).
+1. Detector cals (`make_stage0_cals` defaults at full detector size, reference pixels flagged in the DQ),
+   with a straight-line nonlinearity cal, since the simulated reads are linear.
 2. ZEMAX wavelength solution from the HDF model (``zemax_wavesol``), the initial wavesol of the
    fiberflat pipeline.
 3. Trace positions, trace profiles and fiberflat from simulated fiberflat rate maps.
 4. LFC wavesol and LSF from one noiseless simulated LFC rate map, extracted with the cals above.
+5. HCL wavesol from one noiseless simulated HCL rate map, extracted with the cals above.
 
 Every input frame is noiseless, and each cal is made from one frame, except the fiberflat cals,
 which need one frame per illuminated fiber. Nothing is coadded.
@@ -29,10 +31,10 @@ import numpy as np
 
 from .. import datamodels
 from ..calibrations import HISPECCalibrationStore
-from ..pipelines import ProcessFiberflatsPipeline, ProcessLFCPipeline, Stage1Pipeline
+from ..pipelines import ProcessFiberflatsPipeline, ProcessHCLPipeline, ProcessLFCPipeline, Stage1Pipeline
 from ..primitives.blaze_correction.blaze_correction_primitive import lamp_spectrum_shape
 from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
-from ..primitives.line_fitting.fit_uranium_lines_primitive import LINELIST_DIR, _read_linelist
+from ..primitives.line_fitting.fit_hcl_lines_primitive import LINELIST_DIR, _read_linelist
 from ..primitives.wavesol.gascell_utils import read_gascell_fts
 from .simulate_rate_map import SimulateRateMap
 
@@ -48,6 +50,7 @@ __all__ = [
     "make_lfc_cals",
     "make_stage0_cals",
     "make_hcl_L0",
+    "make_hcl_cals",
     "make_zemax_wavesol",
     "normalize_whitelight",
 ]
@@ -413,7 +416,7 @@ def make_lfc_L0(
     """
     SPEC = spectrograph[0].upper()
     lfc_params = datamodels.HISPECConfig.lfc_params[f'LFC-{SPEC}']
-    lfc_wavelengths = gen_lfc_modes(
+    lfc_wavelengths, _, _ = gen_lfc_modes(
         nu0=lfc_params['nu0'],
         delta_nu=lfc_params['delta_nu'],
         wave_min=0.96,
@@ -482,7 +485,7 @@ def make_hcl_L0(
     Simulates a noiseless rate map of the uranium hollow cathode lamp (HCL) in the fibers do_fibers and returns it.
 
     The lines are the vacuum wavelengths and relative photon fluxes of ``HCL_lines_nir.txt``, the
-    same list :class:`~hispecdrp.primitives.line_fitting.fit_uranium_lines_primitive.FitUraniumLinesPrimitive`
+    same list :class:`~hispecdrp.primitives.line_fitting.fit_hcl_lines_primitive.FitHCLLinesPrimitive`
     fits. Each line is rendered as an unresolved line with a photon rate equal to its relative flux,
     in ph/s. By default all three fibers are lit.
     """
@@ -517,6 +520,21 @@ def make_hcl_L0(
     for fiber in range(1, model.num_fibers + 1):
         setattr(model.meta, f'object_fiber{fiber}', 'HCL' if fiber in do_fibers else 'BLOCKED')
     return model
+
+
+def make_hcl_cals(hcl_L0, register: bool = True) -> dict:
+    """
+    Runs Stage1Pipeline and then ProcessHCLPipeline with default settings on the HCL L0 (a model or
+    path) and returns the HCL wavelength solution cal.
+
+    The lit fibers form one fiber group with one wavesol. Returns ``{'hcl_wavesol': path}`` of
+    the registered cal, or ``{'hcl_wavesol': model}`` if register is False.
+    """
+    models_L1 = Stage1Pipeline.call([datamodels.open(hcl_L0)], save_result=False)
+    result = ProcessHCLPipeline.call(models_L1, primitives={'register_wave_cal': {'run': False}}, save_result=False)
+    (wavesol,) = result['wavesol']
+    wavesol.meta.origin = 'KECK'
+    return {'hcl_wavesol': _register(wavesol, register)}
 
 
 #################
@@ -573,8 +591,8 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
 def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
     """Build and register all shared calibrations; L0/L1 inputs are saved under output_dir.
 
-    For BSPEC and RSPEC: the detector cals, the simulated wavesol, the fiberflat cals and the LFC wavesol
-    and LSF. Returns ``{spectrograph: {name: path}}``.
+    For BSPEC and RSPEC: the detector cals, the simulated wavesol, the fiberflat cals, the LFC wavesol
+    and LSF, and the HCL wavesol. Returns ``{spectrograph: {name: path}}``.
     """
     os.makedirs(output_dir, exist_ok=True)
     paths = {}
@@ -582,6 +600,7 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
         out = paths[spectrograph] = {}
         out.update(make_stage0_cals(
             shape=SHAPE,
+            nonlin_coeffs=np.array([1.0, 0.0]),  # A straight line: the reads are linear.
             dq=make_dq_array_refchan(),
             meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
         ))
@@ -596,4 +615,9 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
         out['lfc_L0'] = lfc_model_L0._filepath
         out.update(make_lfc_cals(lfc_model_L0))
         del lfc_model_L0
+        hcl_model_L0 = make_hcl_L0(spectrograph)
+        hcl_model_L0.save(output_dir=output_dir, suffix='HCL')
+        out['hcl_L0'] = hcl_model_L0._filepath
+        out.update(make_hcl_cals(hcl_model_L0))
+        del hcl_model_L0
     return paths

@@ -42,9 +42,9 @@ class FitLFCLinesPrimitive(BasePrimitive):
     do_fibers : Sequence[int] | None
         Which fiber(s) to fit. If None, fit all available fibers.
     lfc_nu0 : float
-        The central frequency (pump line) of the LFC in GHz.
+        The central frequency (pump line) of the LFC in Hz.
     lfc_delta_nu : float
-        The frequency spacing of the LFC modes in GHz.
+        The frequency spacing of the LFC modes in Hz.
     line_source : str
         The source of the lines to fit. Options:
         - 'peaks' : Use only the lines found by `find_emission_lines`.
@@ -573,9 +573,9 @@ def gen_lfc_modes(
     Parameters
     ----------
     nu0 : float
-        The central frequency (pump line) of the LFC in GHz.
+        The central frequency (pump line) of the LFC in Hz.
     delta_nu : float
-        The frequency spacing of the LFC modes in GHz.
+        The frequency spacing of the LFC modes in Hz.
     wave_min : float
         The minimum wavelength of the LFC modes in microns.
     wave_max : float
@@ -586,7 +586,7 @@ def gen_lfc_modes(
     waves : np.ndarray
         The wavelengths of the LFC modes in microns.
     nus : np.ndarray
-        The frequencies of the LFC modes in GHz.
+        The frequencies of the LFC modes in Hz.
     integers : np.ndarray
         The integer indices of the LFC modes.
     """
@@ -611,9 +611,9 @@ def _gen_lfc_modes(
     Parameters
     ----------
     nu0 : float
-        The central frequency (pump line) of the LFC in GHz.
+        The central frequency (pump line) of the LFC in Hz.
     delta_nu : float
-        The frequency spacing of the LFC modes in GHz.
+        The frequency spacing of the LFC modes in Hz.
     integers : np.ndarray
         An array of integer indices representing the mode numbers.
 
@@ -622,7 +622,7 @@ def _gen_lfc_modes(
     waves : np.ndarray
         The wavelengths of the LFC modes in microns.
     nus : np.ndarray
-        The frequencies of the LFC modes in GHz.
+        The frequencies of the LFC modes in Hz.
     """
     nus = integers * delta_nu + nu0
     waves = scipy.constants.c / nus * 1E6
@@ -649,7 +649,7 @@ def _get_closest_lfc_mode(
     np.ndarray
         The closest wavelength of the LFC mode in microns.
     np.ndarray
-        The corresponding frequency of the LFC mode in GHz.
+        The corresponding frequency of the LFC mode in Hz.
     int
         The integer index of the closest LFC mode.
     """

@@ -84,7 +84,7 @@ class PARVIConfig:
                 'WHITELIGHT',
                 'LFC',
                 'ETALON',
-                'UNe',
+                'HCL',
                 'GASCELL-QUAD', 'GASCELL-HF4',
                 'SKY',
                 'BLOCKED',

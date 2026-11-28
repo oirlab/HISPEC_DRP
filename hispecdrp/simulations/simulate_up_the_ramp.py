@@ -1514,6 +1514,9 @@ def create_ramp_and_calibrations(
     """
     Create calibration models and a simulated ramp (no Stage 0 pipeline).
 
+    **Obsolete.** It is kept for existing callers; new code should use
+    :func:`~hispecdrp.simulations.simulate_ramp.simulate_ramp`.
+
     Each fiber may independently have:
         - an explicitly supplied spectrum,
         - a template spectrum loaded from file,
@@ -2412,6 +2415,9 @@ def create_ramp_from_spectrum(
     """
     Build a native rate map from one or more spectra and return a
     simulated ``RampModel``.
+
+    **Obsolete.** It is kept for existing callers; new code should use
+    :func:`~hispecdrp.simulations.simulate_ramp.simulate_ramp`.
 
     Convenience wrapper around
     :func:`create_ramp_and_calibrations`.

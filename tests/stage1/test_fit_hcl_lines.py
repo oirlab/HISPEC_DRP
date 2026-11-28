@@ -1,13 +1,13 @@
-"""Basic smoke test for ``FitUraniumLinesPrimitive``: it runs and returns a populated table."""
+"""Basic smoke test for ``FitHCLLinesPrimitive``: it runs and returns a populated table."""
 
 from __future__ import annotations
 
 import numpy as np
 
 from hispecdrp import datamodels
-from hispecdrp.primitives.line_fitting.fit_uranium_lines_primitive import (
+from hispecdrp.primitives.line_fitting.fit_hcl_lines_primitive import (
     LINELIST_DIR,
-    FitUraniumLinesPrimitive,
+    FitHCLLinesPrimitive,
     _read_linelist,
 )
 
@@ -16,8 +16,8 @@ N_ORDERS = 2
 N_PIX = 2048
 
 
-def _synthetic_uranium_l2(seed: int = 0):
-    """L2 model whose fiber 2 holds a noisy synthetic uranium lamp spectrum.
+def _synthetic_hcl_l2(seed: int = 0):
+    """L2 model whose fiber 2 holds a noisy synthetic HCL spectrum.
 
     Each order covers a 0.01 um slice of Y band with a linear wavelength grid, and every
     line-list line inside it is drawn as a Gaussian (FWHM 3 px) scaled by its relative flux.
@@ -55,10 +55,10 @@ def _synthetic_uranium_l2(seed: int = 0):
     return l2
 
 
-def test_fit_uranium_lines_runs(tmp_path):
+def test_fit_hcl_lines_runs(tmp_path):
     fit_orders = list(range(ORDER_START, ORDER_START + N_ORDERS))
-    out = FitUraniumLinesPrimitive.call(
-        _synthetic_uranium_l2(),
+    out = FitHCLLinesPrimitive.call(
+        _synthetic_hcl_l2(),
         do_fibers=["2"],
         do_orders=fit_orders,
         output_dir=tmp_path,
@@ -67,8 +67,8 @@ def test_fit_uranium_lines_runs(tmp_path):
         show_preview=False,
     )
 
-    assert isinstance(out, datamodels.UraniumFitParamsModel)
-    table = out.uranium_fitparams_fib2
+    assert isinstance(out, datamodels.HCLFitParamsModel)
+    table = out.hcl_fitparams_fib2
     assert len(table) > 0
     for col in ("ORDER", "MU_PIX", "WAVE", "MU_ERR_WAVE", "LINE_DQ"):
         assert col in table.colnames

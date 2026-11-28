@@ -18,14 +18,14 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-__all__ = ['FitUraniumLinesPrimitive']
+__all__ = ['FitHCLLinesPrimitive']
 
 LINELIST_DIR = (Path(__file__).resolve().parents[2] / "data" / "wavesol").resolve()
 
 
-class FitUraniumLinesPrimitive(BasePrimitive):
+class FitHCLLinesPrimitive(BasePrimitive):
     """
-    Fit the isolated uranium lamp lines in each order and flag suspect fits.
+    Fit the isolated uranium hollow cathode lamp (HCL) lines in each order and flag suspect fits.
 
     For every order:
 
@@ -80,8 +80,8 @@ class FitUraniumLinesPrimitive(BasePrimitive):
 
     Returns
     -------
-    output : UraniumFitParamsModel
-        The input model with the table ``uranium_fitparams_fib#`` populated.
+    output : HCLFitParamsModel
+        The input model with the table ``hcl_fitparams_fib#`` populated.
     """
 
     PARAMETERS = {
@@ -102,7 +102,7 @@ class FitUraniumLinesPrimitive(BasePrimitive):
     def _perform(self):
 
         input_model = datamodels.open(self.dataset)
-        output_model = datamodels.UraniumFitParamsModel.from_datamodels(
+        output_model = datamodels.HCLFitParamsModel.from_datamodels(
             input_model, include_data=True, primitive=self
         )
         do_fibers, do_orders = self.get_do_traces(input_model, self.do_fibers, self.do_orders)
@@ -119,7 +119,7 @@ class FitUraniumLinesPrimitive(BasePrimitive):
             xarr = np.arange(wave.shape[1])
 
             # Start from an empty table for the orders being fit (re-runs replace, not append)
-            table_name = f'uranium_fitparams_fib{fiber}'
+            table_name = f'hcl_fitparams_fib{fiber}'
             table = getattr(output_model, table_name)
             if len(table) > 0:
                 keep = ~np.isin(np.asarray(table['ORDER']), np.asarray(list(do_orders)))
@@ -157,7 +157,7 @@ class FitUraniumLinesPrimitive(BasePrimitive):
 
     def _create_preview(self):
         output_model = self._output['output']
-        filename = output_model.meta.get('filename', 'Uranium lamp fit')
+        filename = output_model.meta.get('filename', 'HCL fit')
 
         do_fibers, do_orders = self.get_do_traces(output_model, self.do_fibers, self.do_orders)
         do_fibers = list(do_fibers)
@@ -180,13 +180,13 @@ class FitUraniumLinesPrimitive(BasePrimitive):
         )
 
         def make_title(fiber, order):
-            return f'Uranium line fits — Fiber {fiber}, Order {order}  |  {filename}'
+            return f'HCL line fits — Fiber {fiber}, Order {order}  |  {filename}'
 
         fig = go.Figure()
 
         for f_idx, fiber in enumerate(do_fibers):
             spec = getattr(output_model, f'spec_fib{fiber}')
-            params_table = getattr(output_model, f'uranium_fitparams_fib{fiber}')
+            params_table = getattr(output_model, f'hcl_fitparams_fib{fiber}')
             xarr = np.arange(spec.shape[1])
 
             # Pull table columns out once, filling any masked values

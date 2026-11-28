@@ -1,24 +1,24 @@
 from .base_model import CalibrationModel
 from .mixins import FiberAttributeProxyMixin
-from .extensions import create_dataspec_extensions, create_specdq_extensions, create_wave_extensions, create_chebyshev_extensions, create_uraniumfitparam_extensions
+from .extensions import create_dataspec_extensions, create_specdq_extensions, create_wave_extensions, create_chebyshev_extensions, create_hclfitparam_extensions
 
-__all__ = ['UraniumWavesolModel']
+__all__ = ['HCLWavesolModel']
 
 
-class UraniumWavesolModel(FiberAttributeProxyMixin, CalibrationModel):
+class HCLWavesolModel(FiberAttributeProxyMixin, CalibrationModel):
     """
-    The Uranium (+Ar/Ne) lamp wavelength solution.
+    The wavelength solution from the uranium hollow cathode lamp (HCL).
     """
 
     EXTENSIONS = {
-        **create_dataspec_extensions(prefix='SPEC', title='Uranium spectrum.', units='e-/s'),
-        **create_specdq_extensions(title='Uranium spectrum data quality.'),
-        **create_wave_extensions(title='Uranium spectrum wavelength grid.'),
+        **create_dataspec_extensions(prefix='SPEC', title='HCL spectrum.', units='e-/s'),
+        **create_specdq_extensions(title='HCL spectrum data quality.'),
+        **create_wave_extensions(title='HCL spectrum wavelength grid.'),
         **create_chebyshev_extensions(),
-        **create_uraniumfitparam_extensions(),
+        **create_hclfitparam_extensions(),
     }
 
-    CAL_TYPE = 'uranium_wavesol'
+    CAL_TYPE = 'hcl_wavesol'
 
     def on_init(self):
         super().on_init()
@@ -26,7 +26,7 @@ class UraniumWavesolModel(FiberAttributeProxyMixin, CalibrationModel):
         if self.meta.target_name is None:
             spectrograph = self.meta.spectrograph
             if spectrograph is not None:
-                self.meta.target_name = f'uranium-{spectrograph[0].upper()}'
+                self.meta.target_name = f'HCL-{spectrograph[0].upper()}'
 
     @property
     def primary_extension_name(self):

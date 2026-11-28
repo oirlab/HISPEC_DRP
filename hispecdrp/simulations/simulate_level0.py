@@ -1,9 +1,11 @@
 """
 This module simulates L0 rate maps (e-/s per detector pixel) from a stellar template.
 
-:func:`simulate_L0` puts the star in fiber 1, optionally the sky in fiber 2 (and added to fiber 1)
-and a simultaneous etalon in fiber 3. Each fiber is rendered onto the detector with
-:class:`~hispecdrp.simulations.simulate_rate_map.SimulateRateMap` (``prf_convolution``).
+:func:`make_rate_map` puts the star in fiber 1, optionally the sky in fiber 2 (and added to fiber 1)
+and a simultaneous etalon in fiber 3, and returns the noiseless rate map. Each fiber is rendered
+onto the detector with :class:`~hispecdrp.simulations.simulate_rate_map.SimulateRateMap`
+(``prf_convolution``). :func:`simulate_L0` adds the noise and returns an L0Model, and
+:func:`~hispecdrp.simulations.simulate_ramp.simulate_ramp` reads the same rate map out as a ramp.
 
 The trace calibrations needed to extract the result come from a calibration DB: the simulated one
 the tests build with :mod:`hispecdrp.simulations.simulate_cals`, one made by the user, or the
@@ -32,7 +34,7 @@ from .utils import _FLUX_UNIT, _get_etalon_params, _load_template, _resolve_simu
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["simulate_L0"]
+__all__ = ["make_rate_map", "simulate_L0"]
 
 
 def simulate_L0(
@@ -57,10 +59,11 @@ def simulate_L0(
     """
     Simulates an L0 rate map of a star and returns it as an L0Model.
 
-    The star is scaled to the given 2MASS magnitude, Doppler shifted, multiplied by the throughput
-    and rendered in fiber 1. With ``sky_fiber``, the sky is added to fiber 1 and also rendered alone
-    in fiber 2. With ``etalon_fiber``, an etalon is rendered in fiber 3 and scaled so its brightest
-    pixel equals the brightest pixel of fiber 1. The blaze is applied to every fiber.
+    The noiseless rate map comes from :func:`make_rate_map`. The star is scaled to the given 2MASS
+    magnitude, Doppler shifted, multiplied by the throughput and rendered in fiber 1. With
+    ``sky_fiber``, the sky is added to fiber 1 and also rendered alone in fiber 2. With
+    ``etalon_fiber``, an etalon is rendered in fiber 3 and scaled so its brightest pixel equals the
+    brightest pixel of fiber 1. The blaze is applied to every fiber.
 
     The magnitude always sets the flux, in e-/s, of every fiber. Noise is added only when
     ``max_snr`` is given: the exposure time is then chosen so the brightest pixel of fiber 1 has a
@@ -119,14 +122,107 @@ def simulate_L0(
     spectrograph = spectrograph.upper()
 
     # ---------------- Validate options ----------------
-    if template is None:
-        raise ValueError("A stellar template is required.")
     if exposure_time is not None and max_snr is not None:
         raise ValueError("Set exposure_time or max_snr, not both.")
     if exposure_time is not None and exposure_time <= 0:
         raise ValueError(f"exposure_time must be positive, got {exposure_time}.")
     if max_snr is not None and max_snr <= 0:
         raise ValueError(f"max_snr must be positive, got {max_snr}.")
+
+    # ---------------- Noiseless rate map ----------------
+    rate, peak_rate_fib1, object_fibers = make_rate_map(
+        spectrograph=spectrograph,
+        template=template,
+        mag_ab=mag_ab,
+        mag_vega=mag_vega,
+        filter_band=filter_band,
+        vel_star=vel_star,
+        vel_bc=vel_bc,
+        orders=orders,
+        blaze=blaze,
+        throughput=throughput,
+        sky_fiber=sky_fiber,
+        etalon_fiber=etalon_fiber,
+        tellurics=tellurics,
+    )
+
+    # ---------------- Noise ----------------
+    if max_snr is None:
+        if exposure_time is None:
+            exposure_time = 60.0
+        var_poisson = np.zeros_like(rate)
+    else:
+        exposure_time = float(max_snr) ** 2 / peak_rate_fib1
+        logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
+        # The PSF interpolation leaves tiny negative rates (< 1e-4 of the peak) between lines and
+        # traces. Clip them so they can be Poisson expectations.
+        rate = np.clip(rate, 0.0, None)
+        rng = np.random.default_rng(seed)
+        var_poisson = rate / exposure_time
+        rate = rng.poisson(rate * exposure_time) / exposure_time
+
+    # ---------------- Output model ----------------
+    all_orders = hispec_config.HISPECConfig.get_order_list(spectrograph)
+    mjd_start = _resolve_simulation_mjd_start(mjd_start)
+    meta = _make_meta(spectrograph, all_orders, mjd_start)
+    meta["exposure_time"] = float(exposure_time)
+    meta["object_fiber1"] = object_fibers[1]
+    meta["object_fiber2"] = object_fibers[2]
+    meta["object_fiber3"] = object_fibers[3]
+    model_L0 = datamodels.L0Model(
+        rate=rate.astype(np.float32),
+        rate_err=np.sqrt(var_poisson).astype(np.float32),
+        rate_var_rnoise=np.zeros(rate.shape, dtype=np.float32),
+        rate_var_poisson=var_poisson.astype(np.float32),
+        dq=np.zeros(rate.shape, dtype=np.uint32),
+        mid_time=np.full(rate.shape, mjd_start + meta["exposure_time"] / 2 / 86400),
+        meta=meta,
+    )
+    return model_L0
+
+
+def make_rate_map(
+    spectrograph: str,
+    template: Any = None,
+    mag_ab: float | None = None,
+    mag_vega: float | None = None,
+    filter_band: str | None = None,
+    vel_star: float = 0.0,
+    vel_bc: float = 0.0,
+    orders: list[int] | None = None,
+    blaze: bool = True,
+    throughput: bool = True,
+    sky_fiber: bool = False,
+    etalon_fiber: bool = False,
+    tellurics: bool = False,
+) -> tuple[np.ndarray, float, dict[int, str]]:
+    """
+    Renders a star, and optionally the sky and an etalon, onto the detector and returns the
+    noiseless rate map with the fiber labels.
+
+    The star is scaled to the given 2MASS magnitude, Doppler shifted, multiplied by the throughput
+    and rendered in fiber 1. With ``sky_fiber``, the sky is added to fiber 1 and also rendered alone
+    in fiber 2. With ``etalon_fiber``, an etalon is rendered in fiber 3 and scaled so its brightest
+    pixel equals the brightest pixel of fiber 1. The blaze is applied to every fiber.
+
+    The parameters are the same as those of :func:`simulate_L0`.
+
+    Returns
+    -------
+    rate : np.ndarray
+        The noiseless rate map of the full detector in e-/s per pixel, with shape (Nrows, Ncols).
+    peak_rate_fib1 : float
+        The rate of the brightest fiber 1 pixel in e-/s, which sets the exposure time for a given
+        ``max_snr``.
+    object_fibers : dict
+        The ``object_fiber`` label of each fiber, keyed by fiber number: 'SCIENCE', 'SKY' or
+        'BLOCKED', and 'ETALON-B', 'ETALON-R' or 'BLOCKED'.
+    """
+    spectrograph = spectrograph.upper()
+
+    # ---------------- Validate options ----------------
+    if template is None:
+        raise ValueError("A stellar template is required.")
     if tellurics:
         raise NotImplementedError("Tellurics are not implemented yet.")
     mag_ab, filter_band = resolve_twomass_mag_ab(mag_ab=mag_ab, mag_vega=mag_vega, filter_band=filter_band)
@@ -178,38 +274,12 @@ def simulate_L0(
         rate3 = _render_fiber(spectrograph, orders, 3, etalon_wave, etalon_flux, blaze)
         rate += rate3 * (rate1.max() / rate3.max())
 
-    # ---------------- Noise ----------------
-    if max_snr is None:
-        if exposure_time is None:
-            exposure_time = 60.0
-        var_poisson = np.zeros_like(rate)
-    else:
-        exposure_time = float(max_snr) ** 2 / rate1.max()
-        logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
-        # The PSF interpolation leaves tiny negative rates (< 1e-4 of the peak) between lines and
-        # traces. Clip them so they can be Poisson expectations.
-        rate = np.clip(rate, 0.0, None)
-        rng = np.random.default_rng(seed)
-        var_poisson = rate / exposure_time
-        rate = rng.poisson(rate * exposure_time) / exposure_time
-
-    # ---------------- Output model ----------------
-    mjd_start = _resolve_simulation_mjd_start(mjd_start)
-    meta = _make_meta(spectrograph, all_orders, mjd_start)
-    meta["exposure_time"] = float(exposure_time)
-    meta["object_fiber1"] = "SCIENCE"
-    meta["object_fiber2"] = "SKY" if sky_fiber else "BLOCKED"
-    meta["object_fiber3"] = f"ETALON-{spectrograph[0]}" if etalon_fiber else "BLOCKED"
-    model_L0 = datamodels.L0Model(
-        rate=rate.astype(np.float32),
-        rate_err=np.sqrt(var_poisson).astype(np.float32),
-        rate_var_rnoise=np.zeros(rate.shape, dtype=np.float32),
-        rate_var_poisson=var_poisson.astype(np.float32),
-        dq=np.zeros(rate.shape, dtype=np.uint32),
-        mid_time=np.full(rate.shape, mjd_start + meta["exposure_time"] / 2 / 86400),
-        meta=meta,
-    )
-    return model_L0
+    object_fibers = {
+        1: "SCIENCE",
+        2: "SKY" if sky_fiber else "BLOCKED",
+        3: f"ETALON-{spectrograph[0]}" if etalon_fiber else "BLOCKED",
+    }
+    return rate, float(rate1.max()), object_fibers
 
 
 def _get_wavelength_range(spectrograph: str, orders: list[int]) -> tuple[Quantity, Quantity]:

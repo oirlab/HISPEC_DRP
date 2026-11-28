@@ -28,7 +28,7 @@ DEFAULT_DEG_INTRA_ORDER = 6
 # model_class       : name of the output datamodel class in `datamodels`
 # defaults          : fit settings used when the user leaves a parameter as None.
 #                     LFC values match the previous primitive defaults. Etalon and
-#                     uranium values are PLACEHOLDERS: tune on real data.
+#                     HCL values are PLACEHOLDERS: tune on real data.
 SOURCE_CONFIG = {
     'lfc': dict(
         input_model_class='LFCFitParamsModel',  
@@ -46,10 +46,10 @@ SOURCE_CONFIG = {
                       deg_inter_order='auto', max_iters=100, sigma_cut=4, max_vel_cut=1E3,
                       opt_weights=True),
     ),
-    'uranium': dict(
-        input_model_class='UraniumFitParamsModel', 
-        table_prefix='uranium',
-        model_class='UraniumWavesolModel',
+    'hcl': dict(
+        input_model_class='HCLFitParamsModel',
+        table_prefix='hcl',
+        model_class='HCLWavesolModel',
         # m*lambda varies more along an order than across orders, so intra > inter
         # ('auto' would give inter=10 for 39 orders). Outliers are removed by sigma_cut alone.
         defaults=dict(wave_model=WAVE_MODEL_CHEBYSHEV2D, deg_intra_order=5,
@@ -76,7 +76,7 @@ def wavesol_norm_bounds(Ncols : int, order_vec) -> tuple[tuple[float, float], tu
 class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
 
     """
-    Fit a wavelength solution from fitted line centroids (LFC, etalon, or uranium lamp).
+    Fit a wavelength solution from fitted line centroids (LFC, etalon, or uranium hollow cathode lamp (HCL)).
 
     The calibration source is autodetected from the class of the input datamodel. The source sets the input table, the output datamodel, and the default fit settings.
 
@@ -90,7 +90,7 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
 
     Parameters
     ----------
-    source : {'lfc', 'etalon', 'uranium'} or None
+    source : {'lfc', 'etalon', 'hcl'} or None
         Calibration source. If None, autodetected from the input model class. Set explicitly to override.
     wave_model : {'chebyshev2d', 'cubic_spline_1d'} or None
         Wavelength model used to fill ``wave_fib*``.
@@ -350,7 +350,7 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
             return
 
         source = self._output.get('source') or ''
-        src_label = {'lfc': 'LFC', 'etalon': 'Etalon', 'uranium': 'Uranium'}.get(source, source)
+        src_label = {'lfc': 'LFC', 'etalon': 'Etalon', 'hcl': 'HCL'}.get(source, source)
         filename = output_model.meta.get('filename', 'Wavelength solution')
         wave_model = getattr(output_model.meta, 'wave_model', None) or ''
 

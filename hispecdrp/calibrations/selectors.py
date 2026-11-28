@@ -673,7 +673,7 @@ class WavelengthSolutionSelector(HISPECCalibrationSelector):
             self.fallback_cal_types = fallback_cal_types
         else:
             # 'sim_wavesol' is the old name of 'zemax_wavesol', for records registered before the rename.
-            self.fallback_cal_types = ['arclamp_wavesol', 'gascell_wavesol', 'zemax_wavesol', 'sim_wavesol']
+            self.fallback_cal_types = ['hcl_wavesol', 'gascell_wavesol', 'zemax_wavesol', 'sim_wavesol']
 
     def _rows_for_cal_type(self, cal_type : str, meta : MetaModel, db : LocalCalibrationDB) -> list[dict]:
         rows = db.rows_where(

@@ -101,18 +101,18 @@ def test_cheb2d_runs_on_lfc_table(tmp_path):
     _assert_basic_output(out, prim)
 
 
-def test_cheb2d_runs_on_uranium_table(tmp_path):
-    model, fit_orders = _line_table(datamodels.UraniumFitParamsModel, "uranium_fitparams_fib2")
+def test_cheb2d_runs_on_hcl_table(tmp_path):
+    model, fit_orders = _line_table(datamodels.HCLFitParamsModel, "hcl_fitparams_fib2")
     out, prim = _run(model, fit_orders, tmp_path)
 
-    assert isinstance(out, datamodels.UraniumWavesolModel)
-    assert prim._output["source"] == "uranium"
+    assert isinstance(out, datamodels.HCLWavesolModel)
+    assert prim._output["source"] == "hcl"
     _assert_basic_output(out, prim)
 
 
 def test_cheb2d_respects_line_dq(tmp_path):
-    model, fit_orders = _line_table(datamodels.UraniumFitParamsModel, "uranium_fitparams_fib2")
-    table = model.uranium_fitparams_fib2
+    model, fit_orders = _line_table(datamodels.HCLFitParamsModel, "hcl_fitparams_fib2")
+    table = model.hcl_fitparams_fib2
     flagged = np.arange(0, len(table), 7)
     table["LINE_DQ"][flagged] = LINE_DQ_FLAGS["POOR_FIT"]
 
