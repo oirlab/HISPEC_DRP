@@ -8,7 +8,8 @@ in the calibration store at ``KOA_CALIBRATION_CACHE`` unless ``register=False``.
 `make_hispec_cals` makes the calibrations for BSPEC and RSPEC in dependency order:
 
 1. Detector cals (`make_stage0_cals` defaults at full detector size, reference pixels flagged in the DQ).
-2. Simulated wavelength solution from the HDF model, the initial wavesol of the fiberflat pipeline.
+2. ZEMAX wavelength solution from the HDF model (``zemax_wavesol``), the initial wavesol of the
+   fiberflat pipeline.
 3. Trace positions, trace profiles and fiberflat from simulated fiberflat rate maps.
 4. LFC wavesol and LSF from noisy simulated LFC rate maps, extracted with the cals above.
 
@@ -42,8 +43,8 @@ __all__ = [
     "make_lfc_L0",
     "make_lfc_L0s",
     "make_lfc_cals",
-    "make_sim_wavesol",
     "make_stage0_cals",
+    "make_zemax_wavesol",
     "normalize_whitelight",
 ]
 
@@ -298,11 +299,11 @@ def make_stage0_cals(
 
 
 #######################################
-#### Simulated wavelength solution ####
+#### ZEMAX wavelength solution ####
 #######################################
 
-def make_sim_wavesol(spectrograph: str, register : bool = True):
-    """The wavelength solution of the HDF model as a SimulatedWavesolModel.
+def make_zemax_wavesol(spectrograph: str, register : bool = True):
+    """The wavelength solution of the HDF model as a SimulatedWavesolModel (cal type ``zemax_wavesol``).
 
     Returns the path of the registered cal, or the model if register is False.
     """
@@ -551,7 +552,7 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
             dq=make_dq_array_refchan(),
             meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
         ))
-        out['sim_wavesol'] = make_sim_wavesol(spectrograph)
+        out['zemax_wavesol'] = make_zemax_wavesol(spectrograph)
         ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir) for fiber in FIBERS]
         out['fiberflat_L0'] = [model._filepath for model in ff_models_L0]
         out.update(make_fiberflat_cals(ff_models_L0))

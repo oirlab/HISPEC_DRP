@@ -8,7 +8,7 @@ from tests.utils import get_cal_db_paths
 
 CALS = [
     'dq', 'saturation', 'gain', 'bias', 'rn', 'dark', 'detflat',
-    'sim_wavesol', 'tracepos', 'traceprof', 'fiberflat', 'lfc_wavesol', 'lsf',
+    'zemax_wavesol', 'tracepos', 'traceprof', 'fiberflat', 'lfc_wavesol', 'lsf',
 ]
 
 

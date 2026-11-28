@@ -7,7 +7,9 @@ __all__ = ['SimulatedWavesolModel']
 
 class SimulatedWavesolModel(FiberAttributeProxyMixin, CalibrationModel):
     """
-    The simulated wavelength solution.
+    The wavelength solution of the ZEMAX (HDF) instrument model, with cal type ``zemax_wavesol``.
+
+    Files and records made before the rename have the cal type ``sim_wavesol``.
     """
 
     EXTENSIONS = {
@@ -15,7 +17,7 @@ class SimulatedWavesolModel(FiberAttributeProxyMixin, CalibrationModel):
         **create_specdq_extensions(title='Simulated data quality.'),
     }
 
-    CAL_TYPE = 'sim_wavesol'
+    CAL_TYPE = 'zemax_wavesol'
 
     def on_init(self):
         super().on_init()

@@ -309,7 +309,7 @@ def run_one_injection(bulk_km_s: float, *, mjd_start: float, mask_path: Path) ->
                 'set_wavesol': {
                     'wavesol': {
                         'selector_kwargs' : {
-                            'cal_type' : 'sim_wavesol',
+                            'cal_type' : 'zemax_wavesol',
                         },
                         'selector' : WavelengthSolutionSelector,
                     }
