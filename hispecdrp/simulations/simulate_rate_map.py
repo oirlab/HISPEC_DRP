@@ -86,7 +86,7 @@ class SimulateRateMap:
     rate_map_outname : str
         Name of the final rate map output file if saved. The spectrograph name is prepended when saving.
     telescope_primary_diameter : Quantity
-        Effective diameter of the telescope primary mirror. Default is 9.96 m (Keck).
+        Effective diameter of the telescope primary mirror. Default is ``HISPECConfig.telescope_primary_diameter``.
     fibers : dict
         Dictionary storing fiber spectra information set by `set_fiber_spectrum`.
     bspec_orders : list of int
@@ -113,7 +113,7 @@ class SimulateRateMap:
         self.pyechelle_outname: str = DEFAULT_PYECHELLE_FILENAME
         self.rate_map_outname: str = DEFAULT_RATE_MAP_FILENAME
 
-        self.telescope_primary_diameter: Quantity = 9.96 * u.m
+        self.telescope_primary_diameter: Quantity = hispec_config.HISPECConfig.telescope_primary_diameter
         self.fibers: dict = {}
 
         self.bspec_orders: list[int] = hispec_config.HISPECConfig.get_order_list("BSPEC")
