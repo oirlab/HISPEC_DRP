@@ -13,7 +13,6 @@ production DB.
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 import astropy.units as u
@@ -26,22 +25,14 @@ from ..datamodels import hispec_config
 from ..primitives.utils.sky import get_sky_spectrum
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
-from ..utils.spectral_template_utils import get_spectral_template_path, load_btsettl_spectrum
-from .phoenix import get_phoenix_spectrum
+from .etalon import make_etalon_transmission
 from .simulate_rate_map import SimulateRateMap
 from .throughput import get_total_throughput
-from .utils import _resolve_simulation_mjd_start
+from .utils import _FLUX_UNIT, _get_etalon_params, _load_template, _resolve_simulation_mjd_start
 
 logger = logging.getLogger(__name__)
 
 __all__ = ["simulate_L0"]
-
-# Template flux density unit (what load_btsettl_spectrum returns).
-_FLUX_UNIT = u.erg / u.s / u.cm**2 / u.AA
-
-# Wavelength range the template is kept over while it is scaled to a 2MASS magnitude (J, H and K).
-_TEMPLATE_WL_MIN = 0.8 * u.micron
-_TEMPLATE_WL_MAX = 3.0 * u.micron
 
 
 def simulate_L0(
@@ -221,34 +212,6 @@ def simulate_L0(
     return model_L0
 
 
-def _load_template(template) -> tuple[Quantity, Quantity]:
-    """
-    Loads the stellar template and returns its wavelength and flux density, sorted by wavelength.
-
-    The template can be a BT-Settl file name or path, a ``(wave, flux)`` tuple of Quantities, or a
-    dict of PHOENIX parameters. The wavelength is returned in microns and the flux in erg/s/cm²/Å,
-    over 0.8 to 3 microns.
-    """
-    if isinstance(template, (str, os.PathLike)):
-        wave, flux = load_btsettl_spectrum(get_spectral_template_path(str(template)))
-    elif isinstance(template, dict):
-        wave, flux = get_phoenix_spectrum(template)
-    elif isinstance(template, tuple) and len(template) == 2:
-        wave, flux = template
-        if not isinstance(wave, Quantity) or not isinstance(flux, Quantity):
-            raise TypeError("A (wave, flux) template must be two astropy Quantities.")
-    else:
-        raise TypeError(
-            f"Unsupported template {type(template).__name__}; expected a name, path, (wave, flux) or PHOENIX dict."
-        )
-    wave = wave.to(u.micron)
-    flux = flux.to(_FLUX_UNIT, equivalencies=u.spectral_density(wave))
-    order = np.argsort(wave)
-    wave, flux = wave[order], flux[order]
-    keep = (wave >= _TEMPLATE_WL_MIN) & (wave <= _TEMPLATE_WL_MAX)
-    return wave[keep], flux[keep]
-
-
 def _get_wavelength_range(spectrograph: str, orders: list[int]) -> tuple[Quantity, Quantity]:
     """
     Returns the shortest and longest wavelengths that fall on the detector in the given orders.
@@ -269,20 +232,17 @@ def _make_wavelength_grid(wl_min: Quantity, wl_max: Quantity, resolution: float)
 
 def _make_etalon_spectrum(spectrograph: str, wl_min: Quantity, wl_max: Quantity) -> tuple[Quantity, Quantity]:
     """
-    Returns the spectrum of an etalon with Gaussian lines, from wl_min to wl_max.
+    Returns the spectrum of the spectrograph's etalon from wl_min to wl_max.
 
-    The lines sit at integer multiples of the free spectral range, FSR = c / (2 L), where L is the
-    cavity length from ``HISPECConfig.etalon_params``. Each line is a Gaussian in frequency with a
-    FWHM of FSR / finesse and a peak of 1 erg/s/cm²/Å. The grid samples each line's sigma at least
-    three times.
+    The spectrum is the Airy transmission of :func:`~hispecdrp.simulations.etalon.make_etalon_transmission`,
+    with the FSR and finesse from ``HISPECConfig.etalon_params`` and a peak of 1 erg/s/cm²/Å. The
+    grid has about 7 samples per line FWHM (FSR / finesse) at the shortest wavelength.
     """
-    params = hispec_config.HISPECConfig.etalon_params[spectrograph]
-    fsr = scipy.constants.c / (2 * params["cavity_length"])
-    sigma = fsr / params["finesse"] / (2 * np.sqrt(2 * np.log(2)))
+    fsr, finesse = _get_etalon_params(spectrograph)
+    fwhm_hz = fsr * 1e9 / finesse
     nu_max = scipy.constants.c / wl_min.to_value(u.m)
-    wave = _make_wavelength_grid(wl_min, wl_max, resolution=3 * nu_max / sigma)
-    nu = scipy.constants.c / wave.to_value(u.m)
-    flux = np.exp(-0.5 * ((nu - np.round(nu / fsr) * fsr) / sigma) ** 2)
+    wave = _make_wavelength_grid(wl_min, wl_max, resolution=7 * nu_max / fwhm_hz)
+    flux = make_etalon_transmission(wave.to_value(u.micron), fsr, finesse)
     return wave, flux * _FLUX_UNIT
 
 
