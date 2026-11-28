@@ -2,8 +2,8 @@
 """
 Regenerate LSF-matched CCF-opt delta masks (``*.lsf.ccfopt.delta.mas``).
 
-Paints an injected-RV=0 L2 with :func:`build_l2_lsf_matched`, then runs the
-same line-by-line ccfopt builder as :func:`build_ccfopt_mask`.
+Paints an injected-RV=0 L2 with :func:`make_l2_lsf_matched`, then runs the
+same line-by-line ccfopt builder as :func:`make_ccfopt_mask`.
 
 This path needs the ZEMAX / pyechelle HDF model (same as Stage-1 sim). It is
 slower than ``regenerate_ccfopt_masks.py`` (template-only). Prefer a narrow
@@ -37,7 +37,7 @@ logging.basicConfig(
 
 
 def main() -> None:
-    from hispecdrp.simulations.simulate_spectra import build_ccfopt_mask_lsf_matched
+    from hispecdrp.simulations.simulate_spectra import make_ccfopt_mask_lsf_matched
 
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
@@ -57,7 +57,7 @@ def main() -> None:
     )
     args = p.parse_args()
 
-    seed, ccfopt, _l2 = build_ccfopt_mask_lsf_matched(
+    seed, ccfopt, _l2 = make_ccfopt_mask_lsf_matched(
         args.template,
         args.output_dir,
         spectrograph=args.spectrograph,

@@ -1,4 +1,4 @@
-"""1-D spectrum fidelity vs ideal ``build_l2`` (continuum-normalized)."""
+"""1-D spectrum fidelity vs ideal ``make_l2`` (continuum-normalized)."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def continuum_envelope(spec: np.ndarray, size: int = 151) -> np.ndarray:
 
 
 def continuum_normalize_orders(spec_2d: np.ndarray, *, size: int = 151) -> np.ndarray:
-    """Per-order continuum normalization for shape comparison to ``build_l2``."""
+    """Per-order continuum normalization for shape comparison to ``make_l2``."""
     spec_2d = np.asarray(spec_2d, dtype=np.float64)
     out = np.empty_like(spec_2d)
     for i in range(spec_2d.shape[0]):
@@ -712,7 +712,7 @@ def plot_spectrum_fidelity_overlay(
     fig, axes = plt.subplots(
         2, 1, figsize=(10, 5.5), sharex=True, gridspec_kw={"height_ratios": [2.2, 1.0]}
     )
-    axes[0].plot(w, ref, color="k", lw=1.2, label="build_l2")
+    axes[0].plot(w, ref, color="k", lw=1.2, label="make_l2")
     colors = ["C0", "C1", "C2", "C3"]
     for (lab, arr), col in zip(series.items(), colors, strict=False):
         y = np.asarray(arr[order_row], dtype=np.float64)[pix_slice]
@@ -720,7 +720,7 @@ def plot_spectrum_fidelity_overlay(
         axes[1].plot(w, y - ref, color=col, lw=0.9, label=lab)
     axes[1].axhline(0.0, color="0.5", lw=0.8)
     axes[0].set_ylabel("continuum-norm flux")
-    axes[1].set_ylabel("test − build_l2")
+    axes[1].set_ylabel("test − make_l2")
     axes[1].set_xlabel("wavelength [μm]")
     axes[0].legend(loc="best", fontsize=8)
     axes[0].grid(True, alpha=0.3)
@@ -747,7 +747,7 @@ def plot_spectrum_fidelity_overlay(
 
 def summarize_fidelity_gaps(rows: list[dict[str, Any]]) -> str:
     """Human-readable gap summary for notebook printing."""
-    lines = ["Spectrum fidelity vs build_l2 (continuum-normalized):"]
+    lines = ["Spectrum fidelity vs make_l2 (continuum-normalized):"]
     for r in rows:
         lines.append(
             f"  {r['label']:28s}  "
@@ -759,7 +759,7 @@ def summarize_fidelity_gaps(rows: list[dict[str, Any]]) -> str:
     lines.append("")
     lines.append("Expected irreducible / methodological gaps:")
     lines.append(
-        "  • Native build_l2 (no LSF) vs extracts: use build_l2(..., apply_lsf=True)"
+        "  • Native make_l2 (no LSF) vs extracts: use make_l2(..., apply_lsf=True)"
     )
     lines.append(
         "    so depth_ratio / continuum-norm RMS are like-to-like."

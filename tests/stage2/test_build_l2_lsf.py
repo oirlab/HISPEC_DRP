@@ -1,4 +1,4 @@
-"""Tests for LSF-matched build_l2 depth vs native paint."""
+"""Tests for LSF-matched make_l2 depth vs native paint."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from hispecdrp.primitives.lsf.lsf_convolve import convolve_order_spectrum_gaussi
 
 
 def test_lsf_matched_line_shallower_than_native_synthetic():
-    """Proxy for build_l2 apply_lsf without loading full BT-Settl + HDF paint."""
+    """Proxy for make_l2 apply_lsf without loading full BT-Settl + HDF paint."""
     wave = np.linspace(1.2, 1.21, 400)
     x = np.arange(wave.size, dtype=np.float64)
     native = 1.0 - 0.6 * np.exp(-0.5 * ((x - 200) / 0.7) ** 2)
@@ -21,11 +21,11 @@ def test_lsf_matched_line_shallower_than_native_synthetic():
 
 
 @pytest.mark.slow
-def test_build_l2_apply_lsf_runs_smoke():
-    from hispecdrp.simulations.simulate_spectra import build_l2
+def test_make_l2_apply_lsf_runs_smoke():
+    from hispecdrp.simulations.simulate_spectra import make_l2
 
     # Two-order smoke (HDF LSF load). Skipped in default CI via -m "not slow".
-    model = build_l2(
+    model = make_l2(
         0.0,
         spectrograph="BSPEC",
         template="lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5",

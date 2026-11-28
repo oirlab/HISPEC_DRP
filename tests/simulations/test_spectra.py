@@ -4,8 +4,8 @@ from pathlib import Path
 
 from hispecdrp.datamodels import HISPECConfig
 from hispecdrp.simulations.simulate_spectra import (
-    build_ccfopt_mask,
-    build_l2,
+    make_ccfopt_mask,
+    make_l2,
     ensure_lsf_ccfopt_mask,
 )
 
@@ -46,10 +46,10 @@ def test_apply_ccfopt_defaults_for_line_by_line():
     assert vs2 == 5.0
 
 
-def test_build_l2_single_order_shape():
+def test_make_l2_single_order_shape():
     orders = HISPECConfig.get_order_list("BSPEC", 130, 130)
     assert orders == [130]
-    l2 = build_l2(
+    l2 = make_l2(
         10.0,
         spectrograph="BSPEC",
         template=LTE040,
@@ -77,8 +77,8 @@ def test_ensure_lsf_ccfopt_mask_reuses_full_band(tmp_path):
     assert path == str(dest)
 
 
-def test_build_ccfopt_mask_narrow_orders(tmp_path):
-    seed_path, ccfopt_path, l2 = build_ccfopt_mask(
+def test_make_ccfopt_mask_narrow_orders(tmp_path):
+    seed_path, ccfopt_path, l2 = make_ccfopt_mask(
         LTE040,
         tmp_path,
         order_start=130,

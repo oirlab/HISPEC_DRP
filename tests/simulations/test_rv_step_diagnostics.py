@@ -28,7 +28,7 @@ from hispecdrp.simulations.rv_step_diagnostics import (
     saved_rate_map_path,
     summarize_step_grid,
 )
-from hispecdrp.simulations.simulate_spectra import build_ccfopt_mask, stellar_rv_kwargs_for_ideal_spectrum
+from hispecdrp.simulations.simulate_spectra import make_ccfopt_mask, stellar_rv_kwargs_for_ideal_spectrum
 
 
 def test_step_grid_and_no_reject_defaults():
@@ -120,8 +120,8 @@ def test_check_lsf_wavesol_fiber_alignment():
     assert bad["ok"] is False
 
 
-def test_build_ccfopt_mask_accepts_prebuilt_l2():
-    sig = inspect.signature(build_ccfopt_mask)
+def test_make_ccfopt_mask_accepts_prebuilt_l2():
+    sig = inspect.signature(make_ccfopt_mask)
     assert "l2" in sig.parameters
 
 

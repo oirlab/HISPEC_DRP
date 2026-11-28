@@ -9,7 +9,7 @@ For an arbitrary stellar template (here **BT-Settl lte040**, 4000 K):
 
 1. **Seed mask** — gradient-based line detection on the 1D template
    (``build_line_mask_from_template`` / ``RELAXED_TEMPLATE_MASK_BUILD_KW``).
-2. **Ideal L2** — :func:`~hispecdrp.simulations.simulate_spectra.build_l2` paints the template
+2. **Ideal L2** — :func:`~hispecdrp.simulations.simulate_spectra.make_l2` paints the template
    onto a native BSPEC L2, then convolves each order with the HDF PSF→1-D LSF
    (``apply_lsf=True``) so line shapes match the instrument.
 3. **Re-zero + reweight** — line-by-line ``StellarRVPrimitive`` on that
@@ -58,19 +58,19 @@ Imports and output directory
 2. Build seed mask, ideal L2, and CCF-opt mask
 ----------------------------------------------
 
-:func:`~hispecdrp.simulations.simulate_spectra.build_ccfopt_mask` with ``apply_lsf=True``
+:func:`~hispecdrp.simulations.simulate_spectra.make_ccfopt_mask` with ``apply_lsf=True``
 runs the three-step pipeline on an LSF-matched ideal L2 (full BSPEC echelle
-range). Equivalent helper: :func:`~hispecdrp.simulations.simulate_spectra.build_ccfopt_mask_lsf_matched`.
+range). Equivalent helper: :func:`~hispecdrp.simulations.simulate_spectra.make_ccfopt_mask_lsf_matched`.
 
 .. code-block:: python
 
    from hispecdrp.driver.logging import quiet_pipeline_logging
-   from hispecdrp.simulations.simulate_spectra import build_ccfopt_mask
+   from hispecdrp.simulations.simulate_spectra import make_ccfopt_mask
    from hispecdrp.utils.line_mask_utils import read_mask_generation_meta
 
    # This suppresses logging from the pipeline so the output is cleaner
    with quiet_pipeline_logging():
-       seed_path, ccfopt_path, l2_inj0 = build_ccfopt_mask(
+       seed_path, ccfopt_path, l2_inj0 = make_ccfopt_mask(
            TEMPLATE,
            OUT,
            fiber=FIBER,
@@ -92,7 +92,7 @@ Run :class:`~hispecdrp.primitives.StellarRVPrimitive` on the LSF-matched L2 and
 ccfopt mask. The ``RVCCF`` table has more rows than mask lines because echelle
 orders can measure the same line more than once; aggregate RV should still be
 near zero. The :doc:`ideal_spectrum_rv_recovery` example uses the packaged
-native ``*.ccfopt.delta.mas`` with ``build_l2(..., apply_lsf=False)``. Use this
+native ``*.ccfopt.delta.mas`` with ``make_l2(..., apply_lsf=False)``. Use this
 LSF mask with ``apply_lsf=True`` for a like-to-like LSF closed loop.
 
 .. code-block:: python

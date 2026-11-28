@@ -43,7 +43,7 @@ import numpy as np
 
 from hispecdrp.primitives import StellarRVPrimitive
 from hispecdrp.driver.logging import quiet_pipeline_logging
-from hispecdrp.simulations.simulate_spectra import build_l2
+from hispecdrp.simulations.simulate_spectra import make_l2
 
 hdr = (
     f"{'bulk_km/s':>10}  {'injected_m/s':>14}  {'recovered_m/s':>16}  "
@@ -59,7 +59,7 @@ err_m_s = []
 # This suppresses logging from the pipeline so the output is cleaner
 with quiet_pipeline_logging():
     for bulk in BULK_RV_KM_S:
-        l2 = build_l2(
+        l2 = make_l2(
             bulk,
             template=TEMPLATE,
             fiber=FIBER,

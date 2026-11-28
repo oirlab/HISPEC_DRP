@@ -6,7 +6,7 @@ Standalone script version of ``ideal_spectrum_rv_recovery_stage1.ipynb``.
 
 This is a physical-path variant of ``ideal_spectrum_rv_recovery.ipynb``. Instead of
 painting the Doppler-shifted BT-Settl lte040 template directly onto an L2
-wavelength grid with ``build_l2``, this script simulates a native BSPEC rate
+wavelength grid with ``make_l2``, this script simulates a native BSPEC rate
 map (Level 0) for each injected RV, runs it through Stage 1
 (``SpectralExtractionPrimitive`` + ``SetInitialWLSPrimitive``: box extraction +
 wavelength solution), blaze-corrects to Level 2, and then recovers the RV with
@@ -183,7 +183,7 @@ def build_native_rate_map(bulk_km_s: float, *, output_dir: str) -> np.ndarray:
 def rate_map_to_level0(rate_map: np.ndarray, *, spectrograph: str, mjd_start: float) -> "datamodels.L0Model":
     """Wrap a native e-/s rate map directly as a Level-0 product (no Stage 0)."""
     rate = np.asarray(rate_map, dtype=np.float32)
-    # Near-noiseless error floor, same convention as build_l2() spec_err.
+    # Near-noiseless error floor, same convention as make_l2() spec_err.
     rate_err = np.maximum(1.0e-6 * np.abs(rate), 1.0e-6).astype(np.float32)
     return datamodels.L0Model(
         RATE=rate,
@@ -232,7 +232,7 @@ def run_one_injection(bulk_km_s: float, *, mjd_start: float, mask_path: Path) ->
                 'set_wavesol': {
                     'wavesol': {
                         'selector_kwargs' : {
-                            'cal_type' : 'sim_wavesol',
+                            'cal_type' : 'zemax_wavesol',
                         },
                         'selector' : WavelengthSolutionSelector,
                     }

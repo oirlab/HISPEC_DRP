@@ -7,7 +7,7 @@ keeps that native grid so interpolation / window-alignment regressions stay
 isolated.
 
 All recovery comparisons use the full BSPEC echelle order range (39 orders).
-Tests are marked ``slow`` because each bulk-RV point runs ``build_l2`` + line-mask
+Tests are marked ``slow`` because each bulk-RV point runs ``make_l2`` + line-mask
 CCF over the full stack (~30–40 s per point after template cache is warm).
 """
 
@@ -23,7 +23,7 @@ from hispecdrp.datamodels import HISPECConfig
 from hispecdrp.driver.logging import quiet_pipeline_logging
 from hispecdrp.primitives import StellarRVPrimitive
 from hispecdrp.simulations.simulate_spectra import (
-    build_l2,
+    make_l2,
 )
 from hispecdrp.utils.line_mask_utils import (
     CCFOPT_SINGLE_LINE_STELLAR_RV_KW,
@@ -82,7 +82,7 @@ def _orders() -> list[int]:
 def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
     inj_m_s = float(bulk_km_s) * 1000.0
     orders = _orders()
-    l2 = build_l2(
+    l2 = make_l2(
         bulk_km_s,
         spectrograph=SPECTROGRAPH,
         template=LTE040,

@@ -63,7 +63,7 @@ python hispecdrp/data/masks/regenerate_ccfopt_masks.py
 ### LSF-matched ccfopt masks (instrument-apparent)
 
 For like-to-like RV vs extracted spectra, build the mask on an **LSF-convolved**
-ideal L2 (`build_l2(..., apply_lsf=True)` / `build_l2_lsf_matched`):
+ideal L2 (`make_l2(..., apply_lsf=True)` / `make_l2_lsf_matched`):
 
 ```bash
 python hispecdrp/data/masks/regenerate_lsf_ccfopt_masks.py \

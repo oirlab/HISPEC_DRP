@@ -27,8 +27,8 @@ from .ideal_spectrum_rv import (
 )
 from .simulate_rate_map import SimulateRateMap, _upsample_spectrum
 from .simulate_spectra import (
-    build_ccfopt_mask,
-    build_l2,
+    make_ccfopt_mask,
+    make_l2,
     recover_stellar_rv,
 )
 
@@ -415,7 +415,7 @@ def verify_zero_rv_recovery(
 ) -> tuple[float, float, float]:
     """Paint the rest-frame densified template onto L2 and recover RV at 0 km/s."""
     with quiet_pipeline_logging():
-        l2 = build_l2(0.0, template=template, fiber=fiber, spectrograph=spectrograph)
+        l2 = make_l2(0.0, template=template, fiber=fiber, spectrograph=spectrograph)
         inj, rec, err = recover_rv_keep_all_lines(
             l2,
             0.0,
@@ -743,7 +743,7 @@ def build_extract_matched_ccfopt_mask(
             save_result=True,
         )
 
-    seed, ccfopt, l2_out = build_ccfopt_mask(
+    seed, ccfopt, l2_out = make_ccfopt_mask(
         template,
         out,
         spectrograph=spectrograph,

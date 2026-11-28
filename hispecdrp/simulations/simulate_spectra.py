@@ -42,12 +42,12 @@ from .simulate_rate_map import SimulateRateMap, _upsample_spectrum
 __all__ = [
     "add_sky_background",
     "apply_tellurics",
-    "build_ccfopt_mask",
-    "build_ccfopt_mask_lsf_matched",
+    "make_ccfopt_mask",
+    "make_ccfopt_mask_lsf_matched",
     "ensure_lsf_ccfopt_mask",
-    "build_l2",
-    "build_l2_lsf_matched",
-    "build_l2_and_recover_rv",
+    "make_l2",
+    "make_l2_lsf_matched",
+    "make_l2_and_recover_rv",
     "recover_stellar_rv",
     "IDEAL_SPECTRUM_STELLAR_RV_KW",
     "stellar_rv_kwargs_for_ideal_spectrum",
@@ -173,7 +173,7 @@ def _paint_context(
     )
 
 
-def build_l2(
+def make_l2(
     rv_km_s: float,
     *,
     spectrograph: str = "BSPEC",
@@ -191,6 +191,9 @@ def build_l2(
 ) -> datamodels.L2Model:
     """
     Build a noiseless L2 with a Doppler-shifted template on the instrument grid.
+
+    **Obsolete.** It is kept for existing callers; new code should use
+    :func:`~hispecdrp.simulations.simulate_level1.simulate_L1`.
 
     The first call for a given ``(template, spectrograph, fiber, order range)``
     pays a one-time cost to load the WAVE solution, read the template, and
@@ -309,7 +312,7 @@ def build_l2(
     return model
 
 
-def build_l2_lsf_matched(
+def make_l2_lsf_matched(
     rv_km_s: float,
     *,
     spectrograph: str = "BSPEC",
@@ -317,8 +320,13 @@ def build_l2_lsf_matched(
     fiber: int = 1,
     **kwargs,
 ) -> datamodels.L2Model:
-    """Paint an ideal L2 then apply the HDF detector LSF (see ``apply_lsf=True``)."""
-    return build_l2(
+    """
+    Paint an ideal L2 then apply the HDF detector LSF (see ``apply_lsf=True``).
+
+    **Obsolete.** It is kept for existing callers; new code should use
+    :func:`~hispecdrp.simulations.simulate_level1.simulate_L1`.
+    """
+    return make_l2(
         rv_km_s,
         spectrograph=spectrograph,
         template=template,
@@ -328,7 +336,7 @@ def build_l2_lsf_matched(
     )
 
 
-def build_ccfopt_mask(
+def make_ccfopt_mask(
     template: str,
     output_dir: str | Path,
     *,
@@ -348,7 +356,7 @@ def build_ccfopt_mask(
     Build a CCF-opt delta mask from a template via seed detection, ideal L2, and line-by-line RV.
 
     Runs gradient seed detection on the 1D template, paints an injected-RV=0 L2 with
-    :func:`build_l2` (unless ``l2`` is provided), then calls
+    :func:`make_l2` (unless ``l2`` is provided), then calls
     :func:`~hispecdrp.utils.line_mask_utils.build_ccfopt_line_mask_from_l2_line_by_line_rv`
     with ccfopt line-by-line defaults.
 
@@ -399,7 +407,7 @@ def build_ccfopt_mask(
         )
 
     if l2 is None:
-        l2 = build_l2(
+        l2 = make_l2(
             0.0,
             spectrograph=spectrograph,
             template=template,
@@ -436,7 +444,7 @@ def ensure_lsf_ccfopt_mask(
 
     The packaged ``lte040...lsf.ccfopt.delta.mas`` is a two-order smoke file
     (``n_lines=18``). Ideal-spectrum recovery needs the full echelle product
-    written by :func:`build_ccfopt_mask` with ``apply_lsf=True``.
+    written by :func:`make_ccfopt_mask` with ``apply_lsf=True``.
     """
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -445,7 +453,7 @@ def ensure_lsf_ccfopt_mask(
     n_lines = int((meta or {}).get("n_lines") or 0)
     if dest.is_file() and n_lines >= int(min_lines):
         return str(dest)
-    _, path, _ = build_ccfopt_mask(
+    _, path, _ = make_ccfopt_mask(
         template,
         out_dir,
         spectrograph=spectrograph,
@@ -456,7 +464,7 @@ def ensure_lsf_ccfopt_mask(
     return path
 
 
-def build_ccfopt_mask_lsf_matched(
+def make_ccfopt_mask_lsf_matched(
     template: str,
     output_dir: str | Path,
     *,
@@ -471,7 +479,7 @@ def build_ccfopt_mask_lsf_matched(
     LSF product (``*.lfc_lsf.ccfopt.delta.mas``). Otherwise uses the HDF PSF
     library (``*.lsf.ccfopt.delta.mas``).
     """
-    return build_ccfopt_mask(
+    return make_ccfopt_mask(
         template,
         output_dir,
         spectrograph=spectrograph,
@@ -561,7 +569,7 @@ def recover_stellar_rv(
     return inj_m_s, rec_m_s, err_m_s
 
 
-def build_l2_and_recover_rv(
+def make_l2_and_recover_rv(
     bulk_rv_km_s: float,
     *,
     template: str,
@@ -576,13 +584,16 @@ def build_l2_and_recover_rv(
     """
     Paint template onto BSPEC WAVE and recover RV (ideal-spectrum default mode).
 
+    **Obsolete.** It is kept for existing callers; new code should use
+    :func:`~hispecdrp.simulations.simulate_level1.simulate_L1` to make the L2's input spectrum.
+
     Returns ``(l2, injected_m_s, recovered_m_s, rv_err_m_s)``.
     """
     paint_order = stellar_rv_overrides.pop(
         "mask_ccf_pixel_interp_order",
         IDEAL_SPECTRUM_STELLAR_RV_KW["mask_ccf_pixel_interp_order"],
     )
-    l2 = build_l2(
+    l2 = make_l2(
         bulk_rv_km_s,
         spectrograph=spectrograph,
         template=template,

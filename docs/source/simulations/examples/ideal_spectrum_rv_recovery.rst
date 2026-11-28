@@ -10,7 +10,7 @@ prints the same recovery table and residual plot (cm/s; mean and ``np.std``
 with ``ddof=0``).
 
 1. **Native L2** (section 2):
-   :func:`~hispecdrp.simulations.simulate_spectra.build_l2` onto the echelle WAVE
+   :func:`~hispecdrp.simulations.simulate_spectra.make_l2` onto the echelle WAVE
    grid. Fast; no KOA cache.
 2. **Rate map → Stage 1** (section 3): native rate map, wrap as L0, extract
    and blaze.
@@ -138,18 +138,18 @@ used by sections 2–4.
 2. Native L2 injection
 ----------------------
 
-:func:`~hispecdrp.simulations.simulate_spectra.build_l2` paints the Doppler-shifted
+:func:`~hispecdrp.simulations.simulate_spectra.make_l2` paints the Doppler-shifted
 template onto a native BSPEC L2, then
 :func:`~hispecdrp.simulations.simulate_spectra.recover_stellar_rv` recovers the RV.
 Requires the preamble and section 1 only.
 
 .. code-block:: python
 
-   from hispecdrp.simulations.simulate_spectra import build_l2, recover_stellar_rv
+   from hispecdrp.simulations.simulate_spectra import make_l2, recover_stellar_rv
 
 
    def recover_native(bulk):
-       l2 = build_l2(
+       l2 = make_l2(
            bulk,
            template=TEMPLATE,
            fiber=FIBER,
