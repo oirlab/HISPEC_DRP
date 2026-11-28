@@ -9,11 +9,8 @@ import astropy.units as u
 import pytest
 
 import hispecdrp.simulations as simulations
-from hispecdrp.utils.spectral_template_utils import (
-    fetch_svo_2mass_filter,
-    get_spectral_template_path,
-    load_btsettl_spectrum,
-)
+from hispecdrp.utils.photometry import fetch_svo_2mass_filter
+from hispecdrp.utils.spectral_template_utils import get_spectral_template_path, load_btsettl_spectrum
 
 
 @pytest.mark.slow
