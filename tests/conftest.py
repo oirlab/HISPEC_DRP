@@ -38,7 +38,8 @@ def pytest_addoption(parser):
         default=None,
         help=(
             "Directory for the shared simulated cal DB (built for tests marked cal_db). It is kept after the "
-            "run and reused while complete. Default: <pytest cache dir>/d/hispec_cal_db."
+            "run and reused while complete. Default: $HISPECDRP_TEST_CAL_DB_DIR if set, else "
+            "<astropy cache dir>/hispecdrp/test_cal_db."
         ),
     )
     parser.addoption(
@@ -97,8 +98,11 @@ def pytest_configure(config):
 def _cal_db_root(config) -> str:
     root = config.getoption("--cal-db-dir")
     if root is None:
-        root = str(config.cache.mkdir("hispec_cal_db"))
-    return os.path.abspath(root)
+        root = os.environ.get("HISPECDRP_TEST_CAL_DB_DIR")
+    if root is None:
+        from astropy.config import get_cache_dir_path
+        root = str(get_cache_dir_path() / "hispecdrp" / "test_cal_db")
+    return os.path.abspath(os.path.expanduser(root))
 
 
 def pytest_sessionstart(session):

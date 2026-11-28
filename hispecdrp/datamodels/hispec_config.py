@@ -29,17 +29,7 @@ class HISPECConfig:
     # Effective area of the Keck primary mirror, after obscuration (D~9.84 m).
     telescope_primary_area : ClassVar[Quantity] = 76.0 * u.m**2
     
-    # (ny, nx) of the detector plane. Read by DataModel.default_detector_size
-    # (the base implementation just returns config.DETECTOR_SIZE) to resolve
-    # the DETECTOR_SIZE_Y/DETECTOR_SIZE_X symbols in an IMAGE_HDU `shape=`
-    # spec (see DataModel._resolve_shape_axis), as a last resort when no
-    # extension's already-set real data and no explicit `shape=` constructor
-    # override provide it instead. HISPEC has one detector, so this default
-    # is all that's needed; an instrument with multiple, differently sized
-    # detectors would instead give this config class one attribute per
-    # detector (e.g. IFS_DETECTOR_SIZE, IMG_DETECTOR_SIZE) and override
-    # `default_detector_size` on the relevant model classes to pick between
-    # them from instance state (e.g. self.meta.instrument_mode).
+    # Detector size including reference channel
     DETECTOR_SIZE : ClassVar[tuple[int, int]] = (4096, 4160)
 
     # TODO: Move LFC params to the calibration DB.
@@ -59,6 +49,20 @@ class HISPECConfig:
         'LFC-R' : {
             'nu0' : scipy.constants.c / (1559.914 * 1E-9), # Hz
             'delta_nu' : 16E9, # Hz
+        },
+    }
+
+    # TODO: Placeholder values until the real HISPEC etalons are characterized. The cavity length
+    # (meters, vacuum gap) gives an FSR of exactly 30 GHz, about 80 lines per order in both
+    # spectrographs. A finesse of 30 gives lines with a FWHM of FSR / finesse = 1 GHz.
+    etalon_params : ClassVar[dict[str, dict[str, float]]] = {
+        'BSPEC' : {
+            'cavity_length' : scipy.constants.c / (2 * 30E9), # m
+            'finesse' : 30,
+        },
+        'RSPEC' : {
+            'cavity_length' : scipy.constants.c / (2 * 30E9), # m
+            'finesse' : 30,
         },
     }
 

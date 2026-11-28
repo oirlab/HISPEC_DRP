@@ -495,6 +495,21 @@ def get_cal_db_paths() -> dict | None:
     return load_cal_db(os.path.dirname(os.path.normpath(cache)))
 
 
+def get_sim_cal(cal_type: str, spectrograph: str) -> datamodels.CalibrationModel:
+    """
+    Returns the calibration of the given type and spectrograph from the cal DB that
+    KOA_CALIBRATION_CACHE points at, opened as a model.
+
+    The cal DB holds exactly one calibration of each type per spectrograph, so no selection by
+    date is needed.
+    """
+    with HISPECCalibrationStore(connect_remote=False) as store:
+        records = [r for r in store.query(cal_type=cal_type) if r['spectrograph'] == spectrograph]
+        assert len(records) == 1, f"Expected one {cal_type} for {spectrograph} in the cal DB, found {len(records)}."
+        path, _ = store.get_calibration(records[0])
+    return datamodels.open(path)
+
+
 def make_cal_db(root: str) -> dict:
     """Build the cal DB at root, replacing any previous one there, and write its manifest last.
 
