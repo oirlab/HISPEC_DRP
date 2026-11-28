@@ -4,7 +4,7 @@ import os
 import pytest
 
 from hispecdrp import Stage1Pipeline, datamodels
-from tests.sim_cals import get_cal_db_paths
+from tests.utils import get_cal_db_paths
 
 CALS = [
     'dq', 'saturation', 'gain', 'bias', 'rn', 'dark', 'detflat',

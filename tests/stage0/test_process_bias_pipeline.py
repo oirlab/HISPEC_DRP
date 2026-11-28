@@ -3,7 +3,7 @@
 from hispecdrp import ProcessBiasPipeline
 from hispecdrp import datamodels
 from tests.utils import make_ramp_model
-from tests.sim_cals import make_stage0_cals
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
 import numpy as np
 import os
 from hispecdrp.primitives.bias_subtraction.master_bias_primitive import MakeMasterBiasPrimitive

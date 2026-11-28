@@ -6,7 +6,7 @@ import os
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 from hispecdrp.primitives.ramp_fitting.utils import get_mid_delta_times_ramp,get_ramp_chunks
 from tests.utils import make_ramp_model
-from tests.sim_cals import make_stage0_cals
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
 
 def test_ramp_fitting_readnoise_dominated(tmp_path):
     np.random.seed(12345)

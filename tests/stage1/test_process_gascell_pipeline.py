@@ -6,8 +6,7 @@ from hispecdrp import ProcessGasCellPipeline, Stage1Pipeline, datamodels
 from hispecdrp.primitives import wavesol
 from hispecdrp.simulations.simulate_rate_map import SimulateRateMap
 from hispecdrp.simulations.simulate_up_the_ramp import stack_wavelength_solution_rows
-from tests.sim_cals import make_gascell_L0
-from tests.utils import add_noise_L0
+from hispecdrp.simulations.simulate_cals import add_noise_L0, make_gascell_L0
 
 
 @pytest.mark.cal_db

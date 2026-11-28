@@ -1,54 +1,62 @@
-"""Build the simulated HISPEC calibrations shared across the pytest suite.
+"""
+Builds simulated HISPEC calibrations and the simulated inputs they are made from.
 
 Port of the scripts ``create_hispec_detector_cals.py``, ``create_hispec_wavesol_cals.py``,
-``create_hispec_fiberflat_cals.py`` and ``create_hispec_lfc_cals.py``. Every calibration is
-registered in the calibration store at ``KOA_CALIBRATION_CACHE``, which writes it to disk, so
-only file paths are kept. ``pytest_sessionstart`` in ``tests/conftest.py`` points the store at this
-cal DB, building it if needed, so tests find the cals through the store.
+``create_hispec_fiberflat_cals.py`` and ``create_hispec_lfc_cals.py``. Calibrations are registered
+in the calibration store at ``KOA_CALIBRATION_CACHE`` unless ``register=False``.
 
-Calibrations built by `build_hispec_cals` for BSPEC and RSPEC, in dependency order:
+`make_hispec_cals` makes the calibrations for BSPEC and RSPEC in dependency order:
 
 1. Detector cals (`make_stage0_cals` defaults at full detector size, reference pixels flagged in the DQ).
-2. Simulated wavelength solution from the HDF model, needed by the fiberflat pipeline.
+2. Simulated wavelength solution from the HDF model, the initial wavesol of the fiberflat pipeline.
 3. Trace positions, trace profiles and fiberflat from simulated fiberflat rate maps.
 4. LFC wavesol and LSF from noisy simulated LFC rate maps, extracted with the cals above.
 
-The stage0 tests call `make_stage0_cals` with their own small shapes and ``register=False``.
-
-`make_gascell_L0` simulates gas cell inputs for tests; nothing from it goes in the cal DB.
+`make_gascell_L0` simulates gas cell inputs; nothing from it goes in the calibrations.
 """
 from __future__ import annotations
 
-import json
 import os
-import shutil
+from datetime import datetime, timezone
 
 import astropy.time
 import astropy.units as u
 import numpy as np
 
-from hispecdrp import (
-    ProcessFiberflatsPipeline,
-    ProcessLFCPipeline,
-    Stage1Pipeline,
-    datamodels,
-)
-from hispecdrp.calibrations import HISPECCalibrationStore
-from hispecdrp.primitives.blaze_correction.blaze_correction_primitive import (
-    lamp_spectrum_shape,
-)
-from hispecdrp.primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
-from hispecdrp.primitives.wavesol.gascell_utils import read_gascell_fts
-from hispecdrp.simulations.simulate_rate_map import SimulateRateMap
-from tests.utils import add_noise_L0
+from .. import datamodels
+from ..calibrations import HISPECCalibrationStore
+from ..pipelines import ProcessFiberflatsPipeline, ProcessLFCPipeline, Stage1Pipeline
+from ..primitives.blaze_correction.blaze_correction_primitive import lamp_spectrum_shape
+from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
+from ..primitives.wavesol.gascell_utils import read_gascell_fts
+from .simulate_rate_map import SimulateRateMap
+
+__all__ = [
+    "add_noise_L0",
+    "get_sim_cal",
+    "make_dq_array_refchan",
+    "make_fiberflat_L0",
+    "make_fiberflat_cals",
+    "make_gascell_L0",
+    "make_hispec_cals",
+    "make_lfc_L0",
+    "make_lfc_L0s",
+    "make_lfc_cals",
+    "make_sim_wavesol",
+    "make_stage0_cals",
+    "normalize_whitelight",
+]
 
 #DATETIME_OBS = "2026-08-26T00:00:00.000"
-from datetime import datetime, timezone
 DATETIME_OBS = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
 SHAPE = datamodels.HISPECConfig.DETECTOR_SIZE
 FIBERS = [i for i in range(1, datamodels.HISPECConfig.num_fibers+1)]
 LFC_NFRAMES = 3
 LFC_MAX_SNR = 200
+
+# Module-level generator: reproducible across a session, but each call draws new noise,
+# without reseeding the global np.random state.
+RNG = np.random.default_rng(1)
 
 
 def _register(model, register: bool = True):
@@ -58,6 +66,105 @@ def _register(model, register: bool = True):
     with HISPECCalibrationStore(connect_remote=False) as store:
         path, _ = store.register_calibration(model)
     return path
+
+
+def get_sim_cal(cal_type: str, spectrograph: str) -> datamodels.CalibrationModel:
+    """
+    Returns the calibration of the given type and spectrograph from the calibration store that
+    KOA_CALIBRATION_CACHE points at, opened as a model.
+
+    The store must hold exactly one calibration of that type for that spectrograph, as a store
+    made by `make_hispec_cals` does, so no selection by date is needed.
+    """
+    with HISPECCalibrationStore(connect_remote=False) as store:
+        records = [r for r in store.query(cal_type=cal_type) if r['spectrograph'] == spectrograph]
+        assert len(records) == 1, f"Expected one {cal_type} for {spectrograph} in the cal DB, found {len(records)}."
+        path, _ = store.get_calibration(records[0])
+    return datamodels.open(path)
+
+
+#######################
+#### L0 noise #########
+#######################
+
+def add_noise_L0(
+    model : datamodels.DataModel,
+    max_snr : float,
+    exposure_time : float | None = None,
+    rn : float = 1.0,
+    copy : bool = False,
+    solve_for : str = 'rate',
+):
+    """
+    Bring a noiseless L0 rate map to a peak SNR, then add Poisson and read noise.
+
+    The brightest pixel is given SNR ``max_snr`` for the read noise ``rn``, either by
+    rescaling the rate at a fixed exposure time (``solve_for='rate'``) or by keeping the
+    rate and solving for the exposure time (``solve_for='exposure_time'``). The variances
+    are computed from the noiseless rate, and ``rate_err = sqrt(var_poisson + var_rnoise)``,
+    the same convention as ramp fitting. A Gaussian draw with that error is then added
+    to the rate.
+
+    Parameters
+    ----------
+    model : datamodels.DataModel
+        L0 model with a noiseless ``rate`` in e-/s.
+    max_snr : float
+        SNR of the brightest pixel.
+    exposure_time : float | None
+        Exposure time in s for ``solve_for='rate'``. Defaults to ``model.meta.exposure_time``,
+        or 60 s if unset. Must be None for ``solve_for='exposure_time'``.
+    rn : float
+        Effective read noise of the exposure in e-.
+    copy : bool
+        If True, modify a copy of the input model; otherwise modify it in place. Default is False.
+    solve_for : str
+        What to change to reach ``max_snr``:
+
+        - ``'rate'``: rescale the rate at the given exposure time.
+        - ``'exposure_time'``: keep the rate, solve for the exposure time and write it to
+          ``model.meta.exposure_time``.
+
+    Returns
+    -------
+    datamodels.DataModel
+        Model with noisy ``rate``, ``rate_err`` in e-/s, and ``rate_var_poisson`` and
+        ``rate_var_rnoise`` in (e-/s)^2.
+    """
+    if solve_for not in ('rate', 'exposure_time'):
+        raise ValueError(f"solve_for must be 'rate' or 'exposure_time', got {solve_for!r}")
+    if solve_for == 'exposure_time' and exposure_time is not None:
+        raise ValueError("exposure_time is solved for with solve_for='exposure_time'; don't pass it")
+    if copy:
+        model = model.copy()
+    rate = np.asarray(model.rate, dtype=np.float64)
+    peak_rate = np.nanmax(rate)
+
+    # Peak counts N with N / sqrt(N + rn^2) = max_snr
+    snr2 = float(max_snr)**2
+    peak_counts = (snr2 + np.sqrt(snr2**2 + 4 * snr2 * rn**2)) / 2
+
+    # Reach the peak counts by scaling the rate, or by choosing the exposure time
+    if solve_for == 'rate':
+        if exposure_time is None:
+            exposure_time = model.meta.exposure_time or 60.0
+        t = float(exposure_time)
+        rate = rate * peak_counts / (peak_rate * t)
+    else:
+        t = peak_counts / peak_rate
+        model.meta.exposure_time = t
+
+    # Variances of the rate (e-/s)^2: Poisson N/t^2 = rate/t, read noise rn^2/t^2
+    var_poisson = np.clip(rate, 0, None) / t
+    var_rnoise = np.full(rate.shape, rn**2 / t**2)
+    rate_err = np.sqrt(var_poisson + var_rnoise)
+
+    model.rate = (rate + RNG.normal(0.0, rate_err)).astype(np.float32)
+    model.rate_err = rate_err.astype(np.float32)
+    model.rate_var_poisson = var_poisson.astype(np.float32)
+    model.rate_var_rnoise = var_rnoise.astype(np.float32)
+    return model
+
 
 #########################
 #### Detector cals ######
@@ -425,7 +532,11 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
     return model
 
 
-def build_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
+###########################
+#### All calibrations ####
+###########################
+
+def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
     """Build and register all shared calibrations; L0/L1 inputs are saved under output_dir.
 
     For BSPEC and RSPEC: the detector cals, the simulated wavesol, the fiberflat cals and the LFC wavesol
@@ -449,80 +560,4 @@ def build_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
         out['lfc_L0'] = [model._filepath for model in lfc_models_L0]
         out.update(make_lfc_cals(lfc_models_L0))
         del lfc_models_L0
-    return paths
-
-
-########################
-#### Persistent cal DB ####
-########################
-
-CAL_DB_CACHE = 'KOA_CALIBRATION_CACHE'
-CAL_DB_INPUTS = 'inputs'
-CAL_DB_MANIFEST = 'manifest.json'
-
-
-def _map_paths(paths, func):
-    if isinstance(paths, dict):
-        return {k: _map_paths(v, func) for k, v in paths.items()}
-    if isinstance(paths, list):
-        return [_map_paths(v, func) for v in paths]
-    return func(paths)
-
-
-def _all_paths(paths) -> list[str]:
-    out = []
-    _map_paths(paths, out.append)
-    return out
-
-
-def load_cal_db(root: str) -> dict | None:
-    """Return the paths of a complete cal DB at root, or None if it is missing or incomplete."""
-    manifest_path = os.path.join(root, CAL_DB_MANIFEST)
-    if not os.path.isfile(manifest_path):
-        return None
-    with open(manifest_path) as f:
-        paths = _map_paths(json.load(f), lambda p: os.path.join(root, p))
-    if not all(os.path.isfile(p) for p in _all_paths(paths)):
-        return None
-    return paths
-
-
-def get_cal_db_paths() -> dict | None:
-    """Paths of the cal DB that KOA_CALIBRATION_CACHE points at (``{spectrograph: {name: path}}``), or None."""
-    cache = os.getenv('KOA_CALIBRATION_CACHE')
-    if not cache:
-        return None
-    return load_cal_db(os.path.dirname(os.path.normpath(cache)))
-
-
-def get_sim_cal(cal_type: str, spectrograph: str) -> datamodels.CalibrationModel:
-    """
-    Returns the calibration of the given type and spectrograph from the cal DB that
-    KOA_CALIBRATION_CACHE points at, opened as a model.
-
-    The cal DB holds exactly one calibration of each type per spectrograph, so no selection by
-    date is needed.
-    """
-    with HISPECCalibrationStore(connect_remote=False) as store:
-        records = [r for r in store.query(cal_type=cal_type) if r['spectrograph'] == spectrograph]
-        assert len(records) == 1, f"Expected one {cal_type} for {spectrograph} in the cal DB, found {len(records)}."
-        path, _ = store.get_calibration(records[0])
-    return datamodels.open(path)
-
-
-def make_cal_db(root: str) -> dict:
-    """Build the cal DB at root, replacing any previous one there, and write its manifest last.
-
-    Only the cache, inputs and manifest under root are removed, never anything else in root.
-    Expects KOA_CALIBRATION_CACHE to point at ``<root>/KOA_CALIBRATION_CACHE``.
-    """
-    for name in (CAL_DB_MANIFEST, CAL_DB_CACHE, CAL_DB_INPUTS):
-        path = os.path.join(root, name)
-        if os.path.isdir(path):
-            shutil.rmtree(path)
-        elif os.path.isfile(path):
-            os.remove(path)
-    paths = build_hispec_cals(os.path.join(root, CAL_DB_INPUTS))
-    with open(os.path.join(root, CAL_DB_MANIFEST), 'w') as f:
-        json.dump(_map_paths(paths, lambda p: os.path.relpath(p, root)), f, indent=2)
     return paths

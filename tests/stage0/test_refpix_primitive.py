@@ -10,7 +10,7 @@ from hispecdrp.primitives.refpix.refpix_primitive import RefPixelCorrectionPrimi
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 
 from tests.utils import make_ramp_model
-from tests.sim_cals import make_stage0_cals
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
 
 def test_refpix_primitive(tmp_path):
     np.random.seed(12345)

@@ -4,8 +4,7 @@ import numpy as np
 import pytest
 
 from hispecdrp import Stage1Pipeline
-from tests.sim_cals import make_fiberflat_L0
-from tests.utils import add_noise_L0
+from hispecdrp.simulations.simulate_cals import add_noise_L0, make_fiberflat_L0
 
 
 @pytest.mark.cal_db

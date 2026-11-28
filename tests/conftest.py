@@ -112,7 +112,7 @@ def pytest_sessionstart(session):
     The DB itself is only built for tests marked ``cal_db`` (see `pytest_runtest_setup`).
     Tests that register cals themselves use ``standalone_cal_cache``.
     """
-    from tests.sim_cals import CAL_DB_CACHE
+    from tests.utils import CAL_DB_CACHE
 
     root = _cal_db_root(session.config)
     os.makedirs(root, exist_ok=True)
@@ -126,13 +126,14 @@ _CAL_DB_READY = False
 def pytest_runtest_setup(item):
     """Before the first test marked ``cal_db``, build the shared cal DB if it is missing or incomplete.
 
-    The DB is kept after the run and reused while complete (see ``tests/sim_cals.py`` for what is
-    built). Use --remake-cal-db to rebuild it and --cal-db-dir to choose where it lives.
+    The DB is kept after the run and reused while complete (see
+    ``hispecdrp/simulations/simulate_cals.py`` for what is built). Use --remake-cal-db to rebuild it
+    and --cal-db-dir to choose where it lives.
     """
     global _CAL_DB_READY
     if _CAL_DB_READY or item.get_closest_marker("cal_db") is None:
         return
-    from tests.sim_cals import load_cal_db, make_cal_db
+    from tests.utils import load_cal_db, make_cal_db
 
     root = _cal_db_root(item.config)
     if item.config.getoption("--remake-cal-db") or load_cal_db(root) is None:

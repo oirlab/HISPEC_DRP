@@ -6,7 +6,7 @@ from hispecdrp import datamodels
 from hispecdrp.driver import ConfigFile
 
 from tests.utils import save_config_yaml, make_ramp_model
-from tests.sim_cals import make_stage0_cals
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
 
 import numpy as np
 import os

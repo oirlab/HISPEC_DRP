@@ -6,7 +6,8 @@ and a simultaneous etalon in fiber 3. Each fiber is rendered onto the detector w
 :class:`~hispecdrp.simulations.simulate_rate_map.SimulateRateMap` (``prf_convolution``).
 
 The trace calibrations needed to extract the result come from a calibration DB: the simulated one
-the tests build (``tests/sim_cals.py``), one made by the user, or the production DB.
+the tests build with :mod:`hispecdrp.simulations.simulate_cals`, one made by the user, or the
+production DB.
 """
 
 from __future__ import annotations

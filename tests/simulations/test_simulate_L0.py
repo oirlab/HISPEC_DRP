@@ -7,7 +7,7 @@ from hispecdrp import datamodels
 from hispecdrp.datamodels.hispec_config import HISPECConfig
 from hispecdrp.primitives.spectral_extraction.extract_box import extract_spectrum_box
 from hispecdrp.simulations.simulate_level0 import simulate_L0
-from tests.sim_cals import get_sim_cal
+from hispecdrp.simulations.simulate_cals import get_sim_cal
 
 # Five BSPEC orders spread across the band (1.00 to 1.29 microns), to keep the simulations fast.
 ORDERS = [114, 122, 130, 138, 146]

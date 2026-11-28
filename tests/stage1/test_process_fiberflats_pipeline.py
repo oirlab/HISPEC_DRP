@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from hispecdrp import datamodels, ProcessFiberflatsPipeline
 
-from tests.sim_cals import make_fiberflat_L0
+from hispecdrp.simulations.simulate_cals import make_fiberflat_L0
 
 
 @pytest.mark.cal_db
