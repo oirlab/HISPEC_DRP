@@ -20,7 +20,7 @@ def test_hispec_cals():
     assert set(paths) == {'BSPEC', 'RSPEC'}
     for spectrograph, cals in paths.items():
         assert len(cals['fiberflat_L0']) == 3
-        assert len(cals['lfc_L0']) == 3
+        assert os.path.isfile(cals['lfc_L0'])
         for name in CALS:
             assert os.path.isfile(cals[name])
             model = datamodels.open(cals[name], meta_only=True)

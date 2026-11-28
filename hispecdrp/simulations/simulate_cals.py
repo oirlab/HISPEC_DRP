@@ -11,7 +11,10 @@ in the calibration store at ``KOA_CALIBRATION_CACHE`` unless ``register=False``.
 2. ZEMAX wavelength solution from the HDF model (``zemax_wavesol``), the initial wavesol of the
    fiberflat pipeline.
 3. Trace positions, trace profiles and fiberflat from simulated fiberflat rate maps.
-4. LFC wavesol and LSF from noisy simulated LFC rate maps, extracted with the cals above.
+4. LFC wavesol and LSF from one noiseless simulated LFC rate map, extracted with the cals above.
+
+Every input frame is noiseless, and each cal is made from one frame, except the fiberflat cals,
+which need one frame per illuminated fiber. Nothing is coadded.
 
 `make_gascell_L0` simulates gas cell inputs; nothing from it goes in the calibrations.
 """
@@ -41,7 +44,6 @@ __all__ = [
     "make_gascell_L0",
     "make_hispec_cals",
     "make_lfc_L0",
-    "make_lfc_L0s",
     "make_lfc_cals",
     "make_stage0_cals",
     "make_zemax_wavesol",
@@ -52,8 +54,6 @@ __all__ = [
 DATETIME_OBS = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
 SHAPE = datamodels.HISPECConfig.DETECTOR_SIZE
 FIBERS = [i for i in range(1, datamodels.HISPECConfig.num_fibers+1)]
-LFC_NFRAMES = 3
-LFC_MAX_SNR = 200
 
 # Module-level generator: reproducible across a session, but each call draws new noise,
 # without reseeding the global np.random state.
@@ -446,32 +446,14 @@ def make_lfc_L0(
     return model
 
 
-def make_lfc_L0s(
-    spectrograph: str,
-    output_dir: str | None = None,
-    Nframes: int = LFC_NFRAMES,
-    max_snr: float = LFC_MAX_SNR,
-) -> list[datamodels.L0Model]:
-    """Nframes noisy copies of the LFC rate map in all three fibers, each with peak SNR max_snr.
-
-    If output_dir is given, each is saved there with the suffix ``LFC-<i>``.
-    """
-    model_L0 = make_lfc_L0(spectrograph)
-    models_L0 = [add_noise_L0(model_L0, copy=True, max_snr=max_snr) for _ in range(Nframes)]
-    if output_dir is not None:
-        for i, model in enumerate(models_L0, start=1):
-            model.save(output_dir=output_dir, suffix=f'LFC-{i}')
-    return models_L0
-
-
-def make_lfc_cals(lfc_L0s: list, register: bool = True) -> dict:
-    """Run Stage1Pipeline and then ProcessLFCPipeline with default settings on the LFC L0s (models or paths)
+def make_lfc_cals(lfc_L0, register: bool = True) -> dict:
+    """Run Stage1Pipeline and then ProcessLFCPipeline with default settings on the LFC L0 (a model or path)
     to make the LFC wavesol and LSF cals.
 
     All three fibers carry the LFC, so there is one fiber group with one wavesol and one LSF.
     Returns ``{name: path}`` of the registered cals, or ``{name: model}`` if register is False.
     """
-    models_L1 = Stage1Pipeline.call([datamodels.open(m) for m in lfc_L0s], save_result=False)
+    models_L1 = Stage1Pipeline.call([datamodels.open(lfc_L0)], save_result=False)
     primitives = {
         'register_wave_cal': {'run': False},
         'register_lsf_cal': {'run': False},
@@ -557,8 +539,10 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
         out['fiberflat_L0'] = [model._filepath for model in ff_models_L0]
         out.update(make_fiberflat_cals(ff_models_L0))
         del ff_models_L0
-        lfc_models_L0 = make_lfc_L0s(spectrograph, output_dir)
-        out['lfc_L0'] = [model._filepath for model in lfc_models_L0]
-        out.update(make_lfc_cals(lfc_models_L0))
-        del lfc_models_L0
+        # One noiseless LFC rate map; simulated cals never need coadding.
+        lfc_model_L0 = make_lfc_L0(spectrograph)
+        lfc_model_L0.save(output_dir=output_dir, suffix='LFC')
+        out['lfc_L0'] = lfc_model_L0._filepath
+        out.update(make_lfc_cals(lfc_model_L0))
+        del lfc_model_L0
     return paths
