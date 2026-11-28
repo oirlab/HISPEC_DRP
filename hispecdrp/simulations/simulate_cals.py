@@ -32,6 +32,7 @@ from ..calibrations import HISPECCalibrationStore
 from ..pipelines import ProcessFiberflatsPipeline, ProcessLFCPipeline, Stage1Pipeline
 from ..primitives.blaze_correction.blaze_correction_primitive import lamp_spectrum_shape
 from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
+from ..primitives.line_fitting.fit_uranium_lines_primitive import LINELIST_DIR, _read_linelist
 from ..primitives.wavesol.gascell_utils import read_gascell_fts
 from .simulate_rate_map import SimulateRateMap
 
@@ -46,6 +47,7 @@ __all__ = [
     "make_lfc_L0",
     "make_lfc_cals",
     "make_stage0_cals",
+    "make_hcl_L0",
     "make_zemax_wavesol",
     "normalize_whitelight",
 ]
@@ -466,6 +468,55 @@ def make_lfc_cals(lfc_L0, register: bool = True) -> dict:
         model.meta.origin = 'KECK'
         paths[name] = _register(model, register)
     return paths
+
+
+#####################################
+#### Hollow cathode lamp (HCL) ####
+#####################################
+
+def make_hcl_L0(
+    spectrograph: str,
+    do_fibers: int | list[int] | None = None,
+) -> datamodels.L0Model:
+    """
+    Simulates a noiseless rate map of the uranium hollow cathode lamp (HCL) in the fibers do_fibers and returns it.
+
+    The lines are the vacuum wavelengths and relative photon fluxes of ``HCL_lines_nir.txt``, the
+    same list :class:`~hispecdrp.primitives.line_fitting.fit_uranium_lines_primitive.FitUraniumLinesPrimitive`
+    fits. Each line is rendered as an unresolved line with a photon rate equal to its relative flux,
+    in ph/s. By default all three fibers are lit.
+    """
+    wave, flux = _read_linelist(os.path.join(LINELIST_DIR, "HCL_lines_nir.txt"))
+    srm = SimulateRateMap()
+    if do_fibers is None:
+        do_fibers = FIBERS
+    do_fibers = [int(f) for f in np.atleast_1d(do_fibers)]
+    for fiber in do_fibers:
+        srm.set_fiber_spectrum(
+            fiber_number=fiber,
+            spectrum_wavelengths=wave * u.micron,
+            spectrum_flux=flux * u.ph / u.s,
+            continuous=False,
+        )
+    rate = srm.create_native_rate_map(
+        spectrograph=spectrograph,
+        method='prf_convolution',
+        save=False,
+    ).astype(np.float32)
+    model = datamodels.L0Model(
+        rate=rate,
+        meta={
+            'spectrograph': spectrograph,
+            'datetime_obs': DATETIME_OBS,
+            'exposure_type': 'SPEC',
+            'exposure_time': 60.0,
+            'target_name': 'HCL',
+            'origin': 'KECK',
+        },
+    )
+    for fiber in range(1, model.num_fibers + 1):
+        setattr(model.meta, f'object_fiber{fiber}', 'HCL' if fiber in do_fibers else 'BLOCKED')
+    return model
 
 
 #################

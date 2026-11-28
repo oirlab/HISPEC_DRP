@@ -23,7 +23,7 @@ def _synthetic_uranium_l2(seed: int = 0):
     line-list line inside it is drawn as a Gaussian (FWHM 3 px) scaled by its relative flux.
     """
     rng = np.random.default_rng(seed)
-    lamp_wvl, lamp_flux = _read_linelist(LINELIST_DIR / "UNe_lines_nir.txt")
+    lamp_wvl, lamp_flux = _read_linelist(LINELIST_DIR / "HCL_lines_nir.txt")
 
     pix = np.arange(N_PIX, dtype=float)
     sigma_pix = 3.0 / 2.3548

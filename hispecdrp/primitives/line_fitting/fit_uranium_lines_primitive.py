@@ -108,7 +108,7 @@ class FitUraniumLinesPrimitive(BasePrimitive):
         do_fibers, do_orders = self.get_do_traces(input_model, self.do_fibers, self.do_orders)
         order_start = input_model.meta.order_start
 
-        lamp_wvl, lamp_flux = _read_linelist(os.path.join(LINELIST_DIR, "UNe_lines_nir.txt"))
+        lamp_wvl, lamp_flux = _read_linelist(os.path.join(LINELIST_DIR, "HCL_lines_nir.txt"))
         logger.info(f'{len(lamp_wvl)} usable lines in the lamp line list')
 
         for fiber in do_fibers:

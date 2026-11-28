@@ -8,7 +8,7 @@ $defs:
       "WHITELIGHT",
       "LFC-R", "LFC-B",
       "ETALON-R", "ETALON-B",
-      "UNe", "GASCELL",
+      "HCL", "GASCELL",
       "SKY", "SPECKLE",
       "BLOCKED", "NONE"
     ]
