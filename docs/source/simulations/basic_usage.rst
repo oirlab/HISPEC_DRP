@@ -3,7 +3,7 @@ Basic Usage
 
 Short worked example for running HISPEC DRP end-to-end from a 1D stellar
 template: build a simulated BSPEC ramp, reduce it through Stage 0–2, and
-inspect the stellar-RV product using line-by-line ``ccf_line_mask`` with the
+inspect the stellar-RV product using line-by-line ``line_mask`` with the
 packaged **BT-Settl lte040** template.
 
 The packaged ``*.ccfopt.delta.mas`` mask paired with lte040 is calibrated on
@@ -179,7 +179,7 @@ Stage-0 KOA masters are registered into the local caldb as before.
 
 Same pipeline classes as real data.  Pass the shared trace / fiberflat / WAVE
 frames explicitly, skip ``barycorr`` when BERV = 0, and run line-by-line
-``ccf_line_mask`` with the E2E mask from step 2.
+``line_mask`` with the E2E mask from step 2.
 
 .. code-block:: python
 

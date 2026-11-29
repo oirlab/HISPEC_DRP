@@ -5,11 +5,11 @@ Stellar RV primitive (L2)
 The HISPEC DRP supports two cross-correlation based stellar radial-velocity (RV) algorithms
 dispatched by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`:
 
-``ccf_stellar_template``
+``template``
    Cross-correlate an observed spectrum against a (rest-frame) **template spectrum** in
    :math:`\ln\lambda` and fit the CCF peak to estimate RV.
 
-``ccf_line_mask``
+``line_mask``
    Cross-correlate an observed spectrum against a **line mask** (a weighted list of line
    locations, optionally with finite widths), producing a mask statistic as a function of trial
    velocity and fitting its peak to estimate RV.
@@ -32,7 +32,7 @@ At a high level, :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.S
 - optionally writes/opens Plotly previews and overlay-debug HTML via
   :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`.
 
-The ``ccf_line_mask`` implementation is inspired by public mask-line CCF descriptions and open code
+The ``line_mask`` implementation is inspired by public mask-line CCF descriptions and open code
 in the community; HISPEC DRP does not ship Keck KPF pipeline source.
 
 References
@@ -55,8 +55,15 @@ Units and conventions
   Some preview surfaces may *display* km/s for readability (labels/hover text), but stored values
   and primitive inputs/outputs remain m/s unless explicitly documented otherwise.
 
-- **Wavelengths**: wavelength arrays and chunk centers are in **micron** (µm), and chunk sizing uses
-  ``window_size_um`` (µm).
+- **Wavelengths**: wavelength arrays and chunk centers are in **micron** (µm).
+
+- **Chunks**: ``chunk_width_vel`` sets how each order is cut into chunks that each give one RV.
+  ``"LBL"`` (the default) gives each mask line its own chunk, ``"order"`` makes each echelle order
+  one chunk, and a number is the largest chunk width in **km/s**.
+
+- **Center and barycentric velocities**: ``ccf_input_velocity`` (m/s) falls back to the Gaia RV in
+  ``meta.target_gaia_rvsys`` when unset, and ``vel_bc`` (m/s) falls back to
+  ``meta.target_barycentric_velocity``, which the barycentric correction primitive writes.
 
 - **Tables**: outputs are written to ``RVCCF_FIB*`` (per-chunk) and ``RVCCFAVG_FIB*`` (fiber summary).
   Column units follow the table schema (typically RV in m/s and wavelength in µm).
@@ -110,7 +117,7 @@ Unified Plotly preview
 
 Overlay debug HTML
    Interactive spectrum + CCF overlay HTML for debugging mask-line (and template) behavior. For
-   ``ccf_line_mask``, the spectrum panel shows the observed spectrum with shifted mask segments,
+   ``line_mask``, the spectrum panel shows the observed spectrum with shifted mask segments,
    and a dense Lagrange-interpolated spectrum trace using the same interpolation order as the mask
    CCF.
 
@@ -118,18 +125,20 @@ The overlay debug page is written by
 :func:`~hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview.write_mask_overlay_debug_pages`.
 
 
-Workflow outline (``ccf_line_mask``)
-------------------------------------
+Workflow outline (``line_mask``)
+--------------------------------
 
 This is a high-level outline of what :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
-does when ``algorithm="ccf_line_mask"`` for one fiber (the template-CCF algorithm follows a different path).
+does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm follows a different path).
 
 #. **Entry point**
 
-   :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive._run_algorithm_ccf_line_mask`
-   resolves coarse velocity grid defaults (``v_min_coarse``, ``v_max_coarse``, ``v_step_coarse``),
-   optional centered-window configuration around ``ccf_input_velocity`` (``v_half_window``),
-   loads mask lines once, then calls the fiber driver:
+   :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive._run_algorithm_line_mask`
+   resolves velocity grid defaults (``vel_min``, ``vel_max``, ``vel_step``), the center velocity
+   (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_ccf_input_velocity`)
+   and window (``v_half_window``), and the barycentric velocity
+   (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_vel_bc`),
+   then calls the fiber driver:
 
    - :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.run_ccf_line_mask_for_fiber`
 
@@ -137,18 +146,20 @@ does when ``algorithm="ccf_line_mask"`` for one fiber (the template-CCF algorith
 
    The fiber driver constructs a **uniform** velocity grid:
 
-   - ``ccf_input_velocity ± v_half_window`` at ``v_step_coarse`` when a center is set.
+   - center velocity ``± v_half_window`` at ``vel_step`` when a center is known.
 
-   When ``ccf_input_velocity`` is unset, an **auto-center scout** runs one pass on the
-   broad uniform grid to estimate the peak, then rebuilds a centered uniform window for
-   the fiber.
+   When neither ``ccf_input_velocity`` nor the Gaia RV is known, an **auto-center scout** runs one
+   pass on the broad uniform grid (``vel_min`` to ``vel_max``) to estimate the peak, then rebuilds a
+   centered uniform window for the fiber.
 
 #. **Per-order chunking and mask CCF**
 
-   For each echelle order in ``do_orders``, the driver computes wavelength chunks:
+   For each echelle order in ``do_orders``, the driver computes wavelength chunks from ``chunk_width_vel``:
 
-   - fixed-width chunks via :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.ccf_order_n_chunks_for_span`, or
-   - line-by-line Voronoi chunks when ``window_line_by_line=True`` and ``ccf_input_velocity`` is finite
+   - equal-wavelength chunks via :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.get_order_chunk_count`
+     (``"order"`` or a width in km/s), or
+   - line-by-line Voronoi chunks for ``"LBL"``, cut down to a 15 km/s band about each line, which need
+     a center velocity
      (see :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_line_mask_chunk_wavelength_intervals_line_by_line`).
 
    The per-order worker calls:
@@ -187,7 +198,9 @@ does when ``algorithm="ccf_line_mask"`` for one fiber (the template-CCF algorith
 
    - :func:`~hispecdrp.primitives.stellar_rv.rv_combine_utils.combine_rv_estimates_median_mad_weighted`
 
-   with fallback to per-chunk MAD rejection + inverse-variance mean when needed.
+   with fallback to per-chunk MAD rejection + inverse-variance mean when needed. The rejection
+   threshold is ``rv_outlier_sigma``; the obsolete ``chunk_rv_max_abs_m_s`` and
+   ``chunk_rv_prior_half_width_m_s`` gates are no longer applied.
 
 #. **Previews and RVCCF supplement**
 
@@ -203,13 +216,13 @@ does when ``algorithm="ccf_line_mask"`` for one fiber (the template-CCF algorith
 Additional notes (primitive behavior and details)
 -------------------------------------------------
 
-- **Default coarse CCF step**: when ``v_step_coarse`` is unset, the default coarse step is
+- **Default CCF step**: when ``vel_step`` is set to ``None``, the step is
   **50 m/s** (``ccf_common.V_STEP_DEFAULT_M_S``). Very long velocity grids may be subsampled inside
   :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv` to keep fitting robust and fast.
 
 - **Overlay debug HTML chunking and gating**: the mask/template overlay debug pages list wavelength
-  chunks (matching ``window_size_um`` chunking, or line-by-line Voronoi bins when
-  ``window_line_by_line=True``) and gate chunk inclusion with ``ccf_min_good_pixels`` and
+  chunks (matching ``chunk_width_vel`` chunking, or line-by-line Voronoi bins for
+  ``chunk_width_vel="LBL"``) and gate chunk inclusion with ``ccf_min_good_pixels`` and
   data quality flags (e.g. ``DO_NOT_USE``), consistent with the underlying chunk drivers.
 
 - **Overlay embedded array downsampling (display-only)**: for the **overlay debug preview HTML**
@@ -224,8 +237,8 @@ Additional notes (primitive behavior and details)
   includes a dense interpolated spectrum trace using the same interpolation as the mask CCF
   (``mask_interp``). See “Preview plots” above for the dense grid formula.
 
-- **Overlay initial velocity**: the overlay page’s initial velocity matches finite
-  ``ccf_input_velocity`` when set; otherwise it defaults to ``0`` m/s.
+- **Overlay initial velocity**: the overlay page’s initial velocity matches the center velocity
+  (``ccf_input_velocity`` or the Gaia RV) when known; otherwise it defaults to ``0`` m/s.
 
 
 Unit tests and command-line overrides
@@ -237,8 +250,8 @@ Useful command-line / environment overrides used by these tests include:
 
 ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``
    Single switch for optional stellar-RV previews in ``tests/stage2/test_stellar_rv_primitive.py``: after BT-Settl BSPEC
-   integration tests, write and open preview HTML (mask-overlay + unified Plotly for ``ccf_line_mask``,
-   and unified Plotly + template-overlay HTML for ``ccf_stellar_template`` when that optional leg runs).
+   integration tests, write and open preview HTML (mask-overlay + unified Plotly for ``line_mask``,
+   and unified Plotly + template-overlay HTML for ``template`` when that optional leg runs).
    Also enables the unified Plotly preview in ``test_stellar_rv_primitive_recovers_rv_per_chunk``. Forces
    HTML-only behavior for the unified Plotly preview (skips Kaleido PNG export when this env is set;
    see :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`). When unset, those optional
@@ -255,8 +268,8 @@ Useful command-line / environment overrides used by these tests include:
    ``HISPEC_DRP_BSPEC_BTSETTL_ALL_ORDERS=1``). Otherwise a comma-separated list of integer echelle
    orders (e.g. ``139,140``).
 
-``HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM=<float>``
-   Override the chunk width (µm) used in the BT-Settl BSPEC tests.
+``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<float or order>``
+   Override the chunk width (km/s, or ``order``) used in the BT-Settl BSPEC tests.
 
 ``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1``
    Relax strict RV recovery / benchmark assertions for exploratory runs (previews still run).
@@ -266,6 +279,7 @@ See also
 --------
 
 - :mod:`hispecdrp.primitives.utils.ccf.ccf_utils` — template CCF + mask-line CCF
+- :mod:`hispecdrp.primitives.utils.lanczos` — Lanczos interpolation and Doppler paint
 - :mod:`hispecdrp.utils.spectral_template_utils`
 - :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview` — preview generation
 

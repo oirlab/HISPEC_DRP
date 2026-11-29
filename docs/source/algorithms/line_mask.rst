@@ -2,7 +2,7 @@
 Line masks
 ==========
 
-This page documents the line-mask formats used by ``ccf_line_mask``, the corresponding utilities in
+This page documents the line-mask formats used by ``line_mask``, the corresponding utilities in
 :mod:`hispecdrp.utils.line_mask_utils`, and the unit tests that validate mask I/O and mask-building
 behaviors.
 
@@ -33,7 +33,9 @@ Two mask geometries are supported:
    Each mask entry is a **finite-width segment** with rest-frame edges
    :math:`[\lambda_{\rm lo}, \lambda_{\rm hi}]`. In the mask CCF, each segment contributes by
    evaluating the spectrum across the full shifted segment width (i.e. a segment-average
-   statistic per trial velocity), rather than a single-point sample.
+   statistic per trial velocity), rather than a single-point sample. The Lanczos and linear CCF
+   average 8 points inside the segment; the spline CCF (``mask_interp="spline"``) integrates the
+   spline exactly over the segment.
 
 The bundled masks live under ``hispecdrp/data/masks/``. The packaged default mask used when
 ``mask_path=None`` is controlled by
@@ -44,7 +46,7 @@ Line-mask utilities (``line_mask_utils``)
 -----------------------------------------
 
 :mod:`hispecdrp.utils.line_mask_utils` provides the line-mask file I/O, in-memory representation,
-and template-to-mask tooling used by ``ccf_line_mask``.
+and template-to-mask tooling used by ``line_mask``.
 
 - **Template mask generation**: loads a stellar template (HDF5 via
   :mod:`hispecdrp.utils.spectral_template_utils`), detects absorption centers (e.g.

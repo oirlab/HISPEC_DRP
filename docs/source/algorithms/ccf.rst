@@ -12,12 +12,16 @@ CCF utilities overview (``ccf_utils``)
 :mod:`hispecdrp.primitives.utils.ccf.ccf_utils` contains the core CCF and RV estimation machinery for both
 stellar-RV algorithms:
 
-- **Template CCF** (``ccf_stellar_template``): weighted-covariance CCF in :math:`\ln\lambda`,
+- **Template CCF** (``template``): weighted-covariance CCF in :math:`\ln\lambda`,
   Numba multi-order execution, continuum normalization, robust chunk aggregation (median/MAD) and
   inverse-variance combination.
 
-- **Line-mask CCF** (``ccf_line_mask``): SPIROU/KPF-style mask-line CCF driver
+- **Line-mask CCF** (``line_mask``): SPIROU/KPF-style mask-line CCF driver
   (:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.run_ccf_line_mask_for_fiber`) and supporting kernels.
+  The spectrum is sampled with the Lanczos or linear interpolation of
+  :mod:`hispecdrp.primitives.utils.lanczos`, or with a cubic spline
+  (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`), which integrates the
+  spline exactly over tophat lines.
   For the mask-line path, per-chunk ``RV``/``RV_ERR`` use bisector refinement after an accepted
   Gaussian fit (when bisector succeeds); Gaussian parameters remain available in preview metadata.
 
@@ -28,7 +32,7 @@ Deriving velocities from a CCF
 Once you have a CCF curve (velocity axis ``v`` and CCF samples ``CCF(v)``), HISPEC DRP provides
 generalized routines in :mod:`hispecdrp.primitives.utils.ccf.ccf_utils` to infer an RV (and an
 uncertainty) in a way that can be applied to CCFs produced by **either** algorithm
-(``ccf_stellar_template`` or ``ccf_line_mask``).
+(``template`` or ``line_mask``).
 
 Gaussian peak fitting
 ^^^^^^^^^^^^^^^^^^^^^
