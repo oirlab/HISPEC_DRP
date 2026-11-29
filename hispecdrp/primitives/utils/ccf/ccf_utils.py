@@ -5734,10 +5734,6 @@ def run_ccf_line_mask_for_fiber(
 
     if mask_ccf_method not in ("tophat", "spline"):
         raise ValueError(f"mask_ccf_method must be 'tophat' or 'spline', got {mask_ccf_method!r}.")
-    if mask_ccf_method == "spline" and line_width_m_s is not None and float(line_width_m_s) > 0.0:
-        raise ValueError(
-            f"The spline CCF only supports delta lines, but line_width_m_s={line_width_m_s!r}."
-        )
 
     def _rv_per_chunks(*args, max_cores=None, mask_ccf_pixel_interp_order=3, **kwargs):
         """Returns the per-chunk line-mask RVs and CCFs of one order, computed with the CCF of ``mask_ccf_method``."""

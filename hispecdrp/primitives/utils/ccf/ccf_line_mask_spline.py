@@ -5,6 +5,7 @@ import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
 
+import astropy.units as u
 import numpy as np
 
 from ....utils.line_mask_utils import MaskLines, restrict_mask_to_chunk
@@ -765,6 +766,8 @@ def rv_per_chunks_line_mask_spline(
             zb=float(zb),
             use_variance=True,
             line_set_velocity=v_line_set,
+            line_lefts=mask_c.line_left_edge.to_value(u.um).astype(np.float64),
+            line_rights=mask_c.line_right_edge.to_value(u.um).astype(np.float64),
         )
         if not np.any(np.isfinite(ccf_raw)):
             continue

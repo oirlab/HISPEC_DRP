@@ -44,6 +44,35 @@ def test_compute_ccf_spline_peak_near_zero_for_rest_aligned_line():
     assert np.all(np.isfinite(ccf_err[np.isfinite(ccf)]))
 
 
+def test_compute_ccf_spline_tophat_line_is_mean_of_spline():
+    """A tophat line takes the mean of the spline over its shifted edges, from the exact integral."""
+    wave = np.linspace(0.65, 0.66, 200, dtype=np.float64)
+    spec = 1.0 - 0.5 * np.exp(-0.5 * ((wave - 0.655) / 0.00015) ** 2)
+    spec_err = np.full_like(wave, 0.01)
+    spec_dq = np.zeros(wave.shape[0], dtype=np.int32)
+    lo, hi = 0.65495, 0.65515
+    vel = 3000.0
+
+    _, ccf, _ = compute_ccf_spline(
+        wave,
+        spec,
+        spec_err,
+        spec_dq,
+        np.array([0.5 * (lo + hi)], dtype=np.float64),
+        np.array([1.0], dtype=np.float64),
+        vel_grid=np.array([vel], dtype=np.float64),
+        line_lefts=np.array([lo], dtype=np.float64),
+        line_rights=np.array([hi], dtype=np.float64),
+    )
+
+    xk, a, b, c, d = cubic_spline_build(wave, spec)
+    shift = 1.0 + vel / C_M_S
+    x_dense = np.linspace(lo * shift, hi * shift, 20001)
+    y_dense = np.array([cubic_spline_eval_scalar_arrays(xk, a, b, c, d, float(x)) for x in x_dense])
+    mean_dense = np.trapezoid(y_dense, x_dense) / (x_dense[-1] - x_dense[0])
+    assert abs(float(ccf[0]) - float(mean_dense)) < 1e-8
+
+
 def test_compute_ccf_spline_requires_two_good_pixels():
     wave = np.array([0.65, 0.66], dtype=np.float64)
     spec = np.array([1.0, 1.0], dtype=np.float64)

@@ -1,4 +1,4 @@
-"""Cubic-spline mask CCF utilities (point-sampled delta lines on the spectrum)."""
+"""Cubic-spline mask CCF utilities (delta lines sampled and tophat lines integrated on the spectrum)."""
 from __future__ import annotations
 
 import math
@@ -9,7 +9,11 @@ from hispecdrp.utils.physical_constants import C_M_S
 from ....utils.parallelization_utils import njit
 
 from .ccf_common import _velocity_grid_from_window
-from ..cubic_spline import cubic_spline_build, cubic_spline_eval_scalar_arrays
+from ..cubic_spline import (
+    cubic_spline_build,
+    cubic_spline_eval_scalar_arrays,
+    cubic_spline_integrate_scalar_arrays,
+)
 
 __all__ = [
     "compute_ccf_spline",
@@ -45,17 +49,68 @@ def _interp_var_linear(wave: np.ndarray, var: np.ndarray, xq: float) -> float:
 
 
 @njit(cache=True, nogil=True)
+def _line_flux_spline(
+    line_center: float,
+    line_left: float,
+    line_right: float,
+    vel: float,
+    zb: float,
+    lo_bound: float,
+    hi_bound: float,
+    spec_spline_cache_xk: np.ndarray,
+    spec_spline_cache_a: np.ndarray,
+    spec_spline_cache_b: np.ndarray,
+    spec_spline_cache_c: np.ndarray,
+    spec_spline_cache_d: np.ndarray,
+) -> float:
+    """
+    Returns the spline flux of one mask line at the trial velocity ``vel``, or NaN when the line falls off the spectrum.
+
+    A delta line (``line_right <= line_left``) reads the spline at its Doppler-shifted center. A
+    tophat line returns the mean of the spline over its Doppler-shifted edges, from the exact
+    integral of the spline divided by the shifted width. The whole line must lie inside
+    ``[lo_bound, hi_bound]``.
+    """
+    if line_right > line_left:
+        lo = _doppler_shift_scalar(line_left, vel, zb)
+        hi = _doppler_shift_scalar(line_right, vel, zb)
+        if lo < lo_bound or hi > hi_bound:
+            return np.nan
+        integral = cubic_spline_integrate_scalar_arrays(
+            spec_spline_cache_xk,
+            spec_spline_cache_a,
+            spec_spline_cache_b,
+            spec_spline_cache_c,
+            spec_spline_cache_d,
+            lo,
+            hi,
+        )
+        return integral / (hi - lo)
+    center = _doppler_shift_scalar(line_center, vel, zb)
+    if center < lo_bound or center > hi_bound:
+        return np.nan
+    return cubic_spline_eval_scalar_arrays(
+        spec_spline_cache_xk,
+        spec_spline_cache_a,
+        spec_spline_cache_b,
+        spec_spline_cache_c,
+        spec_spline_cache_d,
+        center,
+    )
+
+
+@njit(cache=True, nogil=True)
 def _line_lands_in_spectrum(
     line_center: float,
+    line_left: float,
+    line_right: float,
     line_weight: float,
     vel: float,
     zb: float,
     wave: np.ndarray,
     spec_var: np.ndarray,
-    wave_lo: float,
-    wave_hi: float,
-    spline_lo: float,
-    spline_hi: float,
+    lo_bound: float,
+    hi_bound: float,
     spec_spline_cache_xk: np.ndarray,
     spec_spline_cache_a: np.ndarray,
     spec_spline_cache_b: np.ndarray,
@@ -69,25 +124,23 @@ def _line_lands_in_spectrum(
     if not np.isfinite(line_weight) or line_weight <= 0.0:
         return False
 
-    line_center_shifted = _doppler_shift_scalar(line_center, vel, zb)
-    if (
-        line_center_shifted < wave_lo
-        or line_center_shifted > wave_hi
-        or line_center_shifted < spline_lo
-        or line_center_shifted > spline_hi
-    ):
-        return False
-
-    flux_spl = cubic_spline_eval_scalar_arrays(
+    flux_spl = _line_flux_spline(
+        line_center,
+        line_left,
+        line_right,
+        vel,
+        zb,
+        lo_bound,
+        hi_bound,
         spec_spline_cache_xk,
         spec_spline_cache_a,
         spec_spline_cache_b,
         spec_spline_cache_c,
         spec_spline_cache_d,
-        line_center_shifted,
     )
     if not np.isfinite(flux_spl):
         return False
+    line_center_shifted = _doppler_shift_scalar(line_center, vel, zb)
 
     if use_variance:
         var = _interp_var_linear(wave, spec_var, line_center_shifted)
@@ -107,6 +160,8 @@ def _compute_ccf_spline(
     spec_spline_cache_c: np.ndarray,
     spec_spline_cache_d: np.ndarray,
     line_centers: np.ndarray,
+    line_lefts: np.ndarray,
+    line_rights: np.ndarray,
     line_weights: np.ndarray,
     vel_grid: np.ndarray,
     zb: float,
@@ -119,8 +174,10 @@ def _compute_ccf_spline(
     """
     Numba core for :func:`compute_ccf_spline`.
 
-    Each mask line is a delta function sampled on the spectrum via not-a-knot cubic
-    spline interpolation at the Doppler-shifted line center.
+    A delta mask line reads the not-a-knot cubic spline of the spectrum at its
+    Doppler-shifted center. A tophat line (right edge above its left edge) uses the mean of
+    the spline over its Doppler-shifted edges, from the exact integral (see
+    :func:`_line_flux_spline`).
 
     When ``freeze_line_set`` is True, the contributing line set is frozen at
     ``line_set_velocity`` and the normalizer :math:`W=\\sum_j w_j` over that set is
@@ -141,6 +198,8 @@ def _compute_ccf_spline(
     wave_hi = wave[n_pix - 1]
     spline_lo = spec_spline_cache_xk[0]
     spline_hi = spec_spline_cache_xk[spec_spline_cache_xk.shape[0] - 1]
+    lo_bound = max(wave_lo, spline_lo)
+    hi_bound = min(wave_hi, spline_hi)
 
     active = np.zeros(n_lines, dtype=np.uint8)
     denom_fixed = 0.0
@@ -148,15 +207,15 @@ def _compute_ccf_spline(
         for idx_line in range(n_lines):
             if _line_lands_in_spectrum(
                 line_centers[idx_line],
+                line_lefts[idx_line],
+                line_rights[idx_line],
                 line_weights[idx_line],
                 line_set_velocity,
                 zb,
                 wave,
                 spec_var,
-                wave_lo,
-                wave_hi,
-                spline_lo,
-                spline_hi,
+                lo_bound,
+                hi_bound,
                 spec_spline_cache_xk,
                 spec_spline_cache_a,
                 spec_spline_cache_b,
@@ -193,29 +252,28 @@ def _compute_ccf_spline(
                 if not np.isfinite(line_weight) or line_weight <= 0.0:
                     continue
 
-            line_center_shifted = _doppler_shift_scalar(line_center, vel, zb)
-
-            if (
-                line_center_shifted < wave_lo
-                or line_center_shifted > wave_hi
-                or line_center_shifted < spline_lo
-                or line_center_shifted > spline_hi
-            ):
-                # Frozen set: out-of-spectrum lines contribute F=0 (W unchanged).
-                continue
-
-            flux_spl = cubic_spline_eval_scalar_arrays(
+            flux_spl = _line_flux_spline(
+                line_center,
+                line_lefts[idx_line],
+                line_rights[idx_line],
+                vel,
+                zb,
+                lo_bound,
+                hi_bound,
                 spec_spline_cache_xk,
                 spec_spline_cache_a,
                 spec_spline_cache_b,
                 spec_spline_cache_c,
                 spec_spline_cache_d,
-                line_center_shifted,
             )
             if not np.isfinite(flux_spl):
+                # Frozen set: out-of-spectrum lines contribute F=0 (W unchanged).
                 continue
 
+            line_center_shifted = _doppler_shift_scalar(line_center, vel, zb)
             if use_variance:
+                # The variance is read at the line center for tophat lines too, which
+                # overestimates the variance of the mean over a wide tophat.
                 var = _interp_var_linear(wave, spec_var, line_center_shifted)
                 if not (var > 0.0) or not np.isfinite(var):
                     continue
@@ -268,14 +326,23 @@ def compute_ccf_spline(
     use_variance: bool = True,
     vel_grid: np.ndarray | None = None,
     line_set_velocity: float | None = None,
+    line_lefts: np.ndarray | None = None,
+    line_rights: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Cross-correlation of a spectrum with delta-function mask lines via cubic spline sampling.
+    Cross-correlates a spectrum with mask lines read from a cubic spline of the spectrum.
 
-    Each mask line is a rest-frame delta with weight ``line_weights[j]``. At trial
-    velocity ``v`` the line center is Doppler-mapped as
-    :math:`\\lambda_{\\rm obs} = \\lambda_{\\rm rest}(1+v/c)/(1+z_b)` and the spectrum
-    flux is read by **not-a-knot cubic spline** interpolation on good pixels (``dq=0``).
+    Each mask line has the weight ``line_weights[j]``. At trial velocity ``v`` a rest
+    wavelength is Doppler-mapped as
+    :math:`\\lambda_{\\rm obs} = \\lambda_{\\rm rest}(1+v/c)/(1+z_b)`, and the flux comes
+    from a **not-a-knot cubic spline** through the good pixels (``dq=0``). A delta line
+    reads the spline at its shifted center. When ``line_lefts`` and ``line_rights`` give a
+    line a finite width, the line takes the mean of the spline over its shifted edges, from
+    the exact integral of the spline divided by the shifted width. This is the same mean
+    that the Lanczos and linear CCF approximates with point samples. The variance of a
+    tophat line is still read at its center, which overestimates it for wide lines.
+    ``line_lefts`` and ``line_rights`` default to ``line_centers``, which makes every line a
+    delta.
 
     When ``line_set_velocity`` is finite (the input / prior RV; use ``0`` when the
     caller wants rest-frame membership), the contributing line set is frozen there
@@ -296,6 +363,12 @@ def compute_ccf_spline(
     spec_dq = np.asarray(spec_dq).ravel()
     line_centers = np.asarray(line_centers, dtype=np.float64).ravel()
     line_weights = np.asarray(line_weights, dtype=np.float64).ravel()
+    if line_lefts is None:
+        line_lefts = line_centers
+    if line_rights is None:
+        line_rights = line_centers
+    line_lefts = np.asarray(line_lefts, dtype=np.float64).ravel()
+    line_rights = np.asarray(line_rights, dtype=np.float64).ravel()
 
     if vel_grid is not None:
         vel_grid_out = np.asarray(vel_grid, dtype=np.float64).ravel()
@@ -336,6 +409,8 @@ def compute_ccf_spline(
         c,
         d,
         line_centers,
+        line_lefts,
+        line_rights,
         line_weights,
         vel_grid,
         float(zb),

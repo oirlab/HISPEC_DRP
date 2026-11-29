@@ -9,6 +9,7 @@ __all__ = [
     "cubic_spline_eval_scalar",
     "cubic_spline_eval_scalar_arrays",
     "cubic_spline_eval_unsorted",
+    "cubic_spline_integrate_scalar_arrays",
     "cubic_spline2d_build",
     "cubic_spline2d_eval",
     "cubic_spline2d_eval_cell",
@@ -201,6 +202,43 @@ def cubic_spline_eval_scalar_arrays(
     i = _find_segment(xk, xq)
     t = xq - xk[i]
     return a[i] + t * (b[i] + t * (c[i] + t * d[i]))
+
+
+@njit(cache=True, nogil=True, inline="always")
+def _segment_antiderivative(a: float, b: float, c: float, d: float, t: float) -> float:
+    """Returns the integral of one spline segment from its left knot to the offset ``t``."""
+    return t * (a + t * (b / 2.0 + t * (c / 3.0 + t * d / 4.0)))
+
+
+@njit(cache=True, nogil=True)
+def cubic_spline_integrate_scalar_arrays(
+    xk: np.ndarray,
+    a: np.ndarray,
+    b: np.ndarray,
+    c: np.ndarray,
+    d: np.ndarray,
+    x0: float,
+    x1: float,
+) -> float:
+    """
+    Returns the exact integral of a spline from ``x0`` to ``x1``, from its unpacked coefficient arrays.
+
+    The integral adds up the cubic of each segment that the interval covers. Outside the knots it
+    extends the first or last segment, as :func:`cubic_spline_eval_scalar_arrays` does.
+    """
+    i0 = _find_segment(xk, x0)
+    i1 = _find_segment(xk, x1)
+    if i0 == i1:
+        return _segment_antiderivative(a[i0], b[i0], c[i0], d[i0], x1 - xk[i0]) - _segment_antiderivative(
+            a[i0], b[i0], c[i0], d[i0], x0 - xk[i0]
+        )
+    total = _segment_antiderivative(a[i0], b[i0], c[i0], d[i0], xk[i0 + 1] - xk[i0]) - _segment_antiderivative(
+        a[i0], b[i0], c[i0], d[i0], x0 - xk[i0]
+    )
+    for i in range(i0 + 1, i1):
+        total += _segment_antiderivative(a[i], b[i], c[i], d[i], xk[i + 1] - xk[i])
+    total += _segment_antiderivative(a[i1], b[i1], c[i1], d[i1], x1 - xk[i1])
+    return total
 
 
 @njit(cache=True)
