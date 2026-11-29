@@ -6083,6 +6083,8 @@ def run_ccf_line_mask_for_fiber(
     min_good_pixels: int = 10,
     mask_ccf_pixel_interp_order: int = 3,
     window_line_by_line: bool = False,
+    mask_ccf_method: str = "tophat",
+    line_width_m_s: float | None = None,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
@@ -6093,6 +6095,15 @@ def run_ccf_line_mask_for_fiber(
 ]:
     """
     Run line-mask CCF RV for one fiber (``StellarRVPrimitive(algorithm="ccf_line_mask")``).
+
+    ``mask_ccf_method`` picks the per-chunk CCF. ``"tophat"`` (the default) is the Numba path
+    described below. ``"spline"`` uses
+    :func:`~hispecdrp.primitives.utils.ccf.ccf_line_mask_spline.rv_per_chunks_line_mask_spline`:
+    the spectrum is interpolated with a cubic spline, and the CCF at each trial velocity is the
+    weighted mean of the spline at the Doppler-shifted line centers
+    (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`). The spline CCF uses
+    only the line centers, not the tophat widths, and ignores ``max_cores`` and
+    ``mask_ccf_pixel_interp_order``.
 
     Reads ``SPEC_FIB*``, ``SPEC_ERR_FIB*``, ``SPEC_DQ_FIB*``, ``WAVE_FIB*`` from
     ``input_model``, resolves mask lines via :func:`~hispecdrp.utils.line_mask_utils.stellar_rv_ccf_mask_lines`, and processes
@@ -6150,6 +6161,14 @@ def run_ccf_line_mask_for_fiber(
         When true, spectral chunks follow mask lines in the observed frame at
         ``ccf_center_m_s`` (requires finite ``ccf_center_m_s``).
         Forwarded to :func:`rv_per_chunks_line_mask`.
+    mask_ccf_method : str, optional
+        The per-chunk CCF, ``"tophat"`` (Numba Lanczos sampling) or ``"spline"`` (cubic spline
+        of the spectrum read at the line centers).
+    line_width_m_s : float or None, optional
+        The full width in m/s given to every mask line, in place of the widths stored in the
+        mask. ``0`` makes every line a delta function. ``None`` keeps the mask's own line edges.
+        The spline CCF only supports delta lines, so a width above ``0`` with
+        ``mask_ccf_method="spline"`` raises a ``ValueError``.
 
     Returns
     -------
@@ -6185,7 +6204,31 @@ def run_ccf_line_mask_for_fiber(
         max_cores,
         int(mask_ccf_pixel_interp_order),
     )
-    from .ccf_line_mask_spline import line_mask_scout_center_m_s
+    from .ccf_line_mask_spline import (
+        line_mask_scout_center_m_s,
+        rv_per_chunks_line_mask_spline,
+    )
+
+    if mask_ccf_method not in ("tophat", "spline"):
+        raise ValueError(f"mask_ccf_method must be 'tophat' or 'spline', got {mask_ccf_method!r}.")
+    if mask_ccf_method == "spline" and line_width_m_s is not None and float(line_width_m_s) > 0.0:
+        raise ValueError(
+            f"The spline CCF only supports delta lines, but line_width_m_s={line_width_m_s!r}."
+        )
+
+    def _rv_per_chunks(*args, max_cores=None, mask_ccf_pixel_interp_order=3, **kwargs):
+        """Returns the per-chunk line-mask RVs and CCFs of one order, computed with the CCF of ``mask_ccf_method``."""
+        if mask_ccf_method == "spline":
+            # The spline CCF reads the flux from a cubic spline of the pixels, so it has no
+            # Lanczos order and no Numba thread cap.
+            return rv_per_chunks_line_mask_spline(*args, **kwargs)
+        return rv_per_chunks_line_mask(
+            *args,
+            max_cores=max_cores,
+            mask_ccf_pixel_interp_order=mask_ccf_pixel_interp_order,
+            **kwargs,
+        )
+
     if not np.isfinite(window_size_um) or float(window_size_um) <= 0:
         raise ValueError("window_size_um must be finite and > 0 for ccf_line_mask")
     centered = bool(
@@ -6238,6 +6281,18 @@ def run_ccf_line_mask_for_fiber(
     )
     if mask_lines.line_lambda_um.size == 0:
         raise ValueError(f"Mask loaded no lines: {mask_src_label}")
+    # Give every line the requested width, in place of the widths stored in the mask.
+    if line_width_m_s is not None:
+        centers = mask_lines.line_lambda_um
+        if float(line_width_m_s) == 0.0:
+            mask_lines = MaskLines.from_delta_centers_um(centers, mask_lines.weight)
+        else:
+            half = 0.5 * float(line_width_m_s) / C_M_S
+            mask_lines = MaskLines.from_tophat_segment_edges_um(
+                centers * (1.0 - half),
+                centers * (1.0 + half),
+                mask_lines.weight,
+            )
     logger.info(
         "CCF line_mask: loaded mask source=%s n_line_segments=%d",
         mask_src_label,
@@ -6359,7 +6414,7 @@ def run_ccf_line_mask_for_fiber(
                 **kw_rv_line_chunking,
             }
             try:
-                _scout = rv_per_chunks_line_mask(
+                _scout = _rv_per_chunks(
                     _w_sc,
                     _s_sc,
                     _e_sc,
@@ -6461,7 +6516,7 @@ def run_ccf_line_mask_for_fiber(
         span_um = float(w_max - w_min)
         window_um_scout = max(float(window_size_um), span_um * (1.0 + 1e-12))
         if single_order_line_mask and not centered and v_auto_grid is None:
-            scout = rv_per_chunks_line_mask(
+            scout = _rv_per_chunks(
                 w,
                 s,
                 e,
@@ -6533,7 +6588,7 @@ def run_ccf_line_mask_for_fiber(
                 ccf_preview_2d,
                 bis_o,
                 bis_err_o,
-            ) = rv_per_chunks_line_mask(
+            ) = _rv_per_chunks(
                 w,
                 s,
                 e,
@@ -6563,7 +6618,7 @@ def run_ccf_line_mask_for_fiber(
                 ccf_preview_2d,
                 bis_o,
                 bis_err_o,
-            ) = rv_per_chunks_line_mask(
+            ) = _rv_per_chunks(
                 w,
                 s,
                 e,
@@ -6593,7 +6648,7 @@ def run_ccf_line_mask_for_fiber(
                 ccf_preview_2d,
                 bis_o,
                 bis_err_o,
-            ) = rv_per_chunks_line_mask(
+            ) = _rv_per_chunks(
                 w,
                 s,
                 e,

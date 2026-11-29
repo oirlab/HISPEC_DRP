@@ -1678,7 +1678,7 @@ def collect_mask_overlay_payload_for_primitive(
             if w_edge_lo is not None and w_edge_hi is not None:
                 row_payload["window_edge_lo_um"] = float(w_edge_lo)
                 row_payload["window_edge_hi_um"] = float(w_edge_hi)
-            pio_slot = int(getattr(primitive, "mask_ccf_pixel_interp_order", 3) or 3)
+            pio_slot = 1 if primitive.mask_interp == "linear" else 3
             n_dense = 10 * int(pio_slot) * int(len(w_plot))
             icurve = _mask_overlay_spec_interp_curve(
                 w_c,
@@ -1748,9 +1748,7 @@ def collect_mask_overlay_payload_for_primitive(
         "fiber": str(fiber),
         "orders": entries,
         "window_line_by_line": bool(getattr(primitive, "window_line_by_line", False)),
-        "mask_ccf_pixel_interp_order": int(
-            getattr(primitive, "mask_ccf_pixel_interp_order", 3) or 3
-        ),
+        "mask_ccf_pixel_interp_order": 1 if primitive.mask_interp == "linear" else 3,
     }
     return out_payload
 

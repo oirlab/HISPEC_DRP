@@ -167,7 +167,7 @@ does when ``algorithm="ccf_line_mask"`` for one fiber (the template-CCF algorith
 
    - Line-mask path: :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv`
      via :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`
-     (Numba Lagrange sampler; ``mask_ccf_pixel_interp_order`` / ``max_cores``)
+     (Numba Lanczos-3 or linear sampler; ``mask_interp`` / ``max_cores``)
    - Legacy / template helpers: :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv`
 
    The reported chunk ``RV`` / ``RV_ERR`` are the Gaussian centroid and its
@@ -221,8 +221,8 @@ Additional notes (primitive behavior and details)
   (see :mod:`~hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`).
 
 - **Dense interpolated spectrum trace in overlay debug HTML**: the overlay debug page always
-  includes a dense Lagrange-interpolated spectrum trace using the same interpolation order as the
-  mask CCF (``mask_ccf_pixel_interp_order``). See “Preview plots” above for the dense grid formula.
+  includes a dense interpolated spectrum trace using the same interpolation as the mask CCF
+  (``mask_interp``). See “Preview plots” above for the dense grid formula.
 
 - **Overlay initial velocity**: the overlay page’s initial velocity matches finite
   ``ccf_input_velocity`` when set; otherwise it defaults to ``0`` m/s.

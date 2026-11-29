@@ -97,7 +97,7 @@ def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
         "do_orders": list(orders),
         "window_line_by_line": True,
         "ccf_zb": 0.0,
-        "mask_ccf_pixel_interp_order": int(config.mask_ccf_pixel_interp_order),
+        "mask_interp": "linear" if int(config.mask_ccf_pixel_interp_order) == 1 else "lanczos",
         "save_result": False,
         "save_preview": False,
         "show_preview": False,

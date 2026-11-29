@@ -2447,7 +2447,7 @@ def stellar_rv_kwargs_for_e2e_sim(
         "window_size_um": float(kw["window_size_um"]),
         "v_half_window": float(kw["v_half_window_m_s"]),
         "v_step_coarse": float(kw["v_step_m_s"]),
-        "mask_ccf_pixel_interp_order": int(kw["mask_ccf_pixel_interp_order"]),
+        "mask_interp": "linear" if int(kw["mask_ccf_pixel_interp_order"]) == 1 else "lanczos",
         "ccf_min_good_pixels": int(kw["ccf_min_good_pixels"]),
         "ccf_zb": 0.0,
         "save_preview": False,
@@ -4407,7 +4407,7 @@ def calibrate_wavesol_from_injected_comb(
 
 HIGH_PRECISION_STELLAR_RV_ARGS: dict[str, Any] = {
     "algorithm": "ccf_line_mask",
-    "mask_ccf_pixel_interp_order": 1,
+    "mask_interp": "linear",
     "window_line_by_line": True,
     "v_half_window": 500.0,
     "v_step_coarse": 0.01,

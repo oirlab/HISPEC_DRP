@@ -2307,7 +2307,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
         window_size_um=float(window_size_um),
         v_half_window=float(v_half_window_m_s),
         v_step_coarse=float(v_step_m_s),
-        mask_ccf_pixel_interp_order=int(mask_ccf_pixel_interp_order),
+        mask_interp="linear" if int(mask_ccf_pixel_interp_order) == 1 else "lanczos",
         ccf_zb=float(zb),
         outlier_sigma=float(outlier_sigma),
         save_result=False,

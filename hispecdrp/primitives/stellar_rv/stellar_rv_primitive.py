@@ -105,11 +105,9 @@ class StellarRVPrimitive(BasePrimitive):
     **Algorithms**
 
     * ``ccf_line_mask`` (default) — mask-shifted CCF using a **line mask** (SPIROU ``.mas`` or
-      two-column center+weight tables; see :mod:`~hispecdrp.utils.line_mask_utils`). Per-chunk
-      CCFs use Numba Lanczos / linear spectrum sampling
-      (:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask` /
-      ``mask_ccf_pixel_interp_order``; default Lanczos-3); final RVs are Gaussian centroids from
-      :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv`.
+      two-column center+weight tables; see :mod:`~hispecdrp.utils.line_mask_utils`). Each line
+      is a delta function or a tophat of ``mask_line_width``, and the spectrum is interpolated
+      onto it as ``mask_interp`` says (default Lanczos-3).
     * ``ccf_stellar_template`` — weighted CCF in :math:`\\ln\\lambda` against a stellar
       template; per-chunk RVs; median/MAD rejection; inverse-variance mean
       (:mod:`~hispecdrp.primitives.utils.ccf.ccf_utils`).
@@ -156,13 +154,20 @@ class StellarRVPrimitive(BasePrimitive):
         paired with ``mask_weight``; when both are set, ``mask_path`` is not required for loading.
     mask_weight : array-like or None
         **Default:** ``None``. Weights matching ``mask_wavelength`` (same length).
-    mask_ccf_pixel_interp_order : int
-        **Default:** ``3``. **Mask algorithm only:** Lanczos parameter *a* (``1`` = linear;
-        ``3`` = Lanczos-3 windowed-sinc in pixel-index space) for sampling flux and the
-        per-pixel gate onto Doppler-shifted mask-line wavelengths in
-        :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._calc_mask_ccf_chunks_numba`. Values are clamped
-        to ``[1, ccf_utils.MAX_MASK_CCF_PIXEL_INTERP_ORDER]``. Values **greater than 1** use
-        Lanczos-*a* (not historical Lagrange polynomials).
+    mask_line_width : str or float
+        **Default:** ``"delta"``. **Mask algorithm only:** the width given to every mask line,
+        in place of any widths stored in the mask. ``"delta"`` (or ``0``) makes each line a delta
+        function, read at its Doppler-shifted center. A number is the full width in m/s of a
+        tophat centered on each line, over which the interpolated spectrum is averaged.
+        ``mask_interp="spline"`` only supports ``"delta"``.
+    mask_interp : str
+        **Default:** ``"lanczos"``. **Mask algorithm only:** how the spectrum is interpolated
+        between pixels. ``"lanczos"`` uses Lanczos-3 and ``"linear"`` uses linear interpolation,
+        both in :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._calc_mask_ccf_chunks_numba`,
+        and RVs come from Gaussian fits with
+        :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv`. ``"spline"`` uses a cubic
+        spline (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`), and RVs
+        come from :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`.
     window_size_um : float
         **Default:** ``0.25``. Approximate wavelength span (µm) of each **chunk** along an order:
         spectra are split into contiguous bins of roughly this width for per-chunk RVs (template
@@ -269,7 +274,8 @@ class StellarRVPrimitive(BasePrimitive):
         "mask_path": None,
         "mask_wavelength": None,
         "mask_weight": None,
-        "mask_ccf_pixel_interp_order": 3,
+        "mask_line_width": "delta",  # "delta" or a tophat full width in m/s
+        "mask_interp": "lanczos",  # "lanczos" (Lanczos-3), "linear" or "spline"
         # --- Shared chunking & chunk RV aggregation (both algorithms) ---
         "window_size_um": 0.25,
         "outlier_sigma": 3.0,
@@ -392,6 +398,10 @@ class StellarRVPrimitive(BasePrimitive):
                 raise ValueError(
                     "mask_wavelength and mask_weight must both be set when supplying an in-memory mask"
                 )
+            if self.mask_interp not in ("lanczos", "linear", "spline"):
+                raise ValueError(
+                    f"mask_interp must be 'lanczos', 'linear' or 'spline', got {self.mask_interp!r}."
+                )
 
         # Per-fiber CCF preview slots (mean + per-order); filled when save/show preview.
         self._ccf_preview_by_fiber: dict = {}
@@ -417,7 +427,7 @@ class StellarRVPrimitive(BasePrimitive):
                 input_model, output_model=self.output_model, include_data=True
             )
             logger.info("Stellar RV: output L2 clone complete")
-            spectrograph = self._get_spectrograph(input_model)
+            spectrograph = input_model.meta.spectrograph
             do_fibers, do_orders = self.get_do_traces(
                 input_model, self.do_fibers, self.do_orders
             )
@@ -453,33 +463,6 @@ class StellarRVPrimitive(BasePrimitive):
         out = dict(output=output)
         out.update(output_extras)
         return out
-
-    @staticmethod
-    def _get_spectrograph(input_model) -> str:
-        """
-        Return spectrograph name from model metadata.
-
-        Parameters
-        ----------
-        input_model : DataModel
-            Input data model with meta.spectrograph.
-
-        Returns
-        -------
-        str
-            "BSPEC" or "RSPEC" if present in metadata; otherwise "BSPEC".
-        """
-        try:
-            sg = getattr(
-                getattr(input_model, "meta", None),
-                "spectrograph",
-                None,
-            )
-        except Exception:
-            sg = None
-        if sg in ("BSPEC", "RSPEC"):
-            return sg
-        return "BSPEC"
 
     def _resolve_chunk_rv_prior_half_width_m_s(self) -> float | None:
         """Half-width (m/s) for prior-gated chunk aggregation when a CCF center is set."""
@@ -832,10 +815,10 @@ class StellarRVPrimitive(BasePrimitive):
             want_preview=want_preview,
             debug_ccf=bool(getattr(self, "debug_ccf", False)),
             min_good_pixels=int(getattr(self, "ccf_min_good_pixels", 9)),
-            mask_ccf_pixel_interp_order=int(
-                getattr(self, "mask_ccf_pixel_interp_order", 3)
-            ),
+            mask_ccf_pixel_interp_order=(1 if self.mask_interp == "linear" else 3),
             window_line_by_line=bool(getattr(self, "window_line_by_line", False)),
+            mask_ccf_method=("spline" if self.mask_interp == "spline" else "tophat"),
+            line_width_m_s=(0.0 if self.mask_line_width == "delta" else float(self.mask_line_width)),
         )
 
         # Fiber-level aggregation belongs to stellar_rv (not ccf_utils) so that stellar_rv depends

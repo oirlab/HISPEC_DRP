@@ -525,7 +525,7 @@ def stellar_rv_kwargs_for_ideal_spectrum(
         "window_size_um": float(kw["window_size_um"]),
         "v_half_window": float(kw["v_half_window_m_s"]),
         "v_step_coarse": float(kw["v_step_m_s"]),
-        "mask_ccf_pixel_interp_order": int(kw["mask_ccf_pixel_interp_order"]),
+        "mask_interp": "linear" if int(kw["mask_ccf_pixel_interp_order"]) == 1 else "lanczos",
         "ccf_zb": 0.0,
         "save_result": False,
         "save_preview": False,
