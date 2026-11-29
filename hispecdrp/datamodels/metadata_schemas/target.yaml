@@ -284,3 +284,12 @@ properties:
     unit: m/s
     merge_rule: first
     source: DRP
+
+  target_barycentric_velocity:
+    title: "Barycentric velocity of the exposure"
+    fits_keyword: BERV
+    type: number
+    unit: m/s
+    default: 0.0
+    merge_rule: first
+    source: DRP

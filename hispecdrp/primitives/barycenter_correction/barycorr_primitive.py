@@ -24,6 +24,11 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
     When ``meta.force_berv_m_s`` is a finite value (simulations), that BERV is
     written for every processed fiber and ``barycorrpy`` is skipped.
 
+    Besides the per-fiber ``barycorr_fib*`` tables, the barycentric velocity of the first
+    processed fiber is written to ``meta.target_barycentric_velocity`` (m/s), which
+    :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
+    reads when its ``vel_bc`` is unset.
+
     Parameters
     ----------
     input : str or L0Model
@@ -36,7 +41,8 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
     Returns
     -------
     output
-        The data model with per-fiber ``barycorr_fib*`` tables.
+        The data model with per-fiber ``barycorr_fib*`` tables and
+        ``meta.target_barycentric_velocity``.
     """
     PARAMETERS = {
         'suffix' : 'barycorr',
@@ -84,6 +90,7 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
         order_vec = input_model.make_order_vec()
 
         # Observatory
+        vel_bc_meta = None
         for fiber in range(1, input_model.num_fibers + 1):
 
             # Mid points in UTC for this fiber
@@ -152,6 +159,12 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
             )
 
             setattr(output_model, f'barycorr_fib{fiber}', bc_table)
+            if vel_bc_meta is None:
+                vel_bc_meta = float(vel_bc)
+
+        # One barycentric velocity for the exposure, read by the stellar RV primitive.
+        if vel_bc_meta is not None:
+            output_model.meta.target_barycentric_velocity = vel_bc_meta
 
         # Output
         return dict(output=output_model)

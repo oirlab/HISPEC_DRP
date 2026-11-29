@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from ..utils.gaia_query import _convert_epoch_gaia
 from ... import datamodels
-from ...utils.physical_constants import C_M_S
 
 import logging
 logger = logging.getLogger(__name__)
@@ -188,61 +187,3 @@ def calc_solar_barycenter_corrections(
     mbjd = bjd - 2400000.5
 
     return mbjd, vel_bc
-
-
-def read_berv_m_s_from_model(
-    input_model: datamodels.DataModel,
-    fiber: int | str,
-) -> float | None:
-    """Return ``BERV`` (m/s) from ``BARYCORR_FIB#``, or ``None`` when unavailable."""
-    tbl = getattr(input_model, f"barycorr_fib{fiber}", None)
-    if tbl is None or len(tbl) == 0:
-        return None
-    berv_m_s = float(tbl["BERV"][0])
-    if not np.isfinite(berv_m_s):
-        return None
-    return berv_m_s
-
-
-def read_berv_m_s_uniform_from_model(
-    input_model: datamodels.DataModel,
-) -> float | None:
-    """
-    Return exposure ``BERV`` (m/s) from the first populated ``BARYCORR_FIB#`` table.
-
-    HISPEC barycentric corrections are not resolved per fiber at the precision
-    relevant for CCF; one value applies to all fibers on the exposure.
-    """
-    for fiber in (1, 2, 3):
-        berv_m_s = read_berv_m_s_from_model(input_model, fiber)
-        if berv_m_s is not None:
-            return berv_m_s
-    return None
-
-
-def berv_m_s_to_ccf_zb(berv_m_s: float) -> float:
-    """
-    Convert ``BARYCORR`` ``BERV`` (m/s) to the CCF barycentric factor :math:`z_b`.
-
-    Matches :func:`~hispecdrp.primitives.utils.ccf.ccf_rv_content.doppler_shift_from_barycenter`
-    where ``zb1 = 1 + z_b`` and trial velocity enters as ``v / c``.
-    """
-    return float(berv_m_s) / C_M_S
-
-
-def resolve_ccf_zb(
-    input_model: datamodels.DataModel,
-    *,
-    ccf_zb: float = 0.0,
-) -> float:
-    """
-    Resolve the exposure CCF barycentric factor from ``BARYCORR``.
-
-    When any ``BARYCORR_FIB#`` table is populated, ``BERV`` (m/s) is converted to
-    dimensionless :math:`z_b` and applied uniformly to all fibers. Otherwise returns
-    ``ccf_zb``.
-    """
-    berv_m_s = read_berv_m_s_uniform_from_model(input_model)
-    if berv_m_s is not None:
-        return berv_m_s_to_ccf_zb(berv_m_s)
-    return float(ccf_zb)
