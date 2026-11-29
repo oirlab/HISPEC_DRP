@@ -479,9 +479,9 @@ def doppler_paint_cubic_spline(
     Uses the same not-a-knot cubic spline as
     :func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`
     (alternate / research path). For paint that matches the **science**
-    ``ccf_line_mask`` sampler, use
-    :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.doppler_paint_lagrange`
-    instead (Numba Lanczos / ``mask_ccf_pixel_interp_order``).
+    ``line_mask`` sampler, use
+    :func:`~hispecdrp.primitives.utils.lanczos.doppler_paint_lanczos`
+    instead (Numba Lanczos / ``mask_interp``).
 
     At injected radial velocity ``rv_m_s`` and barycentric factor ``zb``,
 

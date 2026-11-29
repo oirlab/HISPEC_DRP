@@ -23,7 +23,6 @@ from .ccf_rv_content import (
     doppler_shift_from_barycenter,
 )
 from .ccf_spline import compute_ccf_spline
-from .ccf_tophat import TOPHAT_MASK_CCF_SEGMENT_SAMPLES, compute_ccf_tophat
 from ..cubic_spline import (
     cubic_spline_build,
     cubic_spline_eval,
@@ -32,12 +31,9 @@ from ..cubic_spline import (
 from .ccf_utils import (
     CCFBisectorConfig,
     CCFFitConfig,
+    TOPHAT_MASK_CCF_SEGMENT_SAMPLES,
     build_ccf_preview_dict,
     continuum_normalize,
-    doppler_paint_lanczos,
-    doppler_paint_lagrange,
-    prepare_template_for_doppler_paint,
-    template_min_resolution_for_doppler_paint,
     dv_per_pixel_m_s,
     fit_ccf_rv,
     fit_ccf_rv_bisector,
@@ -54,16 +50,11 @@ __all__ = [
     "CCFFitConfig",
     "build_ccf_preview_dict",
     "compute_ccf_spline",
-    "compute_ccf_tophat",
     "compute_rv_content",
     "continuum_normalize",
     "cubic_spline_build",
     "cubic_spline_eval",
     "cubic_spline_eval_scalar",
-    "doppler_paint_lanczos",
-    "doppler_paint_lagrange",
-    "prepare_template_for_doppler_paint",
-    "template_min_resolution_for_doppler_paint",
     "doppler_shift_from_barycenter",
     "dv_per_pixel_m_s",
     "fit_ccf_rv",

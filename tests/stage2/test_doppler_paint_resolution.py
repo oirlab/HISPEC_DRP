@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hispecdrp.primitives.utils.ccf import (
+from hispecdrp.primitives.utils.lanczos import (
     doppler_paint_lanczos,
     prepare_template_for_doppler_paint,
     template_min_resolution_for_doppler_paint,

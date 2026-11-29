@@ -21,8 +21,7 @@ from astropy.units import Quantity
 from .. import datamodels
 from ..datamodels import hispec_config
 from ..driver.logging import quiet_pipeline_logging
-from ..primitives.utils.ccf import doppler_paint_lanczos
-from ..primitives.utils.ccf.ccf_utils import prepare_template_for_doppler_paint
+from ..primitives.utils.lanczos import doppler_paint_lanczos, prepare_template_for_doppler_paint
 from ..primitives.utils.sky import get_sky_spectrum
 from ..utils.spectral_template_utils import get_spectral_template_path, load_template_from_path
 from ..utils.line_mask_utils import (

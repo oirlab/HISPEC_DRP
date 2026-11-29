@@ -59,10 +59,6 @@ from .ccf import (
     CCFFitConfig,
     build_ccf_preview_dict,
     continuum_normalize,
-    doppler_paint_lanczos,
-    doppler_paint_lagrange,
-    prepare_template_for_doppler_paint,
-    template_min_resolution_for_doppler_paint,
     dv_per_pixel_m_s,
     fit_ccf_rv,
     fit_ccf_rv_bisector,
@@ -72,6 +68,12 @@ from .ccf import (
     process_orders_rvs_numba_parallel,
     run_ccf_line_mask_for_fiber,
     rv_per_chunks,
+)
+from .lanczos import (
+    doppler_paint_lagrange,
+    doppler_paint_lanczos,
+    prepare_template_for_doppler_paint,
+    template_min_resolution_for_doppler_paint,
 )
 
 from ..stellar_rv.rv_combine_utils import combine_rvs_median_mad, weighted_mean_rv
