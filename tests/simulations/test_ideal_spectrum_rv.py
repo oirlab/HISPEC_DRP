@@ -44,8 +44,11 @@ def test_remove_run_dir_deletes_per_rv_products(tmp_path):
     assert not run_dir.exists()
 
 
-def test_packaged_line_zp_wavesol_is_reversed_vs_extract_axis():
-    """Rate-map extraction / native paint use decreasing λ along an order."""
+def test_packaged_line_zp_wavesol_matches_extract_axis():
+    """SpecExtract flips the spectral axis, so extracted λ increases along the order.
+
+    The packaged line-ZP product is in that same pixel order.
+    """
     w_zp = np.asarray(load_packaged_sim_hdf_line_zp_wavesol("BSPEC").wave_fib1, dtype=float)
     assert w_zp[0, 0] < w_zp[0, -1]
 

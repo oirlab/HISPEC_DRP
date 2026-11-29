@@ -1,9 +1,13 @@
 """Six ideal-spectrum RV paths: native L2, rate map, and UTR, each with two masks.
 
-The original mask is the packaged depth-weighted delta list. The bias-corrected
-mask is the packaged ccfopt delta list. Rate-map and UTR reductions use an LFC
-wavelength solution derived from the simulator and the simulated fiber flat, so
-blaze correction comes from that flat.
+The original mask is the packaged depth-weighted delta list. The ccfopt mask
+shifts those wavelengths by a smooth per-order function of the RV=0 line RVs.
+On the rate-map and UTR paths each kept line is also a tophat as wide as the
+LFC Gaussian LSF, so the mask profile matches the extracted line. Both extracted
+paths use the LFC wavelength solution from ``ProcessLFCPipeline`` and divide by
+a fiber flat extracted with the same traces and aperture as the science image.
+The UTR ramp is closed: identity detector flat, zero dark, identity
+nonlinearity, and the Stage 0 steps that invert those maps.
 """
 
 from __future__ import annotations
@@ -13,9 +17,11 @@ from pathlib import Path
 
 import numpy as np
 
-from ..utils.line_mask_utils import paired_line_mask_path_for_template
+from ..utils.line_mask_utils import MaskLines, paired_line_mask_path_for_template
+from ..utils.physical_constants import C_M_S
 from .ideal_spectrum_rv import (
-    FIBERFLAT_SIM_HDF,
+    FIBERFLAT_IDENTITY,
+    build_identity_fiberflat,
     build_template_rate_map,
     extract_and_blaze_l2,
     prepare_stage1_cals,
@@ -23,7 +29,6 @@ from .ideal_spectrum_rv import (
 )
 from .rv_step_diagnostics import (
     NO_LINE_REJECTION_SIGMA,
-    STEP_BULK_RV_KM_S,
     derive_lfc_wavesol,
 )
 from .spectra import build_l2, quiet_pipeline_logging, recover_stellar_rv
@@ -31,20 +36,22 @@ from .spectra import build_l2, quiet_pipeline_logging, recover_stellar_rv
 TEMPLATE = "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5"
 FIBER = 1
 SPECTROGRAPH = "BSPEC"
+N_FINE = 512
+# Overview default: -20 to +20 km/s in steps of 1 km/s.
+INJECTED_RV_KM_S = np.linspace(-20.0, 20.0, 41)
 EXTRACTION_APERTURE = 8.0
 N_READS = 10
 MASKS = {
     "original": "delta",
     "ccfopt": "ccfopt.delta",
 }
-
-# Bryson's LFC-wavecal spline-CCF summary (cm/s), for the first four tests.
-BRYSON_CM_S = {
-    "l2_original": {"mean": -206.0, "std": 12.40},
-    "l2_ccfopt": {"mean": -0.53, "std": 2.51},
-    "rate_map_original": {"mean": -227.3, "std": 30.03},
-    "rate_map_ccfopt": {"mean": -10.34, "std": 9.40},
-}
+# Per-order polynomial of the RV=0 line RVs. Degree 2 is a zero point, a
+# scale, and a small curvature. Lines that miss that curve by more than the
+# gate are blends and are left out of the mask.
+SMOOTH_POLY_DEG = 1
+SMOOTH_CLIP_SIGMA = 4.0
+SMOOTH_RESIDUAL_GATE_M_S = 500.0
+SMOOTH_MATCH_HALF_M_S = 5000.0
 
 
 def mask_paths() -> dict[str, str]:
@@ -67,6 +74,7 @@ def _recover_both(l2, rv_km_s: float, masks: dict[str, str]) -> dict[str, dict[s
             fiber=FIBER,
             quiet=True,
             outlier_sigma=NO_LINE_REJECTION_SIGMA,
+            mask_ccf_resample=True,
         )
         out[name] = {
             "injected_m_s": float(inj),
@@ -78,13 +86,23 @@ def _recover_both(l2, rv_km_s: float, masks: dict[str, str]) -> dict[str, dict[s
 
 def recover_l2_grid(
     injected_km_s: np.ndarray | None = None,
+    output_dir: str | Path | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Paint each injected RV onto a native L2 and fit both line lists."""
     grid = np.asarray(
-        STEP_BULK_RV_KM_S if injected_km_s is None else injected_km_s,
+        INJECTED_RV_KM_S if injected_km_s is None else injected_km_s,
         dtype=np.float64,
     )
-    masks = mask_paths()
+    out = Path(output_dir or "test_data/e2e_line_list_rv/l2_mask")
+    with quiet_pipeline_logging():
+        l2_0 = build_l2(
+            0.0,
+            spectrograph=SPECTROGRAPH,
+            template=TEMPLATE,
+            fiber=FIBER,
+            n_fine=N_FINE,
+        )
+    masks = _masks_for_path(l2_0, out)
     rows = {name: [] for name in masks}
     for rv in grid:
         print(f"L2 {rv:.1f} km/s", flush=True)
@@ -94,6 +112,7 @@ def recover_l2_grid(
                 spectrograph=SPECTROGRAPH,
                 template=TEMPLATE,
                 fiber=FIBER,
+                n_fine=N_FINE,
             )
             both = _recover_both(l2, float(rv), masks)
         for name, rec in both.items():
@@ -104,51 +123,472 @@ def recover_l2_grid(
 
 
 def prepare_lfc_wavesol(output_dir: str | Path):
-    """Derive an LFC wavelength solution from a simulated comb on fiber 1."""
-    print("deriving LFC wavesol", flush=True)
-    wavesol, info = derive_lfc_wavesol(
-        spectrograph=SPECTROGRAPH,
-        fiber=FIBER,
-        output_dir=output_dir,
-        derive_lsf=False,
-    )
+    """Derive the LFC wavelength solution and Gaussian LSF on fiber 1.
+
+    The comb is extracted with the same spectral-axis flip as the science
+    image, and the initial WAVE is the flipped geometric solution, so mode
+    identification lands on the line that was painted. The LSF is the
+    Gaussian width fit on those comb lines. An existing pair of FITS files
+    is loaded instead of refit.
+    """
+    from ..datamodels.gausslsf import GaussianLSFModel
+    from ..datamodels.lfcwavesol import LFCWavesolModel
+
+    out = Path(output_dir)
+    wave_path = out / "lfc_wavesol.fits"
+    lsf_path = out / "lfc_lsf.fits"
+    if wave_path.is_file() and lsf_path.is_file():
+        print(f"loading LFC WAVE and LSF from {out}", flush=True)
+        wavesol = LFCWavesolModel(str(wave_path))
+        lsf = GaussianLSFModel(str(lsf_path))
+    else:
+        print("deriving LFC wavesol and LSF", flush=True)
+        wavesol, info = derive_lfc_wavesol(
+            spectrograph=SPECTROGRAPH,
+            fiber=FIBER,
+            output_dir=out,
+            derive_lsf=True,
+        )
+        lsf = info["lsf"]
+        if lsf is None:
+            raise RuntimeError("LFC derivation did not return an LSF model")
     wave = np.asarray(getattr(wavesol, f"wave_fib{FIBER}"), dtype=np.float64)
     print(
         f"LFC WAVE shape={wave.shape} "
-        f"order0 {wave[0, 0]:.6f} -> {wave[0, -1]:.6f} um "
-        f"n_modes={info['n_modes']}",
+        f"order0 {wave[0, 0]:.6f} -> {wave[0, -1]:.6f} um",
         flush=True,
     )
-    return wavesol
+    return wavesol, lsf
+
+
+def _matched_continuum_fiberflat(output_dir: Path, stage1: dict):
+    """Blackbody flat extracted with the science traces and aperture.
+
+    The Stage-1 sim-HDF master is extracted on fitted traces and a different
+    aperture, so dividing by it moves line centroids by kilometers per second.
+    Painting a smooth continuum with the same PRF and blaze, then extracting
+    it like the science image, leaves the stellar spectrum.
+    """
+    import astropy.units as u
+    from astropy.modeling.models import BlackBody
+
+    from .simulate_rate_map import SimulateRateMap
+
+    wl = np.linspace(0.8, 3.0, 20000) * u.micron
+    bb = BlackBody(
+        temperature=1000.0 * u.K,
+        scale=1.0 * u.erg / (u.cm**2 * u.s * u.AA * u.sr),
+    )
+    flux = (2.0e-14 * np.asarray(bb(wl.to(u.AA)).value, dtype=np.float64) * 1.0e4) * (
+        u.erg / u.s / u.cm**2 / u.micron
+    )
+    flat_dir = Path(output_dir) / "continuum_flat"
+    srm = SimulateRateMap()
+    srm.output_directory = str(flat_dir)
+    srm.set_fiber_spectrum(FIBER, wl, flux, continuous=True)
+    rate = np.asarray(
+        srm.create_native_rate_map(
+            spectrograph=SPECTROGRAPH,
+            method="prf_convolution",
+            apply_blaze=True,
+            save=False,
+        ),
+        dtype=np.float64,
+    )
+    ident = build_identity_fiberflat(
+        spectrograph=SPECTROGRAPH,
+        fiber=FIBER,
+        wavesol=stage1["wavesol"],
+    )
+    saved = stage1["fiberflat"]
+    stage1["fiberflat"] = ident
+    try:
+        extracted = extract_and_blaze_l2(
+            rate_map_to_l0(rate, spectrograph=SPECTROGRAPH),
+            output_dir=flat_dir,
+            fiber=FIBER,
+            extraction_aperture=EXTRACTION_APERTURE,
+            stage1_cals=stage1,
+            save_result=False,
+        )
+    finally:
+        stage1["fiberflat"] = saved
+    spec = np.asarray(getattr(extracted, f"spec_fib{FIBER}"), dtype=np.float64)
+    for i in range(spec.shape[0]):
+        peak = np.nanmax(spec[i])
+        if np.isfinite(peak) and peak > 0:
+            spec[i] = np.clip(spec[i], 1.0e-4 * peak, None)
+    flat = build_identity_fiberflat(
+        spectrograph=SPECTROGRAPH,
+        fiber=FIBER,
+        wavesol=stage1["wavesol"],
+    )
+    setattr(flat, f"spec_fib{FIBER}", spec.astype(np.float32))
+    return flat
 
 
 def _stage1_cals(output_dir: Path, rate: np.ndarray, wavesol):
-    return prepare_stage1_cals(
+    bundle = prepare_stage1_cals(
         output_dir,
         rate,
         spectrograph=SPECTROGRAPH,
         fiber=FIBER,
         extraction_aperture=EXTRACTION_APERTURE,
         wavesol=wavesol,
-        fiberflat_mode=FIBERFLAT_SIM_HDF,
+        fiberflat_mode=FIBERFLAT_IDENTITY,
     )
+    print("extracting matched continuum fiber flat", flush=True)
+    bundle["fiberflat"] = _matched_continuum_fiberflat(output_dir, bundle)
+    bundle["fiberflat_source"] = "same_extraction_blackbody"
+    return bundle
+
+
+def _smooth_model(
+    wavelength_um: np.ndarray,
+    rv_m_s: np.ndarray,
+    rv_err_m_s: np.ndarray | None = None,
+):
+    """Inverse-variance line of RV versus wavelength, or a median.
+
+    Wavelength is centered. Lines are weighted equally after the clip: a
+    formal ``1/σ²`` weight lets a few overconfident chunks set the line.
+    """
+    x = np.asarray(wavelength_um, dtype=np.float64)
+    y = np.asarray(rv_m_s, dtype=np.float64)
+    ok = np.isfinite(x) & np.isfinite(y)
+    if rv_err_m_s is None:
+        err = np.ones(x.shape, dtype=np.float64)
+    else:
+        err = np.asarray(rv_err_m_s, dtype=np.float64)
+        ok &= np.isfinite(err) & (err > 0.0)
+    x, y, err = x[ok], y[ok], err[ok]
+    if x.size == 0:
+        return None
+    if x.size < SMOOTH_POLY_DEG + 2:
+        return ("median", float(np.median(y)))
+    med = float(np.median(y))
+    keep = np.abs(y - med) <= SMOOTH_RESIDUAL_GATE_M_S
+    if int(keep.sum()) < SMOOTH_POLY_DEG + 2:
+        keep = np.ones(x.size, dtype=bool)
+    x0 = float(np.median(x[keep]))
+    coef = None
+    for _ in range(5):
+        if int(keep.sum()) < SMOOTH_POLY_DEG + 2:
+            break
+        coef = np.polyfit(x[keep] - x0, y[keep], SMOOTH_POLY_DEG)
+        resid = y - np.polyval(coef, x - x0)
+        scale = float(np.std(resid[keep]))
+        if not np.isfinite(scale) or scale <= 0.0:
+            break
+        updated = np.abs(resid) <= SMOOTH_CLIP_SIGMA * max(scale, 1.0)
+        if int(updated.sum()) < SMOOTH_POLY_DEG + 2 or np.array_equal(updated, keep):
+            keep = updated
+            break
+        keep = updated
+    if coef is None:
+        return ("median", med)
+    return ("poly", x0, coef)
+
+
+def _eval_smooth(model, wavelength_um: float) -> float:
+    kind = model[0]
+    if kind == "median":
+        return float(model[1])
+    _kind, x0, coef = model
+    return float(np.polyval(coef, float(wavelength_um) - float(x0)))
+
+
+def _lsf_fwhm_um(lsf_model, wave_2d: np.ndarray) -> np.ndarray:
+    """Gaussian LSF FWHM in microns on the extracted wavelength grid."""
+    from .lsf import _fwhm_wave_from_lsf_params
+
+    fwhm = _fwhm_wave_from_lsf_params(getattr(lsf_model, f"lsf_params_fib{FIBER}"))
+    wave_2d = np.asarray(wave_2d, dtype=np.float64)
+    if fwhm.shape != wave_2d.shape:
+        raise ValueError(
+            f"LSF FWHM shape {fwhm.shape} does not match WAVE {wave_2d.shape}"
+        )
+    return np.asarray(fwhm, dtype=np.float64)
+
+
+def _fwhm_at(fwhm_um: np.ndarray, wave_row: np.ndarray, lam_um: float) -> float:
+    wave_row = np.asarray(wave_row, dtype=np.float64)
+    width = np.asarray(fwhm_um, dtype=np.float64)
+    good = np.isfinite(wave_row) & np.isfinite(width) & (width > 0.0)
+    if int(good.sum()) < 2:
+        return float("nan")
+    x = wave_row[good]
+    y = width[good]
+    order = np.argsort(x)
+    return float(np.interp(float(lam_um), x[order], y[order]))
+
+
+def _rvccf_table(l2, seed_mask_path: str):
+    """Line-by-line RVs of the seed mask on one spectrum."""
+    from hispecdrp.primitives import StellarRVPrimitive
+    from hispecdrp.utils.line_mask_utils import CCFOPT_SINGLE_LINE_STELLAR_RV_KW
+
+    kw = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
+    ost = int(getattr(l2.meta, "order_start", 0))
+    oen = int(getattr(l2.meta, "order_end", ost))
+    out = StellarRVPrimitive.call(
+        l2,
+        algorithm="ccf_line_mask",
+        mask_path=str(seed_mask_path),
+        ccf_input_velocity=0.0,
+        do_fibers=[str(FIBER)],
+        do_orders=list(range(ost, oen + 1)),
+        window_line_by_line=bool(kw["window_line_by_line"]),
+        window_size_um=float(kw["window_size_um"]),
+        v_half_window=float(kw["v_half_window_m_s"]),
+        v_step_coarse=float(kw["v_step_m_s"]),
+        mask_ccf_pixel_interp_order=int(kw["mask_ccf_pixel_interp_order"]),
+        mask_ccf_resample=True,
+        ccf_zb=0.0,
+        outlier_sigma=float(NO_LINE_REJECTION_SIGMA),
+        save_result=False,
+        save_preview=False,
+        show_preview=False,
+    )
+    table = getattr(out, f"rvccf_fib{FIBER}", None)
+    if table is None or len(table) == 0:
+        raise ValueError("line-by-line StellarRV produced an empty RVCCF table")
+    return table
+
+
+def _order_row_for_line(wave: np.ndarray, lam_um: float) -> int | None:
+    """Row whose wavelength range contains ``lam_um``, nearest the row median."""
+    best = None
+    best_dist = np.inf
+    for row in range(wave.shape[0]):
+        row_wave = wave[row]
+        finite = row_wave[np.isfinite(row_wave)]
+        if finite.size < 2:
+            continue
+        lo = float(np.min(finite))
+        hi = float(np.max(finite))
+        if lam_um < lo or lam_um > hi:
+            continue
+        dist = abs(float(lam_um) - float(np.median(finite)))
+        if dist < best_dist:
+            best = row
+            best_dist = dist
+    return best
+
+
+def _profile_mask_path(l2, output_dir: Path, lsf_model) -> tuple[str, bool]:
+    """Seed list with LSF tophat widths, still at the unshifted wavelengths.
+
+    The line RVs have to be measured on this profile. A shift measured with
+    delta lines does not zero a tophat CCF.
+    """
+    if lsf_model is None:
+        return mask_paths()["original"], False
+    seed = MaskLines.load(mask_paths()["original"])
+    lam = np.asarray(seed.line_lambda_um, dtype=np.float64).ravel()
+    weight = np.asarray(seed.weight, dtype=np.float64).ravel()
+    wave = np.asarray(getattr(l2, f"wave_fib{FIBER}"), dtype=np.float64)
+    fwhm = _lsf_fwhm_um(lsf_model, wave)
+    centers: list[float] = []
+    weights: list[float] = []
+    widths: list[float] = []
+    for lam_i, w_i in zip(lam, weight):
+        if not (np.isfinite(lam_i) and lam_i > 0.0 and np.isfinite(w_i) and w_i > 0.0):
+            continue
+        row = _order_row_for_line(wave, float(lam_i))
+        if row is None:
+            continue
+        width = _fwhm_at(fwhm[row], wave[row], float(lam_i))
+        if not (np.isfinite(width) and width > 0.0):
+            continue
+        centers.append(float(lam_i))
+        weights.append(float(w_i))
+        widths.append(float(width))
+    if not centers:
+        raise RuntimeError("LSF profile mask kept no seed lines")
+    center = np.asarray(centers, dtype=np.float64)
+    wt = np.asarray(weights, dtype=np.float64)
+    wt /= np.sum(wt)
+    half = 0.5 * np.asarray(widths, dtype=np.float64)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / f"{Path(TEMPLATE).stem}.lsf_profile.tophat.mas"
+    mask = MaskLines.from_tophat_segment_edges_um(
+        center - half,
+        center + half,
+        wt,
+        metadata={"builder": "lsf_fwhm_tophat", "lsf_tophat": True},
+    )
+    written = mask.save(output_path=str(path))
+    print(f"LSF profile mask: {center.size} lines -> {written}", flush=True)
+    return str(written), True
+
+
+def _smooth_ccfopt_mask(l2, output_dir: Path, lsf_model=None) -> str:
+    """ccfopt list: smooth per-order shift of the profile used at runtime.
+
+    Line RVs are measured on the LSF tophat when that is the recovery mask,
+    and on the delta seed otherwise. The shift is the per-order polynomial
+    of those RVs, not each line's own RV.
+    """
+    output_dir = Path(output_dir)
+    profile_path, use_tophat = _profile_mask_path(l2, output_dir, lsf_model)
+    profile = MaskLines.load(profile_path)
+    lam0 = np.asarray(profile.line_lambda_um, dtype=np.float64).ravel()
+    weight0 = np.asarray(profile.weight, dtype=np.float64).ravel()
+    if use_tophat:
+        width0 = np.asarray(profile.line_width.to_value("um"), dtype=np.float64).ravel()
+    else:
+        width0 = np.zeros(lam0.shape, dtype=np.float64)
+    table = _rvccf_table(l2, profile_path)
+    chunk_wl = np.asarray(table["WAVELENGTH"], dtype=np.float64).ravel()
+    chunk_rv = np.asarray(table["RV"], dtype=np.float64).ravel()
+    chunk_err = np.asarray(table["RV_ERR"], dtype=np.float64).ravel()
+    chunk_order = np.asarray(table["ORDER"], dtype=np.int64).ravel()
+    used = np.zeros(chunk_wl.size, dtype=bool)
+    matched_order = np.full(lam0.size, -1, dtype=np.int64)
+    matched_rv = np.full(lam0.size, np.nan, dtype=np.float64)
+    matched_err = np.full(lam0.size, np.nan, dtype=np.float64)
+    for i, lam in enumerate(lam0):
+        dv = C_M_S * (chunk_wl - float(lam)) / float(lam)
+        ok = (
+            np.isfinite(dv)
+            & np.isfinite(chunk_rv)
+            & (np.abs(dv) <= SMOOTH_MATCH_HALF_M_S)
+            & (~used)
+        )
+        if not np.any(ok):
+            continue
+        j = int(np.flatnonzero(ok)[np.argmin(np.abs(dv[ok]))])
+        used[j] = True
+        matched_order[i] = int(chunk_order[j])
+        matched_rv[i] = float(chunk_rv[j])
+        matched_err[i] = float(chunk_err[j])
+    models: dict[int, tuple] = {}
+    for order in np.unique(matched_order):
+        if int(order) < 0:
+            continue
+        sel = matched_order == int(order)
+        model = _smooth_model(lam0[sel], matched_rv[sel], matched_err[sel])
+        if model is not None:
+            models[int(order)] = model
+    centers: list[float] = []
+    weights: list[float] = []
+    widths: list[float] = []
+    shifts: list[float] = []
+    line_rvs: list[float] = []
+    n_alias = 0
+    for i, lam in enumerate(lam0):
+        model = models.get(int(matched_order[i]))
+        if model is None or not np.isfinite(matched_rv[i]):
+            continue
+        rv_smooth = _eval_smooth(model, float(lam))
+        if abs(float(matched_rv[i]) - rv_smooth) > SMOOTH_RESIDUAL_GATE_M_S:
+            n_alias += 1
+            continue
+        shifted = float(lam) * (1.0 + rv_smooth / C_M_S)
+        if not np.isfinite(shifted) or shifted <= 0.0:
+            continue
+        centers.append(shifted)
+        weights.append(float(weight0[i]))
+        widths.append(float(width0[i]))
+        shifts.append(float(rv_smooth))
+        line_rvs.append(float(matched_rv[i]))
+    if not centers:
+        raise RuntimeError("smooth ccfopt mask kept no lines")
+    center = np.asarray(centers, dtype=np.float64)
+    weight = np.asarray(weights, dtype=np.float64)
+    weight /= np.sum(weight)
+    width = np.asarray(widths, dtype=np.float64)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "builder": "smooth_per_order_rv",
+        "poly_deg": SMOOTH_POLY_DEG,
+        "residual_gate_m_s": SMOOTH_RESIDUAL_GATE_M_S,
+        "n_alias_dropped": int(n_alias),
+        "lsf_tophat": bool(use_tophat),
+    }
+    def _write(centers_um: np.ndarray) -> str:
+        if use_tophat:
+            half = 0.5 * width
+            built = MaskLines.from_tophat_segment_edges_um(
+                centers_um - half, centers_um + half, weight, metadata=meta
+            )
+            dest = output_dir / f"{Path(TEMPLATE).stem}.lsf_smooth.ccfopt.tophat.mas"
+        else:
+            built = MaskLines.from_delta_centers_um(centers_um, weight, metadata=meta)
+            dest = output_dir / f"{Path(TEMPLATE).stem}.smooth.ccfopt.delta.mas"
+        return str(built.save(output_path=str(dest)))
+
+    written = _write(center)
+    _inj, rec_m_s, _err = recover_stellar_rv(
+        l2,
+        0.0,
+        template=TEMPLATE,
+        mask_path=written,
+        spectrograph=SPECTROGRAPH,
+        fiber=FIBER,
+        quiet=True,
+        outlier_sigma=NO_LINE_REJECTION_SIGMA,
+        mask_ccf_resample=True,
+    )
+    # One constant for the whole mask. This is the fiber-average zero point
+    # the per-order line did not remove. It is not a per-line phase lock.
+    bulk_m_s = float(rec_m_s)
+    if abs(bulk_m_s) > 1.0e-4:
+        center = center * (1.0 + bulk_m_s / C_M_S)
+        written = _write(center)
+    shift = np.asarray(shifts, dtype=np.float64)
+    line_rv = np.asarray(line_rvs, dtype=np.float64)
+    print(
+        f"smooth ccfopt: {center.size} lines, dropped {n_alias} aliases, "
+        f"tophat={use_tophat}, median line RV {np.median(line_rv):.3f} m/s, "
+        f"median shift {np.median(shift):.3f} m/s, "
+        f"bulk rezero {bulk_m_s * 100.0:.3f} cm/s -> {written}",
+        flush=True,
+    )
+    return str(written)
+
+
+def _masks_for_path(l2, output_dir: Path, lsf_model=None) -> dict[str, str]:
+    """Original packaged list, plus the smooth ccfopt list measured on ``l2``."""
+    masks = mask_paths()
+    print("building smooth ccfopt on the RV=0 spectrum", flush=True)
+    masks["ccfopt"] = _smooth_ccfopt_mask(l2, output_dir, lsf_model=lsf_model)
+    return masks
 
 
 def recover_rate_map_grid(
     output_dir: str | Path,
     wavesol,
+    lsf_model=None,
     injected_km_s: np.ndarray | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Native rate map, simulated fiber flat, LFC WAVE, blaze, both line lists."""
     grid = np.asarray(
-        STEP_BULK_RV_KM_S if injected_km_s is None else injected_km_s,
+        INJECTED_RV_KM_S if injected_km_s is None else injected_km_s,
         dtype=np.float64,
     )
     parent = Path(output_dir)
     parent.mkdir(parents=True, exist_ok=True)
-    masks = mask_paths()
+    with quiet_pipeline_logging():
+        rate0 = build_template_rate_map(
+            0.0,
+            template=TEMPLATE,
+            fiber=FIBER,
+            spectrograph=SPECTROGRAPH,
+            output_dir=parent / "rate_map_p0.0kms",
+        )
+        stage1 = _stage1_cals(parent, rate0, wavesol)
+        l2_0 = extract_and_blaze_l2(
+            rate_map_to_l0(rate0, spectrograph=SPECTROGRAPH),
+            output_dir=parent / "rate_map_p0.0kms",
+            fiber=FIBER,
+            extraction_aperture=EXTRACTION_APERTURE,
+            stage1_cals=stage1,
+            save_result=False,
+        )
+    masks = _masks_for_path(l2_0, parent / "ccfopt_mask", lsf_model=lsf_model)
     rows = {name: [] for name in masks}
-    stage1 = None
     for rv in grid:
         print(f"rate map {rv:.1f} km/s", flush=True)
         run_dir = parent / f"rate_map_{float(rv):+.1f}kms".replace("+", "p").replace("-", "m")
@@ -160,8 +600,6 @@ def recover_rate_map_grid(
                 spectrograph=SPECTROGRAPH,
                 output_dir=run_dir,
             )
-            if stage1 is None:
-                stage1 = _stage1_cals(parent, rate, wavesol)
             l0 = rate_map_to_l0(rate, spectrograph=SPECTROGRAPH)
             l2 = extract_and_blaze_l2(
                 l0,
@@ -182,46 +620,95 @@ def recover_rate_map_grid(
 def recover_utr_grid(
     output_dir: str | Path,
     wavesol,
+    lsf_model=None,
     injected_km_s: np.ndarray | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
-    """Noiseless UTR through Stages 0-2, then both line lists."""
+    """Closed noiseless UTR through Stages 0-2, then both line lists.
+
+    The ramp uses one identity detector flat, zero dark, and an identity
+    nonlinearity for every injected RV. Stage 0 applies the matching
+    flat, dark, gain, and nonlinearity steps.
+    """
+    from .e2e_support import IDENTITY_UTR_FORWARD_NONLIN_POLY
     from .ideal_spectrum_rv import _remove_run_dir
-    from .simulate_up_the_ramp import create_ramp_from_spectrum, run_stage0_simulation
+    from .simulate_up_the_ramp import (
+        create_ramp_from_spectrum,
+        get_default_stage0_primitives,
+        run_stage0_simulation,
+    )
 
     grid = np.asarray(
-        STEP_BULK_RV_KM_S if injected_km_s is None else injected_km_s,
+        INJECTED_RV_KM_S if injected_km_s is None else injected_km_s,
         dtype=np.float64,
     )
     parent = Path(output_dir)
     parent.mkdir(parents=True, exist_ok=True)
-    masks = mask_paths()
+
+    shared: dict = {"cals": None}
+    stage0 = get_default_stage0_primitives(
+        run_bias_sub=False,
+        run_nonlin_corr=True,
+        run_jump_detec=False,
+    )
+
+    def _one_ramp(rv_km_s: float, run_dir: Path):
+        kw = dict(
+            spectrograph=SPECTROGRAPH,
+            fibers=[FIBER],
+            template_filename=TEMPLATE,
+            mag_ab=3.05,
+            filter_band="J",
+            radial_velocity_km_s=float(rv_km_s),
+            n_reads=N_READS,
+            seed=0,
+            poisson_noise=False,
+            use_master_calibrations=False,
+            register_stage1_sims=False,
+            register_wavesol=False,
+            save_ramp=False,
+            extraction_aperture=float(EXTRACTION_APERTURE),
+            # Identity forward model. kTC and read noise are zero so the
+            # slope fit sees the painted rate. The same calibration models
+            # are reused for every trial.
+            nonlin_coeffs=np.asarray(IDENTITY_UTR_FORWARD_NONLIN_POLY, dtype=np.float64),
+            detflat_scale=0.0,
+            dark_current=0.0,
+            read_noise=0.0,
+            kTC_noise=0.0,
+            convert_to_uint16=False,
+            clip_ramps=False,
+        )
+        if shared["cals"] is not None:
+            kw["calibration_models"] = shared["cals"]
+        _ramp, cals, rate = create_ramp_from_spectrum(str(run_dir), **kw)
+        if shared["cals"] is None:
+            shared["cals"] = cals
+        l0 = run_stage0_simulation(_ramp, cals, str(run_dir), primitives=stage0)
+        return np.asarray(rate), l0
+
+    zero_dir = parent / "ramp_p0.0kms"
+    try:
+        with quiet_pipeline_logging():
+            rate0, l0_0 = _one_ramp(0.0, zero_dir)
+            stage1 = _stage1_cals(parent, rate0, wavesol)
+            l2_0 = extract_and_blaze_l2(
+                l0_0,
+                output_dir=zero_dir,
+                fiber=FIBER,
+                extraction_aperture=EXTRACTION_APERTURE,
+                stage1_cals=stage1,
+                save_result=False,
+            )
+    finally:
+        _remove_run_dir(zero_dir)
+    masks = _masks_for_path(l2_0, parent / "ccfopt_mask", lsf_model=lsf_model)
     rows = {name: [] for name in masks}
-    stage1 = None
     for rv in grid:
         print(f"UTR {rv:.1f} km/s", flush=True)
         run_dir = parent / f"ramp_{float(rv):+.1f}kms".replace("+", "p").replace("-", "m")
         try:
             with quiet_pipeline_logging():
-                _ramp, cals, rate = create_ramp_from_spectrum(
-                    str(run_dir),
-                    spectrograph=SPECTROGRAPH,
-                    fibers=[FIBER],
-                    template_filename=TEMPLATE,
-                    mag_ab=3.05,
-                    filter_band="J",
-                    radial_velocity_km_s=float(rv),
-                    n_reads=N_READS,
-                    seed=0,
-                    poisson_noise=False,
-                    use_master_calibrations=False,
-                    register_stage1_sims=False,
-                    register_wavesol=False,
-                    save_ramp=False,
-                    extraction_aperture=float(EXTRACTION_APERTURE),
-                )
-                if stage1 is None:
-                    stage1 = _stage1_cals(parent, np.asarray(rate), wavesol)
-                l0 = run_stage0_simulation(_ramp, cals, str(run_dir))
+                _rate, l0 = _one_ramp(float(rv), run_dir)
                 l2 = extract_and_blaze_l2(
                     l0,
                     output_dir=run_dir,

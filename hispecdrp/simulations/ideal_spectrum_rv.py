@@ -117,20 +117,26 @@ def rate_map_to_l0(
 
 
 def geometric_hdf_wavesol(spectrograph: str = "BSPEC", *, meta: dict | None = None):
-    """Deposit-inverse HDF WAVE in the same pixel order as rate-map extraction.
+    """HDF deposit-inverse WAVE in the extracted-spectrum pixel order.
 
-    The packaged ``*.sim_hdf_wavesol.line_zp`` product is reversed along the
-    spectral axis relative to box-extracted ``spec_fib*``. Attaching that WAVE
-    makes ``recover_stellar_rv`` report a several-hundred m/s offset and
-    inflated ``RV_ERR``. This geometric WAVE matches
-    :func:`~hispecdrp.simulations.e2e_pipeline.get_sim_hdf_trace_grids`.
+    ``SpecExtract`` reverses the spectral axis (``reverse_spectral_axis=True``)
+    after the box sum. The deposit-inverse grid is still in the pre-flip row
+    index, ``row = (nx-1) - x``. Flipping it here makes ``WAVE[i]`` the
+    wavelength of the flux that extraction writes at pixel ``i``, which is the
+    same order as the native L2 wavelength grid.
     """
     from .e2e_pipeline import create_wavelength_solution_model_from_sim_hdf
 
-    return create_wavelength_solution_model_from_sim_hdf(
+    wavesol = create_wavelength_solution_model_from_sim_hdf(
         str(spectrograph).upper(),
         meta=meta,
     )
+    for fiber in (1, 2, 3):
+        wave = getattr(wavesol, f"wave_fib{fiber}", None)
+        if wave is None:
+            continue
+        setattr(wavesol, f"wave_fib{fiber}", np.asarray(wave)[:, ::-1].copy())
+    return wavesol
 
 
 def build_identity_fiberflat(
@@ -498,12 +504,12 @@ def recover_rv_from_rate_map(
             fiberflat_mode=fiberflat_mode,
         )
         wave = np.asarray(stage1_cals["wavesol"].wave_fib1, dtype=float)
-        if np.isfinite(wave[0, 0]) and np.isfinite(wave[0, -1]) and wave[0, 0] < wave[0, -1]:
+        if np.isfinite(wave[0, 0]) and np.isfinite(wave[0, -1]) and wave[0, 0] > wave[0, -1]:
             raise RuntimeError(
-                "Stage-1 WAVE increases along the order "
+                "Stage-1 WAVE decreases along the order "
                 f"({wave[0, 0]:.6f} -> {wave[0, -1]:.6f} um). "
-                "Extracted spectra use decreasing λ. Restart the notebook kernel "
-                "so prepare_stage1_cals attaches the geometric HDF WAVE."
+                "SpecExtract reverses the spectral axis, so the attached WAVE "
+                "must increase with pixel. Use geometric_hdf_wavesol."
             )
         l0 = rate_map_to_l0(rate, spectrograph=spectrograph)
         l2 = extract_and_blaze_l2(
