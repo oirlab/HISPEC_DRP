@@ -3,7 +3,7 @@ Spectral template files: paths and loading.
 
 Resolves template paths, loads **BT-Settl**-style HDF5 spectra (``lte*.h5``) on a
 vacuum wavelength grid, and builds :math:`(\\ln\\lambda, \\mathrm{flux})` grids for
-:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`.
+:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`.
 Also generates etalon line lists. Scaling to 2MASS magnitudes lives in
 :mod:`hispecdrp.utils.photometry`, and sky background spectra live in
 :mod:`hispecdrp.primitives.utils.sky`.

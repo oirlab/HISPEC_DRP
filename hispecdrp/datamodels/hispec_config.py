@@ -156,7 +156,7 @@ class HISPECConfig:
             model.meta.spectrograph = 'BSPEC'
         # Only fill echelle order bounds when unset. Unconditional overwrite breaks
         # models whose 2-D spectra cover a subset of orders: meta must stay aligned
-        # with ``wave_fib*`` axis 0 (e.g. L2Model.from_datamodels + StellarRVPrimitive).
+        # with ``wave_fib*`` axis 0 (e.g. L2Model.from_datamodels + StellarRVCCFPrimitive).
         if model.meta.spectrograph in cls.echelle_orders:
             if model.meta.order_start is None:
                 model.meta.order_start = cls.echelle_orders[model.meta.spectrograph]['order_start']

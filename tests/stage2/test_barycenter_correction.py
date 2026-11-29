@@ -118,7 +118,7 @@ def test_stage2_prefills_stellar_rv_ccf_zb_from_barycorr():
     from astropy.table import Table
 
     from hispecdrp.pipelines.stage2.stage2_pipeline import Stage2Pipeline
-    from hispecdrp.primitives import StellarRVPrimitive
+    from hispecdrp.primitives import StellarRVCCFPrimitive
     from hispecdrp.primitives.barycenter_correction.barycenter_corr import berv_m_s_to_ccf_zb
 
     berv_m_s = 1244.0
@@ -129,7 +129,7 @@ def test_stage2_prefills_stellar_rv_ccf_zb_from_barycorr():
         dataset=model,
         primitives={"stellar_rv": {"do_fibers": ["2"]}},
     )
-    assert isinstance(pipe.stellar_rv, StellarRVPrimitive)
+    assert isinstance(pipe.stellar_rv, StellarRVCCFPrimitive)
     pipe._populate_stellar_rv_ccf_zb_from_barycorr(model)
     assert pipe.stellar_rv.ccf_zb == berv_m_s_to_ccf_zb(berv_m_s)
 
@@ -137,7 +137,7 @@ def test_stage2_prefills_stellar_rv_ccf_zb_from_barycorr():
 @pytest.mark.slow
 def test_stellar_rv_uses_ccf_zb_parameter_only():
     """Live Gaia + barycorrpy path for CCF zb plumbing."""
-    from hispecdrp.primitives import BarycenterCorrectionPrimitive, StellarRVPrimitive
+    from hispecdrp.primitives import BarycenterCorrectionPrimitive, StellarRVCCFPrimitive
 
     mjd_utc = 49254.5
     star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])
@@ -168,14 +168,14 @@ def test_stellar_rv_uses_ccf_zb_parameter_only():
     from hispecdrp.utils.physical_constants import C_M_S
 
     zb_expected = berv_m_s_to_ccf_zb(berv_m_s)
-    prim = StellarRVPrimitive(
+    prim = StellarRVCCFPrimitive(
         bary_model,
         do_fibers=["1"],
         do_orders=[139],
         ccf_zb=zb_expected,
     )
 
-    zb = StellarRVPrimitive.resolve_ccf_zb_for_fiber(prim, bary_model, "1")
+    zb = StellarRVCCFPrimitive.resolve_ccf_zb_for_fiber(prim, bary_model, "1")
     assert abs(zb - zb_expected) < 1e-15
     assert abs(zb * C_M_S - berv_m_s) < 1e-9
 

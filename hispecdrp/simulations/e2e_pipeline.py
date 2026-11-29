@@ -2428,7 +2428,7 @@ def stellar_rv_kwargs_for_e2e_sim(
     **overrides,
 ) -> dict[str, Any]:
     """
-    Keyword arguments for :class:`~hispecdrp.primitives.StellarRVPrimitive` on E2E blaze L2.
+    Keyword arguments for :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` on E2E blaze L2.
 
     Uses :data:`~hispecdrp.utils.line_mask_utils.CCFOPT_SINGLE_LINE_STELLAR_RV_KW`
     (line-by-line ccfopt defaults).  Set ``ccf_zb=0`` when ``barycentric_velocity_km_s=0``

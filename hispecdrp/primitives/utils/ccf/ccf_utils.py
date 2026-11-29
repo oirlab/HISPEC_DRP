@@ -74,7 +74,7 @@ logger = logging.getLogger(__name__)
 # Module constants (algorithm IDs, line-mask CCF defaults, coarse velocity grid)
 # =============================================================================
 
-# Stellar-RV :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`
+# Stellar-RV :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
 # ``algorithm`` values that use mask-line CCF (see callers for membership tests).
 STELLAR_RV_LINE_MASK_ALGORITHMS: frozenset[str] = frozenset({"ccf_line_mask"})
 
@@ -95,7 +95,7 @@ from .ccf_tophat import TOPHAT_MASK_CCF_SEGMENT_SAMPLES
 from .ccf_gauss_fit_numba import fit_ccf_rv_rows_numba
 
 # Default coarse CCF velocity grid (m/s) for :func:`resolve_ccf_broad_grid_m_s` when any of
-# ``v_min``, ``v_max``, or ``v_step`` are ``None``, and for StellarRVPrimitive coarse kwargs when unset.
+# ``v_min``, ``v_max``, or ``v_step`` are ``None``, and for StellarRVCCFPrimitive coarse kwargs when unset.
 # Sub-step biases (~20 m/s) can occur from the grid + Gaussian fit; 50 m/s steps double N_v vs 100 m/s.
 
 # Fractional padding on ``window_size_um`` **full width** for line-mask line-window spectral
@@ -3074,10 +3074,10 @@ def process_orders_rvs_numba_parallel(
         see :func:`build_centered_uniform_velocity_grid`.
     ccf_half_window_m_s : float, optional
         Half-width (m/s) of the centered uniform window; default matches
-        :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`.
+        :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`.
     min_good_pixels : int, optional
         Minimum good spectral pixels per chunk for CCF evaluation and Gaussian
-        RV fit (same role as ``ccf_min_good_pixels`` on :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`).
+        RV fit (same role as ``ccf_min_good_pixels`` on :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`).
     zb : float, optional
         Barycentric factor :math:`z_b` in :math:`\\ln\\lambda` template shifts,
         :math:`\\Delta\\ln\\lambda = \\ln\\frac{1+v/c}{1+z_b}` (matches mask-line mapping when
@@ -6094,7 +6094,7 @@ def run_ccf_line_mask_for_fiber(
     Table,
 ]:
     """
-    Run line-mask CCF RV for one fiber (``StellarRVPrimitive(algorithm="ccf_line_mask")``).
+    Run line-mask CCF RV for one fiber (``StellarRVCCFPrimitive(algorithm="ccf_line_mask")``).
 
     ``mask_ccf_method`` picks the per-chunk CCF. ``"tophat"`` (the default) is the Numba path
     described below. ``"spline"`` uses

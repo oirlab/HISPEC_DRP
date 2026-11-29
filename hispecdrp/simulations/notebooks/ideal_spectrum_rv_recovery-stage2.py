@@ -41,7 +41,7 @@ print(f"mask: {MASK_PATH}")
 
 import numpy as np
 
-from hispecdrp.primitives import StellarRVPrimitive
+from hispecdrp.primitives import StellarRVCCFPrimitive
 from hispecdrp.driver.logging import quiet_pipeline_logging
 from hispecdrp.simulations.simulate_spectra import make_l2
 
@@ -66,7 +66,7 @@ with quiet_pipeline_logging():
             apply_lsf=APPLY_LSF,
         )
         inj = float(bulk) * 1000.0
-        out = StellarRVPrimitive.call(
+        out = StellarRVCCFPrimitive.call(
             l2,
             mask_path=str(MASK_PATH),
             ccf_input_velocity=inj,

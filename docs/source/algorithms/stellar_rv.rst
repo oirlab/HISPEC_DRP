@@ -3,7 +3,7 @@ Stellar RV primitive (L2)
 ===========================
 
 The HISPEC DRP supports two cross-correlation based stellar radial-velocity (RV) algorithms
-dispatched by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`:
+dispatched by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`:
 
 ``ccf_stellar_template``
    Cross-correlate an observed spectrum against a (rest-frame) **template spectrum** in
@@ -24,7 +24,7 @@ curve in :mod:`~hispecdrp.primitives.utils.ccf.ccf_utils`), see :doc:`ccf`.
 Primitive overview and references
 ---------------------------------
 
-At a high level, :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`:
+At a high level, :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`:
 
 - reads ``SPEC_FIB*``, ``SPEC_ERR_FIB*``, ``SPEC_DQ_FIB*``, and ``WAVE_FIB*`` from the input L2 model,
 - runs the selected algorithm per fiber and (optionally) a subset of echelle orders,
@@ -121,12 +121,12 @@ The overlay debug page is written by
 Workflow outline (``ccf_line_mask``)
 ------------------------------------
 
-This is a high-level outline of what :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`
+This is a high-level outline of what :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
 does when ``algorithm="ccf_line_mask"`` for one fiber (the template-CCF algorithm follows a different path).
 
 #. **Entry point**
 
-   :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive._run_algorithm_ccf_line_mask`
+   :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive._run_algorithm_ccf_line_mask`
    resolves coarse velocity grid defaults (``v_min_coarse``, ``v_max_coarse``, ``v_step_coarse``),
    optional centered-window configuration around ``ccf_input_velocity`` (``v_half_window``),
    loads mask lines once, then calls the fiber driver:
@@ -273,7 +273,7 @@ See also
 API references
 --------------
 
-.. autoclass:: hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive
+.. autoclass:: hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive
    :members:
    :undoc-members:
    :no-index:

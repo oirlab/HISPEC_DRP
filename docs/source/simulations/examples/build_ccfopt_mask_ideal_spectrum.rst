@@ -12,7 +12,7 @@ For an arbitrary stellar template (here **BT-Settl lte040**, 4000 K):
 2. **Ideal L2** — :func:`~hispecdrp.simulations.simulate_spectra.make_l2` paints the template
    onto a native BSPEC L2, then convolves each order with the HDF PSF→1-D LSF
    (``apply_lsf=True``) so line shapes match the instrument.
-3. **Re-zero + reweight** — line-by-line ``StellarRVPrimitive`` on that
+3. **Re-zero + reweight** — line-by-line ``StellarRVCCFPrimitive`` on that
    LSF-matched L2 and the seed mask, then shift each line
    ``λ' = λ × (1 + RV/c)`` and set weights ∝ ``|Gaussian contrast|``
    (``build_ccfopt_line_mask_from_l2_line_by_line_rv``).
@@ -88,7 +88,7 @@ range). Equivalent helper: :func:`~hispecdrp.simulations.simulate_spectra.make_c
 3. Closed-loop check at injected RV = 0
 ---------------------------------------
 
-Run :class:`~hispecdrp.primitives.StellarRVPrimitive` on the LSF-matched L2 and
+Run :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` on the LSF-matched L2 and
 ccfopt mask. The ``RVCCF`` table has more rows than mask lines because echelle
 orders can measure the same line more than once; aggregate RV should still be
 near zero. The :doc:`ideal_spectrum_rv_recovery` example uses the packaged
@@ -97,10 +97,10 @@ LSF mask with ``apply_lsf=True`` for a like-to-like LSF closed loop.
 
 .. code-block:: python
 
-   from hispecdrp.primitives import StellarRVPrimitive
+   from hispecdrp.primitives import StellarRVCCFPrimitive
 
    with quiet_pipeline_logging():
-       out = StellarRVPrimitive.call(
+       out = StellarRVCCFPrimitive.call(
            l2_inj0,
            mask_path=str(ccfopt_path),
            ccf_input_velocity=0.0,

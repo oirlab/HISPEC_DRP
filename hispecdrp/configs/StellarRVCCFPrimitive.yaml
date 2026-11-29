@@ -1,4 +1,4 @@
-class: StellarRVPrimitive
+class: StellarRVCCFPrimitive
 description: Standard stellar RV configuration.
 context: {}
 parameters: {}

@@ -49,7 +49,7 @@ from ..utils.ccf.ccf_utils import (
 from ...utils.spectral_template_utils import resolve_stellar_template_to_log_micron
 
 __all__ = [
-    "StellarRVPrimitive",
+    "StellarRVCCFPrimitive",
     "STELLAR_RV_ALGORITHMS",
     "combine_rvs_median_mad",
     "weighted_mean_rv",
@@ -98,7 +98,7 @@ STELLAR_RV_ALGORITHMS = {
 }
 
 
-class StellarRVPrimitive(BasePrimitive):
+class StellarRVCCFPrimitive(BasePrimitive):
     """
     Cross-correlate L2 spectra against a template or a line mask to measure RV.
 

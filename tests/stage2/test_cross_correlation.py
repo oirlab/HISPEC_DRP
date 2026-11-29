@@ -1,5 +1,5 @@
 """
-Test stellar template CCF (``StellarRVPrimitive`` / ``ccf_stellar_template``) with
+Test stellar template CCF (``StellarRVCCFPrimitive`` / ``ccf_stellar_template``) with
 ``debug_ccf=True`` for per-chunk diagnostics, and synthetic L2 spectra (BSPEC/RSPEC)
 that recover input RV within uncertainty.
 """
@@ -12,14 +12,14 @@ import pytest
 
 from hispecdrp import datamodels
 from hispecdrp.datamodels import hispec_config
-from hispecdrp.primitives import StellarRVPrimitive
+from hispecdrp.primitives import StellarRVCCFPrimitive
 from hispecdrp.utils.spectral_template_utils import get_spectral_template_path
 from tests.utils import fast_ccf_orders
 
 
-def _template_ccf_primitive(model, **kwargs) -> StellarRVPrimitive:
-    """``StellarRVPrimitive`` configured for template cross-correlation."""
-    return StellarRVPrimitive.call(
+def _template_ccf_primitive(model, **kwargs) -> StellarRVCCFPrimitive:
+    """``StellarRVCCFPrimitive`` configured for template cross-correlation."""
+    return StellarRVCCFPrimitive.call(
         model,
         algorithm="ccf_stellar_template",
         save_preview=False,

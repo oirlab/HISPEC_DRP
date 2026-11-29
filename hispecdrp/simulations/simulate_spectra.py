@@ -34,7 +34,7 @@ from ..utils.line_mask_utils import (
     paired_line_mask_path_for_template,
     read_mask_generation_meta,
 )
-from ..primitives import StellarRVPrimitive
+from ..primitives import StellarRVCCFPrimitive
 from .e2e_gaia import resolve_e2e_mjd_start
 from .e2e_support import templates_data_dir
 from .simulate_rate_map import SimulateRateMap, _upsample_spectrum
@@ -503,7 +503,7 @@ def stellar_rv_kwargs_for_ideal_spectrum(
     **overrides,
 ) -> dict:
     """
-    Keyword arguments for :class:`~hispecdrp.primitives.StellarRVPrimitive` on ideal L2 data.
+    Keyword arguments for :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` on ideal L2 data.
 
     Uses :data:`~hispecdrp.utils.line_mask_utils.IDEAL_SPECTRUM_STELLAR_RV_KW`
     (ccfopt line-by-line defaults).  With ``window_line_by_line=True``, the primitive
@@ -561,7 +561,7 @@ def recover_stellar_rv(
 
         ctx = nullcontext()
     with ctx:
-        out = StellarRVPrimitive.call(l2, **rv_kw)
+        out = StellarRVCCFPrimitive.call(l2, **rv_kw)
     fiber = int(rv_kw["do_fibers"][0])
     avg = getattr(out, f"rvccfavg_fib{fiber}")
     rec_m_s = float(avg["RV"][0])

@@ -84,7 +84,7 @@ Use LSF masks for ideal-spectrum / fidelity diagnostics; keep E2E
 Each file includes a `# HISPEC_DRP_MASK_META` JSON line; parse it with
 :func:`hispecdrp.utils.line_mask_utils.read_mask_generation_meta`.
 
-**Default mask** when `StellarRVPrimitive(mask_path=None)` (via
+**Default mask** when `StellarRVCCFPrimitive(mask_path=None)` (via
 :func:`hispecdrp.utils.line_mask_utils.resolve_mask_path`) is the lte049
 **ccfopt** delta mask — basename
 :data:`hispecdrp.utils.line_mask_utils.DEFAULT_PACKAGED_LINE_MASK_BASENAME`, absolute path

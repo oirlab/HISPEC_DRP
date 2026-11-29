@@ -37,7 +37,7 @@ function states otherwise.
     they are not part of the default RV API.
 
 ``run_ccf_line_mask_for_fiber``, ``build_ccf_preview_dict``, ``doppler_paint_lanczos``
-    Line-mask CCF driver for one fiber (``StellarRVPrimitive(algorithm="ccf_line_mask")``),
+    Line-mask CCF driver for one fiber (``StellarRVCCFPrimitive(algorithm="ccf_line_mask")``),
     Plotly preview payload builder, and science-matching Lanczos Doppler paint.
 
 See :mod:`hispecdrp.primitives.utils.ccf` for full docstrings and references.

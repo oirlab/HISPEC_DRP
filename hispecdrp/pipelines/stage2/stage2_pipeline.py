@@ -6,7 +6,7 @@ from ...primitives import (
     BarycenterCorrectionPrimitive,
     BlazeCorrectionPrimitive,
     SkySubtractionPrimitive,
-    StellarRVPrimitive,
+    StellarRVCCFPrimitive,
 )
 from ...primitives.barycenter_correction.barycenter_corr import (
     berv_m_s_to_ccf_zb,
@@ -41,14 +41,14 @@ class Stage2Pipeline(BasePipeline):
     - :class:`~hispecdrp.primitives.blaze_correction.blaze_correction_primitive.BlazeCorrectionPrimitive`
     - :class:`~hispecdrp.primitives.sky_subtraction.sky_primitive.SkySubtractionPrimitive`
     - :class:`~hispecdrp.primitives.barycenter_correction.barycorr_primitive.BarycenterCorrectionPrimitive`
-    - :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`
+    - :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
     """
 
     PRIMITIVES = {
         "blaze_corr": BlazeCorrectionPrimitive,
         "sky_sub": SkySubtractionPrimitive,
         "barycorr": BarycenterCorrectionPrimitive,
-        "stellar_rv": StellarRVPrimitive,
+        "stellar_rv": StellarRVCCFPrimitive,
     }
 
     def init_primitives(

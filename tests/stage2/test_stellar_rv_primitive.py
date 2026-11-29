@@ -121,7 +121,7 @@ copy to ``examples/output/``::
 **Parallel BT-Settl BSPEC template-CCF test** — ``test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel``
 
 Same synthetic lte049 echelle stack and ``process_orders_rvs_numba_parallel`` phase as the line-mask
-parallel test, then ``StellarRVPrimitive`` with ``algorithm="ccf_stellar_template"`` (rest-frame
+parallel test, then ``StellarRVCCFPrimitive`` with ``algorithm="ccf_stellar_template"`` (rest-frame
 ``template_wavelength`` / ``template_flux`` from the session cache). Same ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
 selection as the line-mask tests. Optional unified preview + template-overlay HTML when
 ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``::
@@ -169,7 +169,7 @@ import hispecdrp
 from hispecdrp import datamodels
 from hispecdrp.datamodels import hispec_config
 from hispecdrp.datamodels.extensions import RVCCF_HDU
-from hispecdrp.primitives import StellarRVPrimitive
+from hispecdrp.primitives import StellarRVCCFPrimitive
 from hispecdrp.utils.parallelization_utils import resolve_numba_threads
 from hispecdrp.primitives.stellar_rv.stellar_rv_primitive import (
     combine_rv_estimates_median_mad_weighted,
@@ -289,10 +289,10 @@ def _truthy_env(name: str) -> bool:
 def _mask_ccf_pixel_interp_order_from_env() -> int:
     """
     Integer Lagrange order for mask-line CCF sampling on the echelle wavelength axis
-    (``StellarRVPrimitive.mask_ccf_pixel_interp_order`` / ``rv_per_chunks_line_mask``).
+    (``StellarRVCCFPrimitive.mask_ccf_pixel_interp_order`` / ``rv_per_chunks_line_mask``).
 
     Reads ``HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER`` (unset or empty → ``3``, matching
-    the science ``StellarRVPrimitive`` default Lanczos-a).
+    the science ``StellarRVCCFPrimitive`` default Lanczos-a).
     """
     raw = os.environ.get("HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER", "").strip()
     if not raw:
@@ -417,7 +417,7 @@ def _bspec_btsettl_ccf_line_mask_order_ids() -> list[int]:
 
 
 def _line_mask_preview_do_orders() -> list[int] | None:
-    """``do_orders`` for :class:`StellarRVPrimitive` previews: ``None`` means all echelle orders."""
+    """``do_orders`` for :class:`StellarRVCCFPrimitive` previews: ``None`` means all echelle orders."""
     full = hispec_config.HISPECConfig.get_order_list("BSPEC")
     if not full:
         pytest.skip("No BSPEC orders in HISPECConfig")
@@ -1047,7 +1047,7 @@ def _jsonify_mask_ccf_debug(obj: object) -> object:
 
 
 def _serialize_line_mask_ccf_preview_debug(
-    prim: StellarRVPrimitive,
+    prim: StellarRVCCFPrimitive,
     out_dir: str,
     *,
     print_paths: bool = True,
@@ -1165,7 +1165,7 @@ def _run_lte049_k2all_line_mask_previews(
 
     ``window_size_um`` defaults to :data:`WINDOW_UM` (0.3 µm). Pass the same value as the
     main parallel test’s line-mask chunk width so preview RVs and RVCCF tables match the
-    validation ``StellarRVPrimitive`` pass (ignored for chunk count when
+    validation ``StellarRVCCFPrimitive`` pass (ignored for chunk count when
     ``window_line_by_line`` is true).
 
     When ``window_line_by_line`` is true, also pass ``ccf_input_velocity_m_s`` (m/s); the
@@ -1181,7 +1181,7 @@ def _run_lte049_k2all_line_mask_previews(
     :func:`_mask_ccf_pixel_interp_order_from_env` is used (line-window tests pass the fixed constant
     so previews match validation without setting env).
 
-    ``do_orders`` is forwarded to :class:`StellarRVPrimitive` and passed again to
+    ``do_orders`` is forwarded to :class:`StellarRVCCFPrimitive` and passed again to
     :meth:`~hispecdrp.primitives.base_primitive.BasePrimitive.apply` as ``do_orders=…`` so the
     echelle subset matches the test selection (``HISPEC_DRP_BSPEC_BTSETTL_ORDER``: default ``139``,
     ``all``, or a comma-separated list).
@@ -1203,7 +1203,7 @@ def _run_lte049_k2all_line_mask_previews(
     ``defer_mask_ccf_serialize_path_print`` — if True, do not print ``HISPEC_DRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=`` from
     :func:`_serialize_line_mask_ccf_preview_debug` (caller prints paths later).
 
-    ``line_mask_preview_out_dir`` — if set, use this directory as ``StellarRVPrimitive.output_dir`` (and serialize
+    ``line_mask_preview_out_dir`` — if set, use this directory as ``StellarRVCCFPrimitive.output_dir`` (and serialize
     sidecars) instead of ``<tmp_path>/lte049_line_mask_previews``.
 
     Returns ``(timing_rows, serialize_paths)`` where ``serialize_paths`` is ``(json, npz)`` when a dump was written, else
@@ -1317,7 +1317,7 @@ def _run_lte049_k2all_line_mask_previews(
     if serialize_only:
         t0 = time.perf_counter()
         with patch.object(srv_prev, "create_stellar_rv_preview", lambda _p: None):
-            out = StellarRVPrimitive.call(
+            out = StellarRVCCFPrimitive.call(
                 model,
                 algorithm="ccf_line_mask",
                 mask_path=mask_path,
@@ -1343,7 +1343,7 @@ def _run_lte049_k2all_line_mask_previews(
         t0 = time.perf_counter()
         with patch.object(srv_prev, "write_mask_overlay_debug_pages", _timed_mask):
             with patch.object(srv_prev, "create_stellar_rv_preview", _timed_create):
-                out = StellarRVPrimitive.call(
+                out = StellarRVCCFPrimitive.call(
                     model,
                     algorithm="ccf_line_mask",
                     mask_path=mask_path,
@@ -1371,9 +1371,9 @@ def _run_lte049_k2all_line_mask_previews(
     rv_remainder = max(apply_wall - t_mask_html - t_unified_html, 0.0)
     rows.append(
         (
-            "StellarRVPrimitive.apply — total wall",
+            "StellarRVCCFPrimitive.apply — total wall",
             apply_wall,
-            "StellarRVPrimitive.apply → _perform, save_output, _create_preview; includes mask+unified HTML",
+            "StellarRVCCFPrimitive.apply → _perform, save_output, _create_preview; includes mask+unified HTML",
             True,
         )
     )
@@ -1475,7 +1475,7 @@ def _run_lte049_btsettl_template_previews(
     
     t0 = time.perf_counter()
     with patch.object(srv_prev, "create_stellar_rv_preview", _timed_create):
-        out = StellarRVPrimitive.call(
+        out = StellarRVCCFPrimitive.call(
             l2_model,
             algorithm="ccf_stellar_template",
             template_wavelength=np.asarray(template_wavelength_um, dtype=np.float64),
@@ -1499,9 +1499,9 @@ def _run_lte049_btsettl_template_previews(
     rv_remainder = max(apply_wall - t_unified_html, 0.0)
     rows.append(
         (
-            "StellarRVPrimitive.apply (ccf_stellar_template) — total wall",
+            "StellarRVCCFPrimitive.apply (ccf_stellar_template) — total wall",
             apply_wall,
-            "StellarRVPrimitive.apply → _perform, save_output, _create_preview; template CCF",
+            "StellarRVCCFPrimitive.apply → _perform, save_output, _create_preview; template CCF",
             True,
         )
     )
@@ -1600,7 +1600,7 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk(spectrograph):
         from tests.utils import repo_root
         plot_out_dir = str(repo_root() / "tests" / "output" / "stellar_rv_plots")
         os.makedirs(plot_out_dir, exist_ok=True)
-    out = StellarRVPrimitive.call(
+    out = StellarRVCCFPrimitive.call(
         l2,
         template_wavelength=template_wl,
         template_flux=template_flux,
@@ -1663,14 +1663,14 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     By default only **one** BSPEC echelle order is used (**139**, via ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
     when unset). For all echelle orders from ``HISPECConfig``, set ``HISPEC_DRP_BSPEC_BTSETTL_ORDER=all``
     or pass pytest ``--bspec-all-orders``. Use a comma-separated list for multiple orders. Selected
-    orders are passed to :class:`~hispecdrp.primitives.StellarRVPrimitive` as ``do_orders`` on construct
+    orders are passed to :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` as ``do_orders`` on construct
     and on ``apply``. Line-mask and template CCF chunking use :func:`_btsettl_parallel_line_mask_window_um`
     (default :data:`WINDOW_UM`, 0.3 µm); override with ``pytest --bspec-window-um <µm>`` or
     ``HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM``. A typical echelle order span is smaller than 0.3 µm, so
     expect **one chunk per order** unless you narrow ``window_size_um`` or many orders are selected.
 
     Optional ``HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER`` sets
-    ``StellarRVPrimitive.mask_ccf_pixel_interp_order`` (and the line-mask chunk benchmark).
+    ``StellarRVCCFPrimitive.mask_ccf_pixel_interp_order`` (and the line-mask chunk benchmark).
 
     Mask-line CCF uses :data:`LTE049_BTSETTL_MASK_MAS` (template-derived **delta** mask paired with the
     same lte049 spectrum), not a separate wide third-party catalog. When
@@ -1849,7 +1849,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     rvccf_l2.spec_dq_fib1 = dq_2d
 
     t0 = time.perf_counter()
-    out_rvccf, prim_rvccf = StellarRVPrimitive.call(
+    out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
         algorithm="ccf_line_mask",
         mask_path=mas_lte049,
@@ -1869,9 +1869,9 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     )
     timing_rows.append(
         (
-            "RVCCF_HDU: StellarRVPrimitive ccf_line_mask → rvccf_fib1 schema check",
+            "RVCCF_HDU: StellarRVCCFPrimitive ccf_line_mask → rvccf_fib1 schema check",
             time.perf_counter() - t0,
-            "StellarRVPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
+            "StellarRVCCFPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
             True,
         )
     )
@@ -2122,7 +2122,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
 
     t0 = time.perf_counter()
     _pio = _mask_ccf_pixel_interp_order_from_env()
-    out_rvccf, prim_rvccf = StellarRVPrimitive.call(
+    out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
         algorithm="ccf_line_mask",
         mask_path=mas_lte049,
@@ -2144,9 +2144,9 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     )
     timing_rows.append(
         (
-            "RVCCF_HDU: StellarRVPrimitive ccf_line_mask (tophat mask) → rvccf_fib1 schema check",
+            "RVCCF_HDU: StellarRVCCFPrimitive ccf_line_mask (tophat mask) → rvccf_fib1 schema check",
             time.perf_counter() - t0,
-            "StellarRVPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
+            "StellarRVCCFPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
             True,
         )
     )
@@ -2412,7 +2412,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
         )
 
     t0 = time.perf_counter()
-    out_rvccf, prim_rvccf = StellarRVPrimitive.call(
+    out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
         algorithm="ccf_line_mask",
         mask_path=mas_lte049,
@@ -2435,9 +2435,9 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     )
     timing_rows.append(
         (
-            "RVCCF: StellarRVPrimitive ccf_line_mask (line-by-line chunks)",
+            "RVCCF: StellarRVCCFPrimitive ccf_line_mask (line-by-line chunks)",
             time.perf_counter() - t0,
-            "StellarRVPrimitive.apply, run_ccf_line_mask_for_fiber",
+            "StellarRVCCFPrimitive.apply, run_ccf_line_mask_for_fiber",
             True,
         )
     )
@@ -2729,7 +2729,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
 
         v_min_c = float(inj_m_s - v_coarse_half_m_s)
         v_max_c = float(inj_m_s + v_coarse_half_m_s)
-        out = StellarRVPrimitive.call(
+        out = StellarRVCCFPrimitive.call(
             rvccf_l2,
             algorithm="ccf_line_mask",
             mask_path=mas_lte049,
@@ -2820,7 +2820,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
     10 m/s from ``-110 km/s − 50 m/s`` to ``+50 m/s`` (same grid as the line-window scan).
 
     Unlike :func:`test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan`,
-    this uses **current** :class:`~hispecdrp.primitives.StellarRVPrimitive` defaults for the
+    this uses **current** :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` defaults for the
     revised CCF path (wavelength ``window_size_um`` chunks, auto-center velocity scout, Gaussian
     vertex ``n=31``, Lagrange order 3). Reads ``RVCCFAVG``, fits ``RV_rec ≈ RV_inj + β₀``, and
     writes a Matplotlib PNG under ``tmp_path``.
@@ -2890,7 +2890,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
         rvccf_l2.spec_dq_fib1 = dq_2d
 
         # Wide-window chunking (legacy mode); line-by-line is the primitive default.
-        out = StellarRVPrimitive.call(
+        out = StellarRVCCFPrimitive.call(
             rvccf_l2,
             algorithm="ccf_line_mask",
             mask_path=mas_lte049,
@@ -2983,7 +2983,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     """
     BT-Settl **lte049** + BSPEC echelle stack: same ``process_orders_rvs_numba_parallel`` phase and
     chunk-eligibility assertions as :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`,
-    then :class:`~hispecdrp.primitives.StellarRVPrimitive` with ``algorithm="ccf_stellar_template"``
+    then :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` with ``algorithm="ccf_stellar_template"``
     (rest-frame ``template_wavelength`` / ``template_flux`` from the session cache).
 
     Echelle order selection matches the line-mask test (``_bspec_btsettl_ccf_line_mask_order_ids``).
@@ -3118,7 +3118,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     tpl_l2.spec_dq_fib1 = dq_2d
 
     t0 = time.perf_counter()
-    out_tpl, prim_tpl = StellarRVPrimitive.call(
+    out_tpl, prim_tpl = StellarRVCCFPrimitive.call(
         tpl_l2,
         algorithm="ccf_stellar_template",
         template_wavelength=np.asarray(w_rest, dtype=np.float64),
@@ -3138,9 +3138,9 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     )
     timing_rows.append(
         (
-            "RVCCF_HDU: StellarRVPrimitive ccf_stellar_template → rvccf_fib1 schema check",
+            "RVCCF_HDU: StellarRVCCFPrimitive ccf_stellar_template → rvccf_fib1 schema check",
             time.perf_counter() - t0,
-            "StellarRVPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
+            "StellarRVCCFPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
             True,
         )
     )

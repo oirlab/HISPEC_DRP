@@ -148,7 +148,7 @@ CCFOPT_MASK_BUILD_KW: dict[str, Any] = {
 # with the ideal-spectrum RV recovery and build-ccfopt-mask simulation examples.
 CCFOPT_MAX_ABS_RV_M_S = 500.0
 
-# Wide wavelength-chunk default on :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`
+# Wide wavelength-chunk default on :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
 # (``window_line_by_line=False``).  Line-by-line ccfopt uses :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`.
 STELLAR_RV_WIDE_WINDOW_UM = 0.25
 
@@ -178,7 +178,7 @@ def apply_ccfopt_defaults_for_line_by_line(
     v_step_coarse: float,
 ) -> tuple[float, float, float]:
     """
-    Replace wide ``StellarRVPrimitive`` defaults with ccfopt mask-build settings.
+    Replace wide ``StellarRVCCFPrimitive`` defaults with ccfopt mask-build settings.
 
     When ``window_line_by_line=True``, line-mask CCF should use the same narrow
     ``window_size_um`` and velocity grid as :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`
@@ -309,7 +309,7 @@ def resolve_mask_path(mask_path: str | None) -> str:
     if not default_file.is_file():
         raise FileNotFoundError(
             f"Default mask not found: {default_file}. "
-            "Pass StellarRVPrimitive(mask_path=...) to use a custom mask."
+            "Pass StellarRVCCFPrimitive(mask_path=...) to use a custom mask."
         )
     return str(default_file)
 
@@ -2039,7 +2039,7 @@ def build_ccfopt_line_mask_from_rvccf_table(
     seed_mask_path
         Path to the seed ``*.delta.mas`` (typically the packaged depth-weighted mask).
     rvccf_table
-        Astropy table from ``StellarRVPrimitive`` with ``window_line_by_line=True``
+        Astropy table from ``StellarRVCCFPrimitive`` with ``window_line_by_line=True``
         (columns ``RV``, ``WAVELENGTH``, ``CCF``, ``V_MIN``, ``V_MAX``, ``V_STEP``).
     template_path
         Optional template path for metadata / default output naming.
@@ -2256,7 +2256,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
 
     Two-step workflow (default ``use_single_line_builder=False``):
 
-    1. Run ``StellarRVPrimitive(algorithm="ccf_line_mask")`` on ``input_model`` with
+    1. Run ``StellarRVCCFPrimitive(algorithm="ccf_line_mask")`` on ``input_model`` with
        the seed mask and **line-by-line** windowing at ``ccf_input_velocity_m_s``
        (typically 0). Set ``outlier_sigma`` very large (default ``1e6``) so chunk
        outlier rejection does not drop mask lines before aggregation.
@@ -2289,14 +2289,14 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
             max_seed_lines=max_seed_lines,
         )
 
-    from hispecdrp.primitives import StellarRVPrimitive
+    from hispecdrp.primitives import StellarRVCCFPrimitive
 
     fiber_s = str(fiber)
     ost = int(getattr(input_model.meta, "order_start", 0))
     oen = int(getattr(input_model.meta, "order_end", ost))
     do_orders = list(range(ost, oen + 1))
 
-    out = StellarRVPrimitive.call(
+    out = StellarRVCCFPrimitive.call(
         input_model,
         algorithm="ccf_line_mask",
         mask_path=str(seed_mask_path),
@@ -2363,7 +2363,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
     Build a static rest-frame CCF-opt delta mask by zeroing single-line CCF bias.
 
     For each seed line, run the same line-mask CCF path as
-    ``StellarRVPrimitive(algorithm="ccf_line_mask")`` with **line-by-line**
+    ``StellarRVCCFPrimitive(algorithm="ccf_line_mask")`` with **line-by-line**
     settings (:data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`, matching
     ``rv_recovery_sim.ipynb``) but with a mask containing **only that line**.
     Shift the line center so the recovered RV equals the injected prior

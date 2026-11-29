@@ -11,7 +11,7 @@ Simulation fidelity
 * **Fiberflat SED** — dummy fiberflats use a 1000 K blackbody, not a facility halogen
   WHITELIGHT spectrum; trace **geometry** matches science via the same HDF model.
 * **Stage 2 docs** — :doc:`../pipelines/stage2` is marked under development; behavior
-  follows :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`.
+  follows :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`.
 
 Calibration alignment
 ---------------------

@@ -21,7 +21,7 @@ import pytest
 
 from hispecdrp.datamodels import HISPECConfig
 from hispecdrp.driver.logging import quiet_pipeline_logging
-from hispecdrp.primitives import StellarRVPrimitive
+from hispecdrp.primitives import StellarRVCCFPrimitive
 from hispecdrp.simulations.simulate_spectra import (
     make_l2,
 )
@@ -45,7 +45,7 @@ class IdealRvRecoveryConfig:
     name: str
     mask_ccf_pixel_interp_order: int
     window_size_um: float | None = None
-    """``None`` → ``StellarRVPrimitive`` default (0.25 µm), matching the notebook omission."""
+    """``None`` → ``StellarRVCCFPrimitive`` default (0.25 µm), matching the notebook omission."""
 
 
 # Notebook-like: Lanczos-3 paint/recovery, wide default line window (legacy).
@@ -115,7 +115,7 @@ def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
     # else: recommended path — primitive applies ccfopt defaults
 
     with quiet_pipeline_logging():
-        out = StellarRVPrimitive.call(l2, **rv_kw)
+        out = StellarRVCCFPrimitive.call(l2, **rv_kw)
     avg = getattr(out, f"rvccfavg_fib{FIBER}")
     rec_m_s = float(avg["RV"][0])
     return rec_m_s - inj_m_s

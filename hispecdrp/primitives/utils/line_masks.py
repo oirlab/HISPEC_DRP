@@ -12,7 +12,7 @@ Each PHOENIX model has two kinds of mask:
   from spectra simulated as L1 or as L0 rate maps, and the two are separate masks.
 
 Both masks are tophat masks, with each line a segment of fixed velocity width. The line-mask CCF of
-:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive` uses only the line
+:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive` uses only the line
 centers and sets the line width with its ``mask_line_width`` parameter. The masks are saved as
 ``.mas`` files next to the PHOENIX download and are read with
 :class:`~hispecdrp.utils.line_mask_utils.MaskLines`.
@@ -33,7 +33,7 @@ from ...simulations.simulate_level0 import simulate_L0
 from ...simulations.simulate_level1 import simulate_L1
 from ...utils.line_mask_utils import MaskLines
 from ..blaze_correction.blaze_correction_primitive import BlazeCorrectionPrimitive
-from ..stellar_rv.stellar_rv_primitive import StellarRVPrimitive
+from ..stellar_rv.stellar_rv_primitive import StellarRVCCFPrimitive
 from .phoenix import download_phoenix, get_phoenix_spectrum
 
 __all__ = [
@@ -215,7 +215,7 @@ def correct_line_mask_rvbias(line_mask: MaskLines, rvccf, max_rv_bias: float = 5
     Moves each line of a mask by its measured RV bias and returns the corrected mask.
 
     ``rvccf`` is the line-by-line RVCCF table of
-    :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`, run with
+    :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`, run with
     ``line_mask`` and ``window_line_by_line=True`` on a spectrum simulated with ``vel_star=0`` and
     ``vel_bc=0``, so each row's RV is the bias of one line in one order. A line's bias is the
     inverse-variance mean of its rows over the orders it falls in. Each line with a bias of at most
@@ -366,7 +366,7 @@ def _simulate_L2(params: dict, spectrograph: str, level: str):
 
 def _measure_line_rvs(model_L2, mask_path: Path):
     """Measures the RV of each line of a mask alone in each order of an L2 spectrum with the spline CCF and returns the wavelengths, RVs and RV errors of the line-by-line RVCCF table."""
-    result = StellarRVPrimitive.call(
+    result = StellarRVCCFPrimitive.call(
         model_L2,
         algorithm="ccf_line_mask",
         mask_interp="spline",

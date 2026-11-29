@@ -185,7 +185,7 @@ def combine_stellar_rv_chunk_estimates(
     median_fallback_sigma: float = 3.0,
 ) -> tuple[float, float, np.ndarray, float, float]:
     """
-    Aggregate per-chunk RVs for :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`.
+    Aggregate per-chunk RVs for :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`.
 
     Applies a **sanity gate**, error-aware MAD rejection
     (``|Δ| <= outlier_sigma * max(MAD, σ_i)``), and inverse-variance weighting
