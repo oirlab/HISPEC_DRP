@@ -8,8 +8,8 @@ import scipy.constants
 from astropy.units import Quantity
 
 from ..datamodels import hispec_config
+from ..primitives.utils.phoenix import get_phoenix_spectrum
 from ..utils.spectral_template_utils import get_spectral_template_path, load_btsettl_spectrum
-from .phoenix import get_phoenix_spectrum
 
 # Template flux density unit (what load_btsettl_spectrum returns).
 _FLUX_UNIT = u.erg / u.s / u.cm**2 / u.AA

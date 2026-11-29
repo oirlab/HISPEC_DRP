@@ -79,7 +79,7 @@ def simulate_L0(
         The stellar template. A str or path is a BT-Settl file name or path. A tuple is
         ``(wavelength, flux)`` as astropy Quantities, with the flux a flux density. A dict holds
         PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
-        :func:`~hispecdrp.simulations.phoenix.get_phoenix_spectrum`.
+        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
     mag_ab, mag_vega : float or None
         The 2MASS magnitude of the star, in AB or Vega. One of them is required.
     filter_band : str
