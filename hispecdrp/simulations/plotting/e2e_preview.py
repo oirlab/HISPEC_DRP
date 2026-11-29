@@ -479,7 +479,7 @@ def _render_rv_performance_table_html(
         f"Injected stellar RV = {_fmt_num(injected_rv_km_s, decimals=3)} km/s "
         f"({_fmt_num(injected_rv_km_s * 1000.0, decimals=1)} m/s); "
         "excludes BERV (simulation Doppler uses topocentric ``Gaia RV - BERV``; "
-        "Stage 2 CCF converts measured RV to barycentric via ``ccf_zb``)"
+        "Stage 2 CCF converts measured RV to barycentric via ``vel_bc``)"
     )
     if injected_berv_km_s is not None and np.isfinite(injected_berv_km_s):
         header += (

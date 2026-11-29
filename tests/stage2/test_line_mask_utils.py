@@ -390,8 +390,7 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
     def _stub_run_ccf_line_mask_for_fiber(**kwargs):
         mw = np.asarray(kwargs["mask_wavelength"], dtype=np.float64).ravel()
         assert mw.size == 1
-        assert abs(float(kwargs["window_size_um"]) - 5.65e-5) < 1e-12
-        assert kwargs["window_line_by_line"] is True
+        assert kwargs["chunk_width_vel"] == "LBL"
         assert abs(float(kwargs["ccf_half_window_m_s"]) - lmu.CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_half_window_m_s"]) < 1e-6
         supp = Table(
             {
@@ -446,9 +445,8 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
     assert "build_ccfopt_line_mask_from_l2_single_line_ccf" in str(
         meta.get("generator", "")
     )
-    assert meta.get("window_line_by_line") is True
+    assert meta.get("chunk_width_vel") == "LBL"
     assert abs(float(meta.get("v_half_window_m_s")) - lmu.CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_half_window_m_s"]) < 1.0e-6
-    assert abs(float(meta.get("window_size_um")) - 5.65e-5) < 1e-12
 
 
 def test_build_ccfopt_line_mask_from_rvccf_table_shifts_and_weights(tmp_path):

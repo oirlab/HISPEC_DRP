@@ -24,8 +24,9 @@ from .ccf_utils import (
     _nanmean_axis0_ignore_empty_columns,
     _nan_stderr_of_mean_axis0,
     _smooth_uniform5_numba,
+    LBL_BAND_WIDTH_VEL,
     build_line_mask_chunk_wavelength_intervals_line_by_line,
-    ccf_order_n_chunks_for_span,
+    get_order_chunk_count,
     line_mask_chunk_restrict_velocity_range_m_s,
     mask_line_window_spectrum_band_um,
 )
@@ -552,7 +553,7 @@ def rv_per_chunks_line_mask_spline(
     dq_bad_mask: np.ndarray,
     mask_lines: MaskLines,
     *,
-    window_size_um: float,
+    chunk_width_vel: float | str,
     v_min_m_s: float = V_MIN_DEFAULT_M_S,
     v_max_m_s: float = V_MAX_DEFAULT_M_S,
     v_step_m_s: float = V_STEP_DEFAULT_M_S,
@@ -560,7 +561,6 @@ def rv_per_chunks_line_mask_spline(
     zb: float = 0.0,
     return_ccf: bool = False,
     min_good_pixels: int = 10,
-    window_line_by_line: bool = False,
     line_mask_line_chunk_v_center_m_s: float | None = None,
     gaussian_seed_mean_m_s: float | None = None,
     metrics_fit_half_width_m_s: float | None = None,
@@ -582,7 +582,9 @@ def rv_per_chunks_line_mask_spline(
     """
     Per-chunk line-mask RV via :func:`compute_ccf_spline` + :func:`calc_ccf_metrics`.
 
-    Chunking matches :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`.
+    Chunking matches :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`,
+    including the meaning of ``chunk_width_vel`` (``"LBL"``, ``"order"`` or a width in km/s).
+    Tophat mask lines are integrated over their edges by :func:`compute_ccf_spline`.
     Stored CCF rows follow :data:`~hispecdrp.primitives.utils.ccf.ccf_utils.LINE_MASK_CCF_STORED_NEGATED_FROM_RAW`.
 
     The spline CCF freezes its line set at ``line_set_velocity_m_s`` when finite;
@@ -643,14 +645,14 @@ def rv_per_chunks_line_mask_spline(
         return _empty(v_grid)
 
     span_um = float(w_max - w_min)
-    use_line_chunks = bool(window_line_by_line)
+    use_line_chunks = chunk_width_vel == "LBL"
     _w_edge_eps = max(1e-15, abs(float(w_max)) * 1e-12)
     if use_line_chunks:
         if line_mask_line_chunk_v_center_m_s is None or not math.isfinite(
             float(line_mask_line_chunk_v_center_m_s)
         ):
             raise ValueError(
-                "rv_per_chunks_line_mask_spline: window_line_by_line requires finite "
+                "rv_per_chunks_line_mask_spline: chunk_width_vel='LBL' requires finite "
                 "line_mask_line_chunk_v_center_m_s"
             )
         wl_lo_b, wl_hi_b, wl_ctr_b = build_line_mask_chunk_wavelength_intervals_line_by_line(
@@ -672,7 +674,7 @@ def rv_per_chunks_line_mask_spline(
         ]
         chunk_iter = list(reversed(chunk_iter_fwd))
     else:
-        n_chunk = ccf_order_n_chunks_for_span(span_um, float(window_size_um))
+        n_chunk = get_order_chunk_count(w_min, w_max, chunk_width_vel)
         chunk_iter_fwd = [
             (
                 w_min + k * span_um / n_chunk,
@@ -710,7 +712,7 @@ def rv_per_chunks_line_mask_spline(
         if use_line_chunks:
             band_lo, band_hi = mask_line_window_spectrum_band_um(
                 float(wl_center),
-                float(window_size_um),
+                LBL_BAND_WIDTH_VEL,
                 w_min,
                 w_max,
             )

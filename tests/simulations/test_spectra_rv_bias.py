@@ -44,22 +44,18 @@ class IdealRvRecoveryConfig:
 
     name: str
     mask_ccf_pixel_interp_order: int
-    window_size_um: float | None = None
-    """``None`` → ``StellarRVCCFPrimitive`` default (0.25 µm), matching the notebook omission."""
 
 
-# Notebook-like: Lanczos-3 paint/recovery, wide default line window (legacy).
+# Notebook-like: Lanczos-3 paint/recovery on the wide default velocity grid (legacy).
 BASELINE_NOTEBOOK = IdealRvRecoveryConfig(
     "baseline_notebook",
     mask_ccf_pixel_interp_order=3,
-    window_size_um=0.25,
 )
 
-# Recommended: primitive ccfopt line-by-line defaults (narrow window + velocity grid).
+# Recommended: primitive ccfopt line-by-line defaults (narrow velocity grid).
 RECOMMENDED = IdealRvRecoveryConfig(
     "aligned_lanczos3",
     mask_ccf_pixel_interp_order=3,
-    window_size_um=None,
 )
 
 ALIGNED_LANCZOS3 = RECOMMENDED
@@ -67,7 +63,6 @@ ALIGNED_LANCZOS3 = RECOMMENDED
 ALIGNED_LINEAR = IdealRvRecoveryConfig(
     "aligned_linear",
     mask_ccf_pixel_interp_order=1,
-    window_size_um=float(CCFOPT_SINGLE_LINE_STELLAR_RV_KW["window_size_um"]),
 )
 
 
@@ -90,13 +85,13 @@ def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
         mask_ccf_pixel_interp_order=int(config.mask_ccf_pixel_interp_order),
     )
     rv_kw: dict = {
-        "algorithm": "ccf_line_mask",
+        "algorithm": "line_mask",
         "mask_path": _mask_path(),
         "ccf_input_velocity": inj_m_s,
         "do_fibers": [str(FIBER)],
         "do_orders": list(orders),
-        "window_line_by_line": True,
-        "ccf_zb": 0.0,
+        "chunk_width_vel": "LBL",
+        "vel_bc": 0.0,
         "mask_interp": "linear" if int(config.mask_ccf_pixel_interp_order) == 1 else "lanczos",
         "save_result": False,
         "save_preview": False,
@@ -104,15 +99,9 @@ def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
     }
     if config is BASELINE_NOTEBOOK:
         rv_kw["ccfopt_line_by_line_defaults"] = False
-        rv_kw["window_size_um"] = 0.25
         rv_kw["v_half_window"] = 15000.0
-        rv_kw["v_step_coarse"] = 25.0
-    elif config.window_size_um is not None:
-        rv_kw["ccfopt_line_by_line_defaults"] = False
-        rv_kw["window_size_um"] = float(config.window_size_um)
-        rv_kw["v_half_window"] = float(CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_half_window_m_s"])
-        rv_kw["v_step_coarse"] = float(CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_step_m_s"])
-    # else: recommended path — primitive applies ccfopt defaults
+        rv_kw["vel_step"] = 25.0
+    # else: the primitive applies the ccfopt velocity grid
 
     with quiet_pipeline_logging():
         out = StellarRVCCFPrimitive.call(l2, **rv_kw)
@@ -161,7 +150,7 @@ def full_bspec_bias_tables() -> dict[str, dict[float, float]]:
 def test_ideal_rv_bias_aligned_lanczos_beats_baseline_full_bspec(
     full_bspec_bias_tables: dict[str, dict[float, float]],
 ) -> None:
-    """Passing ``window_size_um`` from mask-build settings should cut peak |bias|."""
+    """The ccfopt velocity grid of the mask-build settings should cut peak |bias|."""
     base = _max_abs_bias_mm_s(full_bspec_bias_tables[BASELINE_NOTEBOOK.name])
     aligned = _max_abs_bias_mm_s(full_bspec_bias_tables[ALIGNED_LANCZOS3.name])
     assert aligned < base, (

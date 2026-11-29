@@ -24,7 +24,8 @@ def _gaussian_line(wave: np.ndarray, lam0: float, depth: float, sig_um: float) -
 def _line_mask_rv(*, spec_err: float, v_step_m_s: float, depth: float = 0.40):
     wave = _hispec_like_wave()
     lam0 = float(np.median(wave))
-    sig_um = 2.0e-5
+    # About 1.2 km/s, a HISPEC line at R = 100,000, so the line fits in the 15 km/s "LBL" band.
+    sig_um = 5.0e-6
     spec = _gaussian_line(wave, lam0, depth, sig_um)
     err = np.full_like(spec, float(spec_err))
     dq = np.zeros(spec.size, dtype=bool)
@@ -35,11 +36,10 @@ def _line_mask_rv(*, spec_err: float, v_step_m_s: float, depth: float = 0.40):
         err,
         dq,
         mask,
-        window_size_um=0.02,
+        chunk_width_vel="LBL",
         v_min_m_s=-20_000.0,
         v_max_m_s=20_000.0,
         v_step_m_s=float(v_step_m_s),
-        window_line_by_line=True,
         line_mask_line_chunk_v_center_m_s=0.0,
         min_good_pixels=9,
         max_cores=1,
@@ -108,11 +108,10 @@ def test_mask_ccf_err_is_interpolated_pixel_noise_not_line_scatter():
         err,
         dq,
         mask,
-        window_size_um=0.05,
+        chunk_width_vel="order",
         v_min_m_s=-8_000.0,
         v_max_m_s=8_000.0,
         v_step_m_s=100.0,
-        window_line_by_line=False,
         min_good_pixels=9,
         max_cores=1,
         return_ccf=True,

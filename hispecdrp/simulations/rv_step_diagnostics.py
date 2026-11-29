@@ -60,7 +60,7 @@ __all__ = [
 # ``float("inf")`` is avoided because ``inf * 0`` becomes NaN in the MAD gate.
 NO_LINE_REJECTION_SIGMA = 1.0e30
 STEP_BULK_RV_KM_S = np.arange(0.0, 51.0, 10.0)
-STELLAR_RV_NO_REJECT_KW = {"outlier_sigma": NO_LINE_REJECTION_SIGMA}
+STELLAR_RV_NO_REJECT_KW = {"rv_outlier_sigma": NO_LINE_REJECTION_SIGMA}
 
 DENSIFY_RESOLUTION = 3.0e5
 

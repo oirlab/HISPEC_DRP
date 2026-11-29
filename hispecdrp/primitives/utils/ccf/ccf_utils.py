@@ -76,29 +76,32 @@ logger = logging.getLogger(__name__)
 
 # Stellar-RV :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
 # ``algorithm`` values that use mask-line CCF (see callers for membership tests).
-STELLAR_RV_LINE_MASK_ALGORITHMS: frozenset[str] = frozenset({"ccf_line_mask"})
+STELLAR_RV_LINE_MASK_ALGORITHMS: frozenset[str] = frozenset({"line_mask"})
 
-# Line-mask CCF (``ccf_line_mask``): stored RVCCF / preview CCF rows are negated relative to the
+# Width (km/s) of the band of spectrum centered on each mask line when ``chunk_width_vel="LBL"``.
+# Each line's chunk is its Voronoi cell between neighboring lines, cut down to this band.
+LBL_BAND_WIDTH_VEL = 15.0
+
+# Line-mask CCF (``line_mask``): stored RVCCF / preview CCF rows are negated relative to the
 # raw weighted mask statistic when ``flip_rows`` is 1 (always for the current Numba path) so
 # the line appears as a maximum near the true RV. Pass ``ccf_line_mask_stored_negated=True``
 # to :func:`fit_ccf_rv` when fitting those arrays; see ``diag["ccf_line_mask_stored_negated"]``.
 LINE_MASK_CCF_STORED_NEGATED_FROM_RAW = True
 
-# Max Lanczos parameter *a* for mask-line CCF sampling on L2 wavelength pixels
-# (``mask_ccf_pixel_interp_order``; stencil spans up to ``2*a`` pixels).
-# Default science value is ``3`` (Lanczos-3). ``1`` keeps linear interpolation.
-MAX_MASK_CCF_PIXEL_INTERP_ORDER = 8
-# Weight buffer length for :func:`_lagrange_stencil_index_and_weights` (Lanczos).
-_MAX_PIXEL_INTERP_STENCIL = 2 * MAX_MASK_CCF_PIXEL_INTERP_ORDER
+# Weight buffer length for :func:`~hispecdrp.primitives.utils.lanczos.get_lanczos_weights`.
+_MAX_PIXEL_INTERP_STENCIL = 2 * MAX_LANCZOS_ORDER
 
-from .ccf_tophat import TOPHAT_MASK_CCF_SEGMENT_SAMPLES
 from .ccf_gauss_fit_numba import fit_ccf_rv_rows_numba
+
+# Number of evenly spaced points at which :func:`_calc_mask_ccf_chunks_numba` reads the
+# interpolated (Lanczos or linear) spectrum inside a tophat mask line; their mean is the line's flux.
+TOPHAT_MASK_CCF_SEGMENT_SAMPLES = 8
 
 # Default coarse CCF velocity grid (m/s) for :func:`resolve_ccf_broad_grid_m_s` when any of
 # ``v_min``, ``v_max``, or ``v_step`` are ``None``, and for StellarRVCCFPrimitive coarse kwargs when unset.
 # Sub-step biases (~20 m/s) can occur from the grid + Gaussian fit; 50 m/s steps double N_v vs 100 m/s.
 
-# Fractional padding on ``window_size_um`` **full width** for line-mask line-window spectral
+# Fractional padding on the ``LBL`` band **full width** for line-mask line-window spectral
 # pixels (symmetric about predicted observed line λ at ``ccf_input_velocity``).
 LINE_MASK_LINE_WINDOW_SPEC_REL_PAD = 0.02
 
@@ -108,58 +111,65 @@ LINE_MASK_LINE_WINDOW_SPEC_REL_PAD = 0.02
 # =============================================================================
 
 
-def ccf_order_n_chunks_for_span(span_um: float, window_um: float) -> int:
+def get_order_chunk_count(w_min_um: float, w_max_um: float, chunk_width_vel: float | str) -> int:
     """
-    Number of equal-wavelength segments for one echelle order given a target chunk width.
+    Returns the number of equal-wavelength chunks that one echelle order is cut into.
 
-    If the order span does not exceed ``window_um``, returns 1 (one chunk = full order).
-    Otherwise returns ``ceil(span_um / window_um)`` so each segment has width
-    ``span_um / n_chunks``, which is at most ``window_um``.
+    ``chunk_width_vel="order"`` makes the whole order one chunk. A number is the largest chunk
+    width in km/s: the order's span in velocity, :math:`c\\,(\\lambda_{\\max}-\\lambda_{\\min})/\\bar\\lambda`,
+    is divided by it and rounded up, so each chunk spans at most ``chunk_width_vel``. An order
+    narrower than ``chunk_width_vel`` is one chunk.
 
     Used for mask-line CCF chunking (:func:`rv_per_chunks_line_mask`), template
     :func:`rv_per_chunks`, and Numba order layouts so chunk counts follow a single rule.
-
-    See Also
-    --------
-    :func:`build_line_mask_chunk_wavelength_intervals_line_by_line` — alternate chunking for
-    ``ccf_line_mask`` when ``window_line_by_line`` is true (see :func:`rv_per_chunks_line_mask`).
+    ``chunk_width_vel="LBL"`` chunks by line instead, with
+    :func:`build_line_mask_chunk_wavelength_intervals_line_by_line`, and is not accepted here.
     """
-    if not (math.isfinite(span_um) and math.isfinite(window_um)):
+    if chunk_width_vel == "order":
         return 1
-    if span_um <= 0.0 or window_um <= 0.0:
+    if isinstance(chunk_width_vel, str):
+        raise ValueError(
+            f"get_order_chunk_count: chunk_width_vel must be 'order' or a number, got {chunk_width_vel!r}."
+        )
+    lam_mid = 0.5 * (float(w_min_um) + float(w_max_um))
+    span_vel = C_M_S / 1000.0 * (float(w_max_um) - float(w_min_um)) / lam_mid
+    width = float(chunk_width_vel)
+    if not (math.isfinite(span_vel) and math.isfinite(width)):
         return 1
-    if span_um <= window_um:
+    if span_vel <= 0.0 or width <= 0.0:
         return 1
-    return int(math.ceil(span_um / window_um))
+    if span_vel <= width:
+        return 1
+    return int(math.ceil(span_vel / width))
 
 
 def validate_line_mask_line_window_chunking_config(
     *,
     algorithm: str,
-    window_line_by_line: bool | None,
+    chunk_width_vel: float | str,
     ccf_input_velocity_m_s: float | None,
 ) -> None:
     """
-    Validate ``window_line_by_line`` against ``algorithm`` and ``ccf_input_velocity``.
+    Checks that ``chunk_width_vel="LBL"`` goes with the line-mask algorithm and a finite ``ccf_input_velocity``.
 
     Raises
     ------
     ValueError
-        If line-by-line chunking is enabled but incompatible with the algorithm, or if
-        ``ccf_input_velocity`` is missing when line windowing is requested.
+        If line-by-line chunking is requested with another algorithm, or if
+        ``ccf_input_velocity`` is missing when line-by-line chunking is requested.
     """
-    if not bool(window_line_by_line):
+    if chunk_width_vel != "LBL":
         return
     algo = (algorithm or "").strip().lower()
     if algo not in STELLAR_RV_LINE_MASK_ALGORITHMS:
         raise ValueError(
-            "window_line_by_line is only supported for algorithm='ccf_line_mask'; "
+            "chunk_width_vel='LBL' is only supported for algorithm='line_mask'; "
             f"got algorithm={algorithm!r}."
         )
     if ccf_input_velocity_m_s is None or not math.isfinite(float(ccf_input_velocity_m_s)):
         raise ValueError(
             "ccf_input_velocity must be set to a finite value (m/s) when "
-            "window_line_by_line is true (grid center defines the Doppler mapping "
+            "chunk_width_vel='LBL' (grid center defines the Doppler mapping "
             "used to place mask lines against the spectrum)."
         )
 
@@ -247,23 +257,24 @@ def line_mask_chunk_restrict_velocity_range_m_s(
 
 def mask_line_window_spectrum_band_um(
     wl_center_um: float,
-    window_size_um: float,
+    band_width_vel: float,
     w_min_um: float,
     w_max_um: float,
     *,
     rel_pad: float | None = None,
 ) -> tuple[float, float]:
     """
-    Observed-frame µm interval for spectrum + mask-CCF pixels in line-window line-mask.
+    Returns the observed-frame interval (µm) of spectrum pixels used for one line in line-by-line chunking.
 
-    Band is centered on ``wl_center_um`` (predicted observed mask-line λ at the chunking
-    velocity) with total width ``window_size_um * (1 + rel_pad)``, clipped to the echelle
-    pixel support ``[w_min_um, w_max_um]``.
+    The band is centered on ``wl_center_um`` (the predicted observed mask-line λ at the chunking
+    velocity). Its total width is ``band_width_vel`` (km/s) times ``(1 + rel_pad)``, converted
+    to µm at ``wl_center_um``, and it is clipped to the echelle pixel support
+    ``[w_min_um, w_max_um]``.
     """
     wc = float(wl_center_um)
-    wsz = float(window_size_um)
+    wsz = wc * float(band_width_vel) / (C_M_S / 1000.0)
     if not math.isfinite(wsz) or wsz <= 0.0:
-        raise ValueError("mask_line_window_spectrum_band_um: window_size_um must be finite and > 0")
+        raise ValueError("mask_line_window_spectrum_band_um: band_width_vel must be finite and > 0")
     rp = float(rel_pad) if rel_pad is not None else float(LINE_MASK_LINE_WINDOW_SPEC_REL_PAD)
     if not math.isfinite(rp) or rp < 0.0:
         rp = 0.0
@@ -874,7 +885,7 @@ def estimate_ccf_uncertainty_highpass_residual(
     low-pass smooth, subtract to form a high-frequency residual, then take the RMS of
     successive differences in that residual (pixel-to-pixel scale).
 
-    **Line-mask CCF path** (:func:`run_ccf_line_mask_for_fiber`; ``ccf_line_mask`` primitive): this is the primary model
+    **Line-mask CCF path** (:func:`run_ccf_line_mask_for_fiber`; ``line_mask`` primitive algorithm): this is the primary model
     for ``ccf_err`` on the per-order mean CCF (uniform array filled with ``sigma``), and
     for the stacked rows passed into :func:`finalize_ccf_preview_dict` (replacing the
     former per-chunk weighted SD + stderr-of-mean combination).
@@ -999,12 +1010,12 @@ def _line_mask_ccf_fit_free_baseline_requested(
     """
     True when :func:`fit_ccf_rv` should treat the CCF constant term as an LM parameter.
 
-    For line-mask **line-by-line** chunking (``window_line_by_line``), the velocity
+    For line-mask **line-by-line** chunking (``chunk_width_vel="LBL"``), the velocity
     span is often only a few km s\\ :sup:`−1` wide, so a robust median baseline estimated from
     essentially the entire profile is a poor substitute for wings; fitting ``Const1D`` jointly
     with the Gaussian avoids that bias.
 
-    For ``ccf_line_mask_stored_negated=True`` (line-mask / ``ccf_line_mask`` stored CCF rows), the baseline is
+    For ``ccf_line_mask_stored_negated=True`` (line-mask / ``line_mask`` stored CCF rows), the baseline is
     **not** a free LM parameter: a free ``Gaussian1D + Const1D`` is χ²-degenerate (Gaussian
     amplitude collapses toward zero and the line is absorbed by the constant), which breaks
     Plotly Gaussian overlays. Pass half-width caps still apply when
@@ -1478,7 +1489,7 @@ def fit_ccf_rv(
         ``None`` (default), use :func:`_line_mask_ccf_fit_free_baseline_requested` with
         ``line_mask_line_window_by_line`` to decide.
     line_mask_line_window_by_line : bool or None, optional
-        Line-mask line-by-line chunking flag (same meaning as ``window_line_by_line`` on the
+        Line-mask line-by-line chunking flag (true when ``chunk_width_vel="LBL"`` on the
         primitive). When ``fit_ccf_baseline_free`` is ``None`` and this is true, free-baseline
         mode is enabled automatically unless ``ccf_line_mask_stored_negated`` is true (see
         :func:`_line_mask_ccf_fit_free_baseline_requested`).
@@ -1513,7 +1524,7 @@ def fit_ccf_rv(
     **Self-consistency of ``ccf_err`` → ``rv_err`` (what is *not* done).**
 
     - ``ccf_err`` is used only as **diagonal** inverse-variance weights ``1/σ²`` on
-      the **raw** CCF samples inside each fit window (Gaussian + constant model). For the line-mask primitive (``ccf_line_mask``),
+      the **raw** CCF samples inside each fit window (Gaussian + constant model). For the line-mask primitive (``line_mask``),
       those σ come from the weighted SD of per-line :math:`F\\,\\mathrm{SN}` about the
       chunk CCF, then combined across chunks as a standard error of the mean; this is
       not a full propagation from pixel flux errors, and **bin-to-bin correlations** in
@@ -2429,7 +2440,6 @@ def _process_all_orders_ccf_numba(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
     order_indices: np.ndarray,
     n_chunks_per_order: np.ndarray,
     chunk_start: np.ndarray,
@@ -2544,7 +2554,6 @@ def _process_all_orders_ccf_numba_vgrid(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
     order_indices: np.ndarray,
     n_chunks_per_order: np.ndarray,
     chunk_start: np.ndarray,
@@ -2649,7 +2658,6 @@ def _process_all_orders_rvs_numba_single_grid(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
     order_indices: np.ndarray,
     n_chunks_per_order: np.ndarray,
     chunk_start: np.ndarray,
@@ -2694,7 +2702,6 @@ def _process_all_orders_rvs_numba_single_grid(
         do_not_use,
         template_ln,
         template_flux,
-        window_size_um,
         order_indices,
         n_chunks_per_order,
         chunk_start,
@@ -2759,7 +2766,6 @@ def _process_all_orders_rvs_numba_single_vgrid(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
     order_indices: np.ndarray,
     n_chunks_per_order: np.ndarray,
     chunk_start: np.ndarray,
@@ -2807,7 +2813,6 @@ def _process_all_orders_rvs_numba_single_vgrid(
         do_not_use,
         template_ln,
         template_flux,
-        window_size_um,
         order_indices,
         n_chunks_per_order,
         chunk_start,
@@ -2868,7 +2873,6 @@ def process_all_orders_rvs_numba(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
     order_indices: np.ndarray,
     n_chunks_per_order: np.ndarray,
     chunk_start: np.ndarray,
@@ -2906,7 +2910,6 @@ def process_all_orders_rvs_numba(
             do_not_use,
             template_ln,
             template_flux,
-            window_size_um,
             order_indices,
             n_chunks_per_order,
             chunk_start,
@@ -2947,7 +2950,6 @@ def process_all_orders_rvs_numba(
         do_not_use,
         template_ln,
         template_flux,
-        window_size_um,
         order_indices,
         n_chunks_per_order,
         chunk_start,
@@ -3008,7 +3010,7 @@ def process_orders_rvs_numba_parallel(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
+    chunk_width_vel: float | str,
     order_tasks: list,
     max_cores: int | None = None,
     *,
@@ -3053,8 +3055,9 @@ def process_orders_rvs_numba_parallel(
         Bit mask; pixels with ``(dq & do_not_use) != 0`` are excluded.
     template_ln, template_flux : np.ndarray
         Full stellar template.
-    window_size_um : float
-        Wavelength span per chunk (micron).
+    chunk_width_vel : float or str
+        The largest chunk width along an order in km/s, or ``"order"`` for one chunk per
+        order (see :func:`get_order_chunk_count`).
     order_tasks : list of tuple
         ``(order_row_index, order_number)`` for each order to include.
     max_cores : int, optional
@@ -3131,9 +3134,10 @@ def process_orders_rvs_numba_parallel(
 
     order_indices = np.array([oi for oi, _ in order_tasks], dtype=np.int64)
     n_chunks_per_order = np.array([
-        ccf_order_n_chunks_for_span(
-            float(np.nanmax(wave_2d[oi]) - np.nanmin(wave_2d[oi])),
-            float(window_size_um),
+        get_order_chunk_count(
+            float(np.nanmin(wave_2d[oi])),
+            float(np.nanmax(wave_2d[oi])),
+            chunk_width_vel,
         )
         for oi, _ in order_tasks
     ], dtype=np.int64)
@@ -3158,11 +3162,11 @@ def process_orders_rvs_numba_parallel(
     if centered:
         logger.info(
             "CCF: process_orders_rvs_numba_parallel centered uniform grid n_order_tasks=%d "
-            "total_chunks=%d window_um=%.4f return_ccf=%s numba_threads=%d "
+            "total_chunks=%d chunk_width_vel=%s return_ccf=%s numba_threads=%d "
             "center=%.2f m/s half_width=%.2f step=%.4f",
             len(order_tasks),
             total_chunks_layout,
-            window_size_um,
+            chunk_width_vel,
             return_ccf,
             nthr,
             float(hyc),
@@ -3172,11 +3176,11 @@ def process_orders_rvs_numba_parallel(
     else:
         logger.info(
             "CCF: process_orders_rvs_numba_parallel n_order_tasks=%d total_chunks=%d "
-            "window_um=%.4f return_ccf=%s numba_threads=%d "
+            "chunk_width_vel=%s return_ccf=%s numba_threads=%d "
             "v_grid_m_s=[%.0f, %.0f] step=%.1f",
             len(order_tasks),
             total_chunks_layout,
-            window_size_um,
+            chunk_width_vel,
             return_ccf,
             nthr,
             vm,
@@ -3206,7 +3210,6 @@ def process_orders_rvs_numba_parallel(
                 do_not_use,
                 template_ln,
                 template_flux,
-                window_size_um,
                 order_indices,
                 n_chunks_per_order,
                 chunk_start,
@@ -3236,7 +3239,6 @@ def process_orders_rvs_numba_parallel(
             do_not_use,
             template_ln,
             template_flux,
-            window_size_um,
             order_indices,
             n_chunks_per_order,
             chunk_start,
@@ -3582,7 +3584,7 @@ def build_ccf_preview_dict(
     do_not_use: int | None = None,
     template_ln: np.ndarray | None = None,
     template_flux: np.ndarray | None = None,
-    window_size_um: float | None = None,
+    chunk_width_vel: float | str | None = None,
 ) -> dict | None:
     """
     Build the stellar-RV CCF preview JSON-like structure for Plotly (per-order slots, mean CCF, Gaussian).
@@ -3620,8 +3622,9 @@ def build_ccf_preview_dict(
         DQ bitmask; pixels with ``(dq & do_not_use) != 0`` are treated as bad for masking.
     template_ln, template_flux : ndarray, optional
         Full template in ln(micron) and flux for ``spectra_orders``.
-    window_size_um : float or None, optional
-        Chunk width (µm) for :func:`rv_per_chunks` in ``spectra_orders`` mode.
+    chunk_width_vel : float, str or None, optional
+        The chunk width in km/s, or ``"order"``, for :func:`rv_per_chunks` in
+        ``spectra_orders`` mode.
 
     Returns
     -------
@@ -3691,19 +3694,19 @@ def build_ccf_preview_dict(
             or do_not_use is None
             or template_ln is None
             or template_flux is None
-            or window_size_um is None
+            or chunk_width_vel is None
         ):
             raise ValueError(
                 "build_ccf_preview_dict(kind='spectra_orders') requires wave, spec, err, dq, "
-                "do_not_use, template_ln, template_flux, window_size_um"
+                "do_not_use, template_ln, template_flux, chunk_width_vel"
             )
         if not order_tasks:
             return None
         logger.info(
             "CCF preview: build_ccf_preview_dict spectra_orders n_order_tasks=%d "
-            "window_um=%.4f v_grid=[%.0f, %.0f] m/s step=%.1f",
+            "chunk_width_vel=%s v_grid=[%.0f, %.0f] m/s step=%.1f",
             len(order_tasks),
-            window_size_um,
+            chunk_width_vel,
             v_min,
             v_max,
             v_step,
@@ -3731,7 +3734,7 @@ def build_ccf_preview_dict(
                 mask,
                 t_ln,
                 t_flux,
-                window_size_um,
+                chunk_width_vel,
                 v_min=v_min,
                 v_max=v_max,
                 v_step=v_step,
@@ -4124,7 +4127,7 @@ def rv_per_chunks(
     mask: np.ndarray,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
+    chunk_width_vel: float | str,
     v_min: float = -500000.0,
     v_max: float = 500000.0,
     v_step: float = 500.0,
@@ -4151,9 +4154,9 @@ def rv_per_chunks(
         :func:`masked_ccf_rv`).
     template_ln, template_flux : np.ndarray
         Template on ln(µm) and flux, covering the order’s wavelength span.
-    window_size_um : float
-        Target chunk width (µm); chunk count is :func:`ccf_order_n_chunks_for_span`
-        applied to the order wavelength span.
+    chunk_width_vel : float or str
+        The largest chunk width in km/s, or ``"order"`` for the whole order; the chunk count
+        comes from :func:`get_order_chunk_count`.
     v_min, v_max, v_step : float, optional
         Uniform velocity grid (m/s) for the CCF inside each chunk.
     return_ccf : bool, optional
@@ -4173,7 +4176,7 @@ def rv_per_chunks(
     """
     w_min, w_max = np.nanmin(wave), np.nanmax(wave)
     span = float(w_max - w_min)
-    n_chunk = ccf_order_n_chunks_for_span(span, float(window_size_um))
+    n_chunk = get_order_chunk_count(float(w_min), float(w_max), chunk_width_vel)
     rvs = np.full(n_chunk, np.nan, dtype=np.float64)
     rv_errs = np.full(n_chunk, np.nan, dtype=np.float64)
     v_grid = _make_velocity_grid(v_min, v_max, v_step)
@@ -4228,7 +4231,7 @@ def process_one_order_rvs(
     do_not_use: int,
     template_ln: np.ndarray,
     template_flux: np.ndarray,
-    window_size_um: float,
+    chunk_width_vel: float | str,
     do_continuum_normalize: bool = False,
     continuum_lowpass_window: int | None = None,
     continuum_poly_order: int | None = None,
@@ -4261,8 +4264,8 @@ def process_one_order_rvs(
         DQ bitmask for bad pixels.
     template_ln, template_flux : np.ndarray
         Full-template arrays (log micron, flux).
-    window_size_um : float
-        Wavelength chunk width (micron).
+    chunk_width_vel : float or str
+        The largest chunk width in km/s, or ``"order"`` for the whole order.
     do_continuum_normalize : bool, optional
         If True and a continuum option is set, normalize flux before CCF.
     continuum_lowpass_window, continuum_poly_order : int or None, optional
@@ -4347,7 +4350,7 @@ def process_one_order_rvs(
             do_not_use,
             t_ln,
             t_flux,
-            window_size_um,
+            chunk_width_vel,
             [(0, 0)],
             max_cores=1,
             return_ccf=return_ccf,
@@ -4370,7 +4373,7 @@ def process_one_order_rvs(
         mask,
         t_ln,
         t_flux,
-        window_size_um,
+        chunk_width_vel,
         v_min=vm,
         v_max=vx,
         v_step=vs,
@@ -4983,7 +4986,7 @@ def rv_per_chunks_line_mask(
     dq_bad_mask: np.ndarray,
     mask_lines: MaskLines,
     *,
-    window_size_um: float,
+    chunk_width_vel: float | str,
     v_min_m_s: float = V_MIN_DEFAULT_M_S,
     v_max_m_s: float = V_MAX_DEFAULT_M_S,
     v_step_m_s: float = V_STEP_DEFAULT_M_S,
@@ -4993,7 +4996,6 @@ def rv_per_chunks_line_mask(
     return_ccf: bool = False,
     min_good_pixels: int = 10,
     mask_ccf_pixel_interp_order: int = 3,
-    window_line_by_line: bool = False,
     line_mask_line_chunk_v_center_m_s: float | None = None,
     gaussian_seed_mean_m_s: float | None = None,
 ) -> tuple[
@@ -5012,7 +5014,7 @@ def rv_per_chunks_line_mask(
     Compute per-chunk RVs and optional CCF stacks for one echelle order.
 
     By default splits the order into equal-wavelength bins (count from
-    :func:`ccf_order_n_chunks_for_span` given the order span and ``window_size_um``),
+    :func:`get_order_chunk_count` given the order and ``chunk_width_vel``),
     then computes chunk CCF rows in one Numba batch via :func:`_calc_mask_ccf_chunks_numba` (parallel over chunks;
     delta-line interpolation at each Doppler-shifted rest wavelength), followed by a Numba chunk-parallel
     discrete-peak seed. Chunks on an echelle row are iterated **longest λ first**
@@ -5044,10 +5046,11 @@ def rv_per_chunks_line_mask(
         True where pixel should be excluded (e.g. DO_NOT_USE).
     mask_lines : MaskLines
         Full-order mask; restricted per chunk via :func:`~hispecdrp.utils.line_mask_utils.restrict_mask_to_chunk`.
-    window_size_um : float
-        Target maximum segment width in µm; one full-order chunk if span ≤ this value.
-        Ignored for chunk **count** when ``window_line_by_line`` is true (still used for the
-        symmetric spectral band about each line’s predicted λ).
+    chunk_width_vel : float or str
+        How the order is chunked. ``"LBL"`` gives one chunk per mask line (requires finite
+        ``line_mask_line_chunk_v_center_m_s``): the line's Voronoi cell cut down to a band of
+        :data:`LBL_BAND_WIDTH_VEL` about the line's predicted λ. ``"order"`` gives one chunk
+        for the whole order. A number is the largest chunk width in km/s.
     v_min_m_s, v_max_m_s, v_step_m_s : float, optional
         Velocity search grid (m s⁻¹). Ignored when ``v_grid_m_s`` is provided.
     v_grid_m_s : np.ndarray or None, optional
@@ -5069,10 +5072,7 @@ def rv_per_chunks_line_mask(
     mask_ccf_pixel_interp_order : int, optional
         Lanczos parameter *a* for sampling flux onto Doppler-shifted mask
         wavelengths (``1`` = linear; default ``3`` = Lanczos-3). Clamped to
-        ``[1, MAX_MASK_CCF_PIXEL_INTERP_ORDER]``.
-    window_line_by_line : bool, optional
-        When true, chunk by mask lines (requires finite
-        ``line_mask_line_chunk_v_center_m_s``).
+        ``[1, MAX_LANCZOS_ORDER]``.
     line_mask_line_chunk_v_center_m_s : float or None, optional
         Observed-frame line-window center (m s⁻¹) for line-by-line chunking; also
         preferred Gaussian-fit seed when set.
@@ -5156,7 +5156,7 @@ def rv_per_chunks_line_mask(
         return _empty(v_grid)
 
     span_um = float(w_max - w_min)
-    use_line_chunks = bool(window_line_by_line)
+    use_line_chunks = chunk_width_vel == "LBL"
     # Wavelength tolerance for treating a chunk's upper bound as the echelle-row edge (inclusive).
     _w_edge_eps = max(1e-15, abs(float(w_max)) * 1e-12)
     if use_line_chunks:
@@ -5164,7 +5164,7 @@ def rv_per_chunks_line_mask(
             float(line_mask_line_chunk_v_center_m_s)
         ):
             raise ValueError(
-                "rv_per_chunks_line_mask: window_line_by_line requires finite "
+                "rv_per_chunks_line_mask: chunk_width_vel='LBL' requires finite "
                 "line_mask_line_chunk_v_center_m_s (e.g. ccf_input_velocity in m/s)."
             )
         wl_lo_b, wl_hi_b, wl_ctr_b = build_line_mask_chunk_wavelength_intervals_line_by_line(
@@ -5186,7 +5186,7 @@ def rv_per_chunks_line_mask(
         ]
         chunk_iter = list(reversed(chunk_iter_fwd))
     else:
-        n_chunk = ccf_order_n_chunks_for_span(span_um, float(window_size_um))
+        n_chunk = get_order_chunk_count(w_min, w_max, chunk_width_vel)
         chunk_iter_fwd = [
             (
                 w_min + k * span_um / n_chunk,
@@ -5239,7 +5239,7 @@ def rv_per_chunks_line_mask(
         if use_line_chunks:
             band_lo, band_hi = mask_line_window_spectrum_band_um(
                 float(wl_center),
-                float(window_size_um),
+                LBL_BAND_WIDTH_VEL,
                 w_min,
                 w_max,
             )
@@ -5468,7 +5468,7 @@ def rv_per_chunks_line_mask(
                 ccf_err=e_row,
                 config=cfg_fit,
                 ccf_line_mask_stored_negated=LINE_MASK_CCF_STORED_NEGATED_FROM_RAW,
-                line_mask_line_window_by_line=bool(window_line_by_line),
+                line_mask_line_window_by_line=use_line_chunks,
                 gaussian_seed_mean_m_s=v_seed,
             )
         except Exception:
@@ -5590,7 +5590,7 @@ def run_ccf_line_mask_for_fiber(
     fiber: str,
     do_orders: list[int],
     order_vec: list[int],
-    window_size_um: float,
+    chunk_width_vel: float | str,
     mask_path: str | None,
     mask_wavelength=None,
     mask_weight=None,
@@ -5605,7 +5605,6 @@ def run_ccf_line_mask_for_fiber(
     debug_ccf: bool = False,
     min_good_pixels: int = 10,
     mask_ccf_pixel_interp_order: int = 3,
-    window_line_by_line: bool = False,
     mask_ccf_method: str = "tophat",
     line_width_m_s: float | None = None,
 ) -> tuple[
@@ -5617,22 +5616,23 @@ def run_ccf_line_mask_for_fiber(
     Table,
 ]:
     """
-    Run line-mask CCF RV for one fiber (``StellarRVCCFPrimitive(algorithm="ccf_line_mask")``).
+    Run line-mask CCF RV for one fiber (``StellarRVCCFPrimitive(algorithm="line_mask")``).
 
     ``mask_ccf_method`` picks the per-chunk CCF. ``"tophat"`` (the default) is the Numba path
     described below. ``"spline"`` uses
     :func:`~hispecdrp.primitives.utils.ccf.ccf_line_mask_spline.rv_per_chunks_line_mask_spline`:
     the spectrum is interpolated with a cubic spline, and the CCF at each trial velocity is the
-    weighted mean of the spline at the Doppler-shifted line centers
-    (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`). The spline CCF uses
-    only the line centers, not the tophat widths, and ignores ``max_cores`` and
+    weighted mean of the spline flux of each line
+    (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`). A delta line reads
+    the spline at its Doppler-shifted center, and a tophat line takes the mean of the spline
+    over its shifted edges, from the exact integral. The spline CCF ignores ``max_cores`` and
     ``mask_ccf_pixel_interp_order``.
 
     Reads ``SPEC_FIB*``, ``SPEC_ERR_FIB*``, ``SPEC_DQ_FIB*``, ``WAVE_FIB*`` from
     ``input_model``, resolves mask lines via :func:`~hispecdrp.utils.line_mask_utils.stellar_rv_ccf_mask_lines`, and processes
     each requested echelle order with :func:`rv_per_chunks_line_mask`.
     Per-chunk CCFs use Numba Lanczos / linear sampling
-    (:func:`_calc_mask_ccf_chunks_numba` / :func:`_poly_interp_sorted_1d`, controlled by
+    (:func:`_calc_mask_ccf_chunks_numba` / :func:`~hispecdrp.primitives.utils.lanczos.interpolate_lanczos`, controlled by
     ``mask_ccf_pixel_interp_order`` and parallelized under ``max_cores``). Final RVs are
     **Gaussian centroids** from :func:`fit_ccf_rv` (parabolic-vertex refine removed);
     preview metadata use :func:`finalize_ccf_preview_dict`.
@@ -5647,8 +5647,10 @@ def run_ccf_line_mask_for_fiber(
         Echelle orders to include.
     order_vec : list of int
         Full order indexing aligned with array axis 0.
-    window_size_um : float
-        Wavelength chunk width (µm).
+    chunk_width_vel : float or str
+        How each order is chunked: ``"LBL"`` for one chunk per mask line (requires finite
+        ``ccf_center_m_s``), ``"order"`` for one chunk per order, or a number for the largest
+        chunk width in km/s. See :func:`rv_per_chunks_line_mask`.
     mask_path : str or None
         Path to mask file when not using in-memory ``mask_wavelength`` / ``mask_weight``;
         ``None`` selects the packaged default (see README). Loaded via :meth:`~hispecdrp.utils.line_mask_utils.MaskLines.load`.
@@ -5680,18 +5682,12 @@ def run_ccf_line_mask_for_fiber(
         Lanczos parameter *a* on the echelle wavelength axis when evaluating mask
         CCFs (``1`` = linear; default ``3`` = Lanczos-3). Forwarded to
         :func:`rv_per_chunks_line_mask`.
-    window_line_by_line : bool, optional
-        When true, spectral chunks follow mask lines in the observed frame at
-        ``ccf_center_m_s`` (requires finite ``ccf_center_m_s``).
-        Forwarded to :func:`rv_per_chunks_line_mask`.
     mask_ccf_method : str, optional
         The per-chunk CCF, ``"tophat"`` (Numba Lanczos sampling) or ``"spline"`` (cubic spline
-        of the spectrum read at the line centers).
+        of the spectrum, read at delta lines and integrated over tophat lines).
     line_width_m_s : float or None, optional
         The full width in m/s given to every mask line, in place of the widths stored in the
         mask. ``0`` makes every line a delta function. ``None`` keeps the mask's own line edges.
-        The spline CCF only supports delta lines, so a width above ``0`` with
-        ``mask_ccf_method="spline"`` raises a ``ValueError``.
 
     Returns
     -------
@@ -5717,11 +5713,11 @@ def run_ccf_line_mask_for_fiber(
     """
 
     logger.info(
-        "CCF line_mask: starting fiber=%s n_do_orders=%d window_um=%.4f want_preview=%s "
+        "CCF line_mask: starting fiber=%s n_do_orders=%d chunk_width_vel=%s want_preview=%s "
         "debug_ccf=%s (Lanczos mask CCF + Gaussian centroid; max_cores=%s interp_a=%d)",
         fiber,
         len(do_orders),
-        window_size_um,
+        chunk_width_vel,
         want_preview,
         debug_ccf,
         max_cores,
@@ -5748,8 +5744,15 @@ def run_ccf_line_mask_for_fiber(
             **kwargs,
         )
 
-    if not np.isfinite(window_size_um) or float(window_size_um) <= 0:
-        raise ValueError("window_size_um must be finite and > 0 for ccf_line_mask")
+    if chunk_width_vel not in ("LBL", "order") and (
+        isinstance(chunk_width_vel, str)
+        or not np.isfinite(float(chunk_width_vel))
+        or float(chunk_width_vel) <= 0
+    ):
+        raise ValueError(
+            "chunk_width_vel must be 'LBL', 'order' or a finite number > 0 (km/s) for line_mask, "
+            f"got {chunk_width_vel!r}."
+        )
     centered = bool(
         ccf_center_m_s is not None
         and np.isfinite(float(ccf_center_m_s))
@@ -5834,14 +5837,14 @@ def run_ccf_line_mask_for_fiber(
     single_order_line_mask = len(order_tasks) == 1
     fiber_centered_v_grid: np.ndarray | None = None
 
+    window_line_by_line = chunk_width_vel == "LBL"
     if window_line_by_line:
         if not centered or ccf_center_m_s is None:
             raise ValueError(
-                "run_ccf_line_mask_for_fiber: window_line_by_line requires finite "
+                "run_ccf_line_mask_for_fiber: chunk_width_vel='LBL' requires finite "
                 "ccf_center_m_s (set ccf_input_velocity on the primitive)."
             )
-        kw_rv_line_chunking: dict[str, float | bool] = {
-            "window_line_by_line": True,
+        kw_rv_line_chunking: dict[str, float] = {
             "line_mask_line_chunk_v_center_m_s": float(ccf_center_m_s),
         }
         logger.info(
@@ -5925,8 +5928,6 @@ def run_ccf_line_mask_for_fiber(
             _wmin, _wmax = float(np.nanmin(_w_sc)), float(np.nanmax(_w_sc))
             if not np.isfinite(_wmin) or not np.isfinite(_wmax) or _wmax <= _wmin:
                 continue
-            _span = float(_wmax - _wmin)
-            _win_sc = max(float(window_size_um), _span * (1.0 + 1e-12))
             _kw_sc = {
                 "min_good_pixels": int(min_good_pixels),
                 "mask_ccf_pixel_interp_order": int(mask_ccf_pixel_interp_order),
@@ -5939,7 +5940,7 @@ def run_ccf_line_mask_for_fiber(
                     _e_sc,
                     _d_sc,
                     mask_lines,
-                    window_size_um=_win_sc,
+                    chunk_width_vel="order",
                     v_min_m_s=v_min_use,
                     v_max_m_s=v_max_use,
                     v_step_m_s=v_step_m_s,
@@ -6032,8 +6033,6 @@ def run_ccf_line_mask_for_fiber(
             # Seed the Gaussian at the scout center on the centered uniform grid.
             kw_rv["gaussian_seed_mean_m_s"] = float(fiber_scout_center_m_s)
         # Legacy single-order auto-center scout (when fiber-level scout did not run).
-        span_um = float(w_max - w_min)
-        window_um_scout = max(float(window_size_um), span_um * (1.0 + 1e-12))
         if single_order_line_mask and not centered and v_auto_grid is None:
             scout = _rv_per_chunks(
                 w,
@@ -6041,7 +6040,7 @@ def run_ccf_line_mask_for_fiber(
                 e,
                 d_bad,
                 mask_lines,
-                window_size_um=window_um_scout,
+                chunk_width_vel="order",
                 v_min_m_s=v_min_use,
                 v_max_m_s=v_max_use,
                 v_step_m_s=v_step_m_s,
@@ -6083,12 +6082,11 @@ def run_ccf_line_mask_for_fiber(
                     kw_rv["gaussian_seed_mean_m_s"] = float(v_c)
                     logger.info(
                         "CCF line_mask: auto-center scout (full-order mean CCF) center=%.2f m/s "
-                        "n_vel=%d fiber=%s order=%s window_um_scout=%.6f",
+                        "n_vel=%d fiber=%s order=%s",
                         float(v_c),
                         int(v_auto_grid.size),
                         fiber,
                         order,
-                        float(window_um_scout),
                     )
                 else:
                     v_auto_grid = np.asarray(v_grid_sc, dtype=np.float64)
@@ -6113,7 +6111,7 @@ def run_ccf_line_mask_for_fiber(
                 e,
                 d_bad,
                 mask_lines,
-                window_size_um=window_size_um,
+                chunk_width_vel=chunk_width_vel,
                 v_min_m_s=float(v_min_use),
                 v_max_m_s=float(v_max_use),
                 v_step_m_s=float(v_step_m_s),
@@ -6143,7 +6141,7 @@ def run_ccf_line_mask_for_fiber(
                 e,
                 d_bad,
                 mask_lines,
-                window_size_um=window_size_um,
+                chunk_width_vel=chunk_width_vel,
                 v_min_m_s=float(v_min_use),
                 v_max_m_s=float(v_max_use),
                 v_step_m_s=float(v_step_m_s),
@@ -6173,7 +6171,7 @@ def run_ccf_line_mask_for_fiber(
                 e,
                 d_bad,
                 mask_lines,
-                window_size_um=window_size_um,
+                chunk_width_vel=chunk_width_vel,
                 v_min_m_s=v_min_use,
                 v_max_m_s=v_max_use,
                 v_step_m_s=v_step_m_s,
@@ -6385,7 +6383,7 @@ def run_ccf_line_mask_for_fiber(
                     min_good_pixels=int(min_good_pixels),
                 )
             else:
-                n_geom_dbg = ccf_order_n_chunks_for_span(span_um, float(window_size_um))
+                n_geom_dbg = get_order_chunk_count(w_min, w_max, chunk_width_vel)
             logger.info(
                 "CCF line_mask fiber=%s order=%s: n_chunks_geom=%d n_chunks_out=%d rv_mean~%.1f m/s",
                 fiber,

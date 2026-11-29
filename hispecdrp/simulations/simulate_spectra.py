@@ -2,7 +2,7 @@
 Simulated L2 spectra from stellar templates on the instrument wavelength grid.
 
 Doppler-shift a rest-frame template onto native echelle WAVE with the same Lanczos
-kernel as ``ccf_line_mask``, for noiseless injection / RV validation workflows.
+kernel as ``line_mask``, for noiseless injection / RV validation workflows.
 
 Also spectrum-level effects applied to an input spectrum before it is simulated on the detector:
 `apply_tellurics` and `add_sky_background`. Doppler shifts use
@@ -216,7 +216,7 @@ def make_l2(
         wavelength solution are used.
     mask_ccf_pixel_interp_order
         Lanczos-a order passed to :func:`doppler_paint_lanczos` (default 3,
-        matching ``ccf_line_mask``).
+        matching ``line_mask``).
     templates_base_dir
         Directory for bundled templates; default
         :func:`~hispecdrp.simulations.e2e_support.templates_data_dir`.
@@ -505,9 +505,9 @@ def stellar_rv_kwargs_for_ideal_spectrum(
     Keyword arguments for :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` on ideal L2 data.
 
     Uses :data:`~hispecdrp.utils.line_mask_utils.IDEAL_SPECTRUM_STELLAR_RV_KW`
-    (ccfopt line-by-line defaults).  With ``window_line_by_line=True``, the primitive
-    also upgrades wide default ``window_size_um`` / velocity grid to the same ccfopt
-    settings when those kwargs are omitted here.
+    (ccfopt line-by-line defaults).  With ``chunk_width_vel="LBL"``, the primitive
+    also upgrades a default velocity grid to the same ccfopt settings when those kwargs
+    are omitted here.
     """
     kw = dict(IDEAL_SPECTRUM_STELLAR_RV_KW)
     inj_m_s = float(bulk_rv_km_s) * 1000.0
@@ -515,17 +515,16 @@ def stellar_rv_kwargs_for_ideal_spectrum(
     if mask_path is None:
         mask_path = paired_line_mask_path_for_template(template, mask_style=mask_style)
     pars = {
-        "algorithm": "ccf_line_mask",
+        "algorithm": "line_mask",
         "mask_path": str(mask_path),
         "ccf_input_velocity": inj_m_s,
         "do_fibers": [str(fiber)],
         "do_orders": orders,
-        "window_line_by_line": bool(kw["window_line_by_line"]),
-        "window_size_um": float(kw["window_size_um"]),
+        "chunk_width_vel": kw["chunk_width_vel"],
         "v_half_window": float(kw["v_half_window_m_s"]),
-        "v_step_coarse": float(kw["v_step_m_s"]),
+        "vel_step": float(kw["v_step_m_s"]),
         "mask_interp": "linear" if int(kw["mask_ccf_pixel_interp_order"]) == 1 else "lanczos",
-        "ccf_zb": 0.0,
+        "vel_bc": 0.0,
         "save_result": False,
         "save_preview": False,
         "show_preview": False,

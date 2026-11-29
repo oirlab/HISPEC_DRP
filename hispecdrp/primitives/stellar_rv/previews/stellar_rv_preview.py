@@ -5,24 +5,25 @@ There are **three** preview surfaces:
 
 1. **Default preview** (``create_stellar_rv_preview``): **two** Plotly HTML embeds per save — (a) RV vs
    λ per fiber with its own mode bar; (b) CCF + residual per fiber (linked velocity axes within each
-   fiber), second mode bar, slot dropdown. For ``ccf_line_mask`` with
+   fiber), second mode bar, slot dropdown. For ``line_mask`` with
    mask-overlay payload, the top row is the same spectrum/mask content as the standalone
-   ``*_mask_overlay_debug_fib*.html`` (initial overlay velocity: finite ``ccf_input_velocity`` if
-   set, else ``0`` m/s; chunk dropdown uses ``restyle``). CCF slot dropdown aligns with the CCF
+   ``*_mask_overlay_debug_fib*.html`` (initial overlay velocity: the center velocity of
+   :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_ccf_input_velocity`
+   if known, else ``0`` m/s; chunk dropdown uses ``restyle``). CCF slot dropdown aligns with the CCF
    legend (``x``). CCF panels overlay the Gaussian fit, bisector midpoints / wing chords when
    ``bisector_fit`` is present, and the final Gaussian RV.
 2. **Spectrum + CCF overlay debug HTML** (``write_mask_overlay_debug_pages`` /
    ``write_template_overlay_debug_pages``): one shared page implementation
    (:mod:`~hispecdrp.primitives.stellar_rv.previews.ccf_spectrum_overlay_debug_html` + embedded
    ``ccf_spectrum_overlay_unified.html.in``) with an ``overlay_kind`` switch. **Mask** mode
-   (``ccf_line_mask``): per-**chunk** spectrum (equal-µm bins from ``window_size_um`` /
-   :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.ccf_order_n_chunks_for_span`, or for
-   ``window_line_by_line`` the symmetric ``window_size_um`` band about each predicted observed
-   mask line at ``ccf_input_velocity`` / :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.mask_line_window_spectrum_band_um`)
+   (``line_mask``): per-**chunk** spectrum (equal-wavelength bins from ``chunk_width_vel`` /
+   :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.get_order_chunk_count`, or for
+   ``chunk_width_vel="LBL"`` the symmetric 15 km/s band about each predicted observed
+   mask line at the center velocity / :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.mask_line_window_spectrum_band_um`)
    with shifted mask
    segments and the **pipeline** mask CCF per chunk (same Numba grid as RVCCF; the overlay restores
    the **raw** weighted mask statistic when ``LINE_MASK_CCF_STORED_NEGATED_FROM_RAW`` is true in
-   ``ccf_utils``, matching the absorption-shaped CCF from the data). **Template** mode (``ccf_stellar_template``):
+   ``ccf_utils``, matching the absorption-shaped CCF from the data). **Template** mode (``template``):
    same chrome, but the spectrum panel overplots the median-normalized rest-frame template
    Doppler-shifted onto each chunk’s wavelength samples; the CCF panel still uses the **pipeline**
    per-order template CCF from ``_ccf_preview_by_fiber`` (one curve per echelle order).
@@ -94,12 +95,12 @@ from ..rv_combine_utils import (
 )
 from ...utils.ccf.ccf_utils import (
     CCFFitConfig,
+    LBL_BAND_WIDTH_VEL,
     LINE_MASK_CCF_STORED_NEGATED_FROM_RAW,
-    MAX_MASK_CCF_PIXEL_INTERP_ORDER,
     _gaussian_ccf_model,
     build_centered_uniform_velocity_grid,
     build_line_mask_chunk_wavelength_intervals_line_by_line,
-    ccf_order_n_chunks_for_span,
+    get_order_chunk_count,
     clip_gaussian_plot_velocity_range_m_s,
     effective_ccf_v_step_for_fit,
     fit_ccf_rv,
@@ -107,6 +108,7 @@ from ...utils.ccf.ccf_utils import (
     resolve_ccf_broad_grid_m_s,
     STELLAR_RV_LINE_MASK_ALGORITHMS,
 )
+from ...utils.lanczos import MAX_LANCZOS_ORDER
 
 from .ccf_spectrum_overlay_debug_html import build_ccf_spectrum_overlay_debug_html
 
@@ -340,8 +342,8 @@ def _poly_interp_sorted_1d_numpy(
     order: int,
 ) -> float:
     """
-    Lagrange interpolation on sorted ``x`` (ascending); matches Numba
-    :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._poly_interp_sorted_1d`.
+    Lagrange interpolation on sorted ``x`` (ascending). The Numba sampler of the line-mask CCF,
+    :func:`~hispecdrp.primitives.utils.lanczos.interpolate_lanczos`, uses Lanczos weights instead.
     """
     n = int(x.size)
     if n <= 0:
@@ -351,8 +353,8 @@ def _poly_interp_sorted_1d_numpy(
     o = int(order)
     if o < 1:
         o = 1
-    if o > MAX_MASK_CCF_PIXEL_INTERP_ORDER:
-        o = MAX_MASK_CCF_PIXEL_INTERP_ORDER
+    if o > MAX_LANCZOS_ORDER:
+        o = MAX_LANCZOS_ORDER
     k = o + 1
     if k > n:
         k = n
@@ -406,7 +408,7 @@ def _mask_overlay_spec_interp_curve(
     pio = int(pixel_interp_order)
     if pio < 1:
         pio = 1
-    pio = min(pio, MAX_MASK_CCF_PIXEL_INTERP_ORDER)
+    pio = min(pio, MAX_LANCZOS_ORDER)
     lo = float(ws[0])
     hi = float(ws[-1])
     if not math.isfinite(lo) or not math.isfinite(hi) or hi <= lo:
@@ -445,16 +447,12 @@ def _template_overlay_max_template_points_from_env() -> int:
     )
 
 
-def _overlay_v_init_m_s(primitive) -> float:
-    """Initial RV (m/s) for spectrum+CCF overlay HTML: ``ccf_input_velocity`` when finite, else 0."""
-    v = getattr(primitive, "ccf_input_velocity", None)
+def _overlay_v_init_m_s(primitive, model) -> float:
+    """Returns the initial RV (m/s) for the spectrum+CCF overlay HTML: the primitive's center velocity for ``model`` when known, else 0."""
+    v = primitive.get_ccf_input_velocity(model)
     if v is None:
         return 0.0
-    try:
-        fv = float(v)
-    except (TypeError, ValueError):
-        return 0.0
-    return fv if np.isfinite(fv) else 0.0
+    return v if np.isfinite(v) else 0.0
 
 
 def _downsample_ccf_for_plot(
@@ -479,21 +477,21 @@ def _downsample_ccf_for_plot(
     return v[::stride], c[::stride], None
 
 
-def _preview_ccf_velocity_range_m_s(primitive) -> tuple[float, float, float]:
+def _preview_ccf_velocity_range_m_s(primitive, model) -> tuple[float, float, float]:
     """Velocity extent for CCF preview axes (m/s).
 
-    Matches stellar-RV defaults: ``±v_half_window`` about ``ccf_input_velocity``
-    when set, otherwise ``±v_half_window`` about 0 — **not** the ±500 km/s scout
+    Matches stellar-RV defaults: ``±v_half_window`` about the center velocity of ``model``
+    when known, otherwise ``±v_half_window`` about 0 — **not** the ±500 km/s scout
     grid and **not** a per-fiber scout-centered refined window (those can sit
     hundreds of km/s from zero when auto-center fails).
     """
     _bvm, _bvx, bvs = resolve_ccf_broad_grid_m_s(
-        getattr(primitive, "v_min_coarse", None),
-        getattr(primitive, "v_max_coarse", None),
-        getattr(primitive, "v_step_coarse", None),
+        primitive.vel_min,
+        primitive.vel_max,
+        primitive.vel_step,
     )
     half = float(getattr(primitive, "v_half_window", 20000.0))
-    vc = getattr(primitive, "ccf_input_velocity", None)
+    vc = primitive.get_ccf_input_velocity(model)
     if vc is None or not np.isfinite(float(vc)):
         return -half, +half, float(bvs)
     vg = build_centered_uniform_velocity_grid(
@@ -1002,7 +1000,7 @@ def _line_mask_refine_ccf_add_plotly_traces(
     ylim_hi: float,
 ) -> list[int]:
     """
-    For ``ccf_line_mask``, overlay a vertical line at the **pipeline** final RV
+    For ``line_mask``, overlay a vertical line at the **pipeline** final RV
     (Gaussian fit centroid) plus bisector diagnostic traces.
 
     Always appends **five** refine traces (final RV line or empty placeholders),
@@ -1199,11 +1197,11 @@ def _collapse_line_mask_rv_scatter_rows(
     rv_dup_atol_m_s: float = 1e-3,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, bool]:
     """
-    Collapse RV vs wavelength preview points when ``ccf_line_mask`` duplicated the **same**
+    Collapse RV vs wavelength preview points when ``line_mask`` duplicated the **same**
     order-level RV/ERR at every wavelength chunk center.
 
     Line-mask mode **evaluates** the mask statistic on overlapping wavelength segments of width
-    ``window_size_um`` along each order (multiple chunks per order). When the order-mean
+    ``chunk_width_vel`` along each order (multiple chunks per order). When the order-mean
     Gaussian + refine path succeeds, the pipeline **stores one RV per echelle order** on
     every chunk row of ``RVCCF``. The RV panel should show **one marker per order** (λ =
     mean of chunk centers for that order), not one marker per chunk.
@@ -1447,10 +1445,10 @@ def collect_mask_overlay_payload_for_primitive(
     chunk_wavelength_um: np.ndarray | None = None,
 ) -> dict | None:
     """
-    Build per-**chunk** spectrum + mask payload for mask-overlay debug HTML (``ccf_line_mask``).
+    Build per-**chunk** spectrum + mask payload for mask-overlay debug HTML (``line_mask``).
 
-    Chunk wavelength bins match :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.ccf_order_n_chunks_for_span`
-    and ``window_size_um`` on the primitive. Pixel gates follow ``rv_per_chunks_line_mask`` (finite
+    Chunk wavelength bins match :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.get_order_chunk_count`
+    and ``chunk_width_vel`` on the primitive. Pixel gates follow ``rv_per_chunks_line_mask`` (finite
     flux/error, not ``DO_NOT_USE``); chunks with fewer than ``ccf_min_good_pixels`` included pixels
     are omitted.
 
@@ -1458,16 +1456,16 @@ def collect_mask_overlay_payload_for_primitive(
     ``chunk_n`` for the segment on that order. Segments on an echelle row are ordered **descending**
     in chunk-center wavelength (red → blue), matching :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`.
     Payload rows include ``voronoi_lo_um`` / ``voronoi_hi_um`` (line-window Voronoi chunk bounds),
-    ``spectrum_band_lo_um`` / ``spectrum_band_hi_um`` (symmetric ``window_size_um`` band used for
-    pixels, slightly padded), ``window_edge_lo_um`` / ``window_edge_hi_um`` (±½``window_size_um`` at
-    ``ccf_input_velocity`` for guide lines), and ``chunk_center_um`` (mean predicted observed mask-line
+    ``spectrum_band_lo_um`` / ``spectrum_band_hi_um`` (symmetric 15 km/s band used for
+    pixels, slightly padded), ``window_edge_lo_um`` / ``window_edge_hi_um`` (±½ of the band at
+    the center velocity for guide lines), and ``chunk_center_um`` (mean predicted observed mask-line
     λ in the chunk). Mask lines and weights match
     :func:`~hispecdrp.utils.line_mask_utils.restrict_mask_to_chunk` for each chunk span.
 
     When per-chunk pipeline RV arrays are supplied, ``fit_rv_m_s`` / ``fit_rv_err_m_s`` match the
     chunk center wavelength when ``chunk_wavelength_um`` aligns with the run.
     """
-    vm, vx, _vs = _preview_ccf_velocity_range_m_s(primitive)
+    vm, vx, _vs = _preview_ccf_velocity_range_m_s(primitive, input_model)
     try:
         mask_lines, _src = stellar_rv_ccf_mask_lines(
             mask_path=getattr(primitive, "mask_path", None),
@@ -1492,14 +1490,12 @@ def collect_mask_overlay_payload_for_primitive(
         return None
 
     spec_lim, ccf_lim = _mask_overlay_downsample_limits()
-    window_um = float(getattr(primitive, "window_size_um", 0.3))
+    chunk_width_vel = primitive.get_chunk_width_vel()
     min_good = max(1, int(getattr(primitive, "ccf_min_good_pixels", 9)))
     do_not_use = int(DQ_FLAGS.get("DO_NOT_USE", 1))
-    wbl = bool(getattr(primitive, "window_line_by_line", False))
-    v_in = getattr(primitive, "ccf_input_velocity", None)
-    from ..stellar_rv_primitive import StellarRVCCFPrimitive
-
-    zb_prim = StellarRVCCFPrimitive.resolve_ccf_zb_for_fiber(primitive, input_model, fiber)
+    wbl = chunk_width_vel == "LBL"
+    v_in = primitive.get_ccf_input_velocity(input_model)
+    zb_prim = primitive.get_zb(input_model)
     use_line_window = wbl and v_in is not None and math.isfinite(float(v_in))
 
     entries: list[dict] = []
@@ -1548,7 +1544,7 @@ def collect_mask_overlay_payload_for_primitive(
             ]
             chunk_tuples = list(reversed(chunk_fwd))
         else:
-            n_chunk = ccf_order_n_chunks_for_span(span_um, window_um)
+            n_chunk = get_order_chunk_count(w_min, w_max, chunk_width_vel)
             chunk_fwd = [
                 (
                     w_min + k * span_um / n_chunk,
@@ -1584,14 +1580,14 @@ def collect_mask_overlay_payload_for_primitive(
             if use_line_window:
                 band_lo, band_hi = mask_line_window_spectrum_band_um(
                     float(wl_center),
-                    float(window_um),
+                    LBL_BAND_WIDTH_VEL,
                     w_min,
                     w_max,
                 )
                 spec_band_lo = float(band_lo)
                 spec_band_hi = float(band_hi)
                 wc = float(wl_center)
-                wsz = float(window_um)
+                wsz = wc * LBL_BAND_WIDTH_VEL / (C_M_S / 1000.0)
                 w_edge_lo = max(w_min, wc - 0.5 * wsz)
                 w_edge_hi = min(w_max, wc + 0.5 * wsz)
                 in_band = (
@@ -1637,9 +1633,7 @@ def collect_mask_overlay_payload_for_primitive(
                 w_hi_m,
                 v_min_m_s=vm,
                 v_max_m_s=vx,
-                zb=StellarRVCCFPrimitive.resolve_ccf_zb_for_fiber(
-                    primitive, input_model, fiber
-                ),
+                zb=zb_prim,
             )
             if mask_o.line_lambda_um.size > 0:
                 # Use full segment widths when present (tophat finite edges). For delta masks,
@@ -1747,7 +1741,8 @@ def collect_mask_overlay_payload_for_primitive(
     out_payload: dict = {
         "fiber": str(fiber),
         "orders": entries,
-        "window_line_by_line": bool(getattr(primitive, "window_line_by_line", False)),
+        # Read by ccf_spectrum_overlay_unified.html.in to draw the line-by-line band guides.
+        "window_line_by_line": wbl,
         "mask_ccf_pixel_interp_order": 1 if primitive.mask_interp == "linear" else 3,
     }
     return out_payload
@@ -1903,7 +1898,7 @@ def collect_template_overlay_payload_for_primitive(
     """
     Build per-**chunk** spectrum + cropped rest-frame template for template-overlay debug HTML.
 
-    Chunking matches ``window_size_um`` / :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.ccf_order_n_chunks_for_span`
+    Chunking matches ``chunk_width_vel`` / :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.get_order_chunk_count`
     and the same ``DO_NOT_USE`` + finite flux/error gate as mask CCF, with a minimum of
     ``ccf_min_good_pixels`` pixels per chunk.
 
@@ -1913,7 +1908,7 @@ def collect_template_overlay_payload_for_primitive(
     microns over each chunk span (plus margin). Template crop length is capped by env
     ``HISPEC_DRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``.
     """
-    if getattr(primitive, "algorithm", None) != "ccf_stellar_template":
+    if getattr(primitive, "algorithm", None) != "template":
         return None
     tw = getattr(primitive, "_stellar_template_wave_um", None)
     tf = getattr(primitive, "_stellar_template_flux", None)
@@ -1933,7 +1928,7 @@ def collect_template_overlay_payload_for_primitive(
 
     spec_lim, ccf_lim = _mask_overlay_downsample_limits()
     n_tpl_cap = _template_overlay_max_template_points_from_env()
-    window_um = float(getattr(primitive, "window_size_um", 0.3))
+    chunk_width_vel = primitive.get_chunk_width_vel()
     min_good = max(1, int(getattr(primitive, "ccf_min_good_pixels", 9)))
     do_not_use = int(DQ_FLAGS.get("DO_NOT_USE", 1))
 
@@ -1966,7 +1961,7 @@ def collect_template_overlay_payload_for_primitive(
         if not np.isfinite(w_min) or not np.isfinite(w_max) or w_max <= w_min:
             continue
         span_um = float(w_max - w_min)
-        n_chunk = ccf_order_n_chunks_for_span(span_um, window_um)
+        n_chunk = get_order_chunk_count(w_min, w_max, chunk_width_vel)
 
         for k in range(n_chunk):
             lam_lo = w_min + k * span_um / n_chunk
@@ -2114,14 +2109,11 @@ def _write_ccf_overlay_debug_html_pages(
         len(payloads),
     )
     base_path = _fits_base_path(primitive, output_model)
-    v_init = _overlay_v_init_m_s(primitive)
-    vm, vx, vs = _preview_ccf_velocity_range_m_s(primitive)
-    from ..stellar_rv_primitive import StellarRVCCFPrimitive
+    v_init = _overlay_v_init_m_s(primitive, output_model)
+    vm, vx, vs = _preview_ccf_velocity_range_m_s(primitive, output_model)
 
     for fiber, payload in payloads.items():
-        zb = StellarRVCCFPrimitive.resolve_ccf_zb_for_fiber(
-            primitive, output_model, fiber
-        )
+        zb = primitive.get_zb(output_model)
         payload_json = json.dumps(
             serialize(payload),
             separators=(",", ":"),
@@ -2176,7 +2168,7 @@ def write_mask_overlay_debug_pages(primitive, output_model) -> dict[str, str]:
 
 def write_template_overlay_debug_pages(primitive, output_model) -> dict[str, str]:
     """
-    Write debug HTML for ``ccf_stellar_template``: spectrum + Doppler-shifted template overlay.
+    Write debug HTML for ``template``: spectrum + Doppler-shifted template overlay.
 
     Returns
     -------
@@ -2212,7 +2204,7 @@ def maybe_write_ccf_overlay_debug_html(
             len(paths),
         )
 
-    if algo_key == "ccf_stellar_template" and bool(
+    if algo_key == "template" and bool(
         getattr(primitive, "show_overlay_debug", False)
         or getattr(primitive, "save_overlay_debug", False)
     ):
@@ -2287,11 +2279,11 @@ def _preview_gaussian_cache_and_slot_legends(
                     )
                     _ccf_arr = np.asarray(sl["ccf"], dtype=np.float64)
                     _mask_wbl = (
-                        bool(getattr(primitive, "window_line_by_line", False))
+                        primitive.get_chunk_width_vel() == "LBL"
                         if _prim_algo_lm
                         else False
                     )
-                    _gseed = getattr(primitive, "ccf_input_velocity", None)
+                    _gseed = primitive.get_ccf_input_velocity(output_model)
                     _gs = (
                         float(_gseed)
                         if _gseed is not None and math.isfinite(float(_gseed))
@@ -2643,14 +2635,14 @@ def create_stellar_rv_preview(primitive) -> None:
     """
     Writes ``*_preview.html`` with **two** Plotly embeds:
 
-    1. **RV figure** — Pipeline RV vs wavelength (Δ vs ⟨RV⟩). For ``ccf_line_mask`` with the
+    1. **RV figure** — Pipeline RV vs wavelength (Δ vs ⟨RV⟩). For ``line_mask`` with the
        order-mean+refine path, **one marker per echelle order** (λ = mean of mask chunk centers)
        when RVCCF repeats the same RV on every chunk row; otherwise one marker per chunk. Own
        mode bar.
     2. **CCF figure** — Per fiber, CCF vs velocity (y-axis ``CCF``) then **Residual CCF**
        (raw CCF minus the Gaussian model on the full grid, same units). The Gaussian trace is
        drawn over a **narrow symmetric** span around ``v₀`` (not the full LevMar window). For
-       ``ccf_line_mask``, the black **dashed** vertical line is the final refined RV; for template
+       ``line_mask``, the black **dashed** vertical line is the final refined RV; for template
        CCF, a dashed line marks Gaussian ``v₀``. **Dropdown** switches slot on both rows;
        velocity zoom/pan is **linked** (``matches``). Own mode bar.
 
@@ -2744,7 +2736,7 @@ def create_stellar_rv_preview(primitive) -> None:
         entry["n_rvccf_rows"] = int(np.count_nonzero(valid0))
         rv_plot_by_fiber[fiber] = entry
 
-    pv_min_m_s, pv_max_m_s, _pv_step = _preview_ccf_velocity_range_m_s(primitive)
+    pv_min_m_s, pv_max_m_s, _pv_step = _preview_ccf_velocity_range_m_s(primitive, output_model)
     v_axis_km_lo = pv_min_m_s / 1000.0
     v_axis_km_hi = pv_max_m_s / 1000.0
 
@@ -2997,7 +2989,7 @@ def create_stellar_rv_preview(primitive) -> None:
                             sb_lines.append(f"Std (inliers) = {std_c:.2f} m/s")
                 else:
                     sb_lines.append("RMS vs ⟨RV⟩ = —")
-                osig = float(getattr(primitive, "outlier_sigma", 4.0))
+                osig = float(primitive.rv_outlier_sigma)
                 _, _, mad_gate = combine_rvs_median_mad(rv_all, rv_err_all, osig)
                 _, _, inl_c, sig_iv, scatter_se = combine_rv_estimates_median_mad_weighted(
                     rv_all, rv_err_all, osig
@@ -3473,7 +3465,7 @@ def create_stellar_rv_preview(primitive) -> None:
                 )
             )
 
-    algo = getattr(primitive, "algorithm", None) or "ccf_stellar_template"
+    algo = getattr(primitive, "algorithm", None) or "template"
     title_suffix = ""
     if hasattr(output_model, "meta") and getattr(output_model.meta, "filename", None):
         title_suffix = f" — {output_model.meta.filename}"

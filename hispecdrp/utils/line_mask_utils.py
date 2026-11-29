@@ -41,7 +41,6 @@ __all__ = [
     "CCFOPT_MASK_BUILD_KW",
     "CCFOPT_SINGLE_LINE_STELLAR_RV_KW",
     "IDEAL_SPECTRUM_STELLAR_RV_KW",
-    "STELLAR_RV_WIDE_WINDOW_UM",
     "apply_ccfopt_defaults_for_line_by_line",
     "E2ERV_MASK_BUILD_KW",
     "LineMaskEntry",
@@ -148,13 +147,8 @@ CCFOPT_MASK_BUILD_KW: dict[str, Any] = {
 # with the ideal-spectrum RV recovery and build-ccfopt-mask simulation examples.
 CCFOPT_MAX_ABS_RV_M_S = 500.0
 
-# Wide wavelength-chunk default on :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
-# (``window_line_by_line=False``).  Line-by-line ccfopt uses :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`.
-STELLAR_RV_WIDE_WINDOW_UM = 0.25
-
 CCFOPT_SINGLE_LINE_STELLAR_RV_KW: dict[str, Any] = {
-    "window_size_um": 5.65e-5,
-    "window_line_by_line": True,
+    "chunk_width_vel": "LBL",
     "v_half_window_m_s": 20_000.0,
     "v_step_m_s": 10.0,
     "ccf_input_velocity_m_s": 0.0,
@@ -173,25 +167,23 @@ CCFOPT_SINGLE_LINE_STELLAR_RV_KW: dict[str, Any] = {
 
 def apply_ccfopt_defaults_for_line_by_line(
     *,
-    window_size_um: float,
     v_half_window: float,
-    v_step_coarse: float,
-) -> tuple[float, float, float]:
+    vel_step: float,
+) -> tuple[float, float]:
     """
-    Replace wide ``StellarRVCCFPrimitive`` defaults with ccfopt mask-build settings.
+    Returns the velocity half-window and step for line-by-line CCF, with ccfopt values in place of the primitive defaults.
 
-    When ``window_line_by_line=True``, line-mask CCF should use the same narrow
-    ``window_size_um`` and velocity grid as :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`
-    unless the caller explicitly set non-default values.
+    With ``chunk_width_vel="LBL"``, the line-mask CCF of ``StellarRVCCFPrimitive`` should use
+    the velocity grid of :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`. A ``v_half_window`` still at
+    its default of 15000 m/s, or a ``vel_step`` still at 25 m/s, is replaced with the ccfopt
+    value; values the caller changed are kept. The result is ``(v_half_window, vel_step)``.
     """
     kw = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
-    if float(window_size_um) == float(STELLAR_RV_WIDE_WINDOW_UM):
-        window_size_um = float(kw["window_size_um"])
-    if float(v_step_coarse) == 25.0:
-        v_step_coarse = float(kw["v_step_m_s"])
+    if float(vel_step) == 25.0:
+        vel_step = float(kw["v_step_m_s"])
     if float(v_half_window) == 15000.0:
         v_half_window = float(kw["v_half_window_m_s"])
-    return float(window_size_um), float(v_half_window), float(v_step_coarse)
+    return float(v_half_window), float(vel_step)
 
 
 #: Defaults for ideal-spectrum paint + line-mask RV (alias for notebooks/tests).
@@ -2039,7 +2031,7 @@ def build_ccfopt_line_mask_from_rvccf_table(
     seed_mask_path
         Path to the seed ``*.delta.mas`` (typically the packaged depth-weighted mask).
     rvccf_table
-        Astropy table from ``StellarRVCCFPrimitive`` with ``window_line_by_line=True``
+        Astropy table from ``StellarRVCCFPrimitive`` with ``chunk_width_vel="LBL"``
         (columns ``RV``, ``WAVELENGTH``, ``CCF``, ``V_MIN``, ``V_MAX``, ``V_STEP``).
     template_path
         Optional template path for metadata / default output naming.
@@ -2241,8 +2233,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
     match_half_m_s: float = 5000.0,
     max_abs_rv_m_s: float = CCFOPT_MAX_ABS_RV_M_S,
     min_contrast: float = 0.0,
-    window_size_um: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["window_size_um"],
-    window_line_by_line: bool = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["window_line_by_line"],
+    chunk_width_vel: float | str = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["chunk_width_vel"],
     v_half_window_m_s: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_half_window_m_s"],
     v_step_m_s: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_step_m_s"],
     mask_ccf_pixel_interp_order: int = CCFOPT_SINGLE_LINE_STELLAR_RV_KW[
@@ -2256,7 +2247,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
 
     Two-step workflow (default ``use_single_line_builder=False``):
 
-    1. Run ``StellarRVCCFPrimitive(algorithm="ccf_line_mask")`` on ``input_model`` with
+    1. Run ``StellarRVCCFPrimitive(algorithm="line_mask")`` on ``input_model`` with
        the seed mask and **line-by-line** windowing at ``ccf_input_velocity_m_s``
        (typically 0). Set ``outlier_sigma`` very large (default ``1e6``) so chunk
        outlier rejection does not drop mask lines before aggregation.
@@ -2277,8 +2268,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
             template_path=template_path,
             output_path=output_path,
             masks_directory=masks_directory,
-            window_size_um=window_size_um,
-            window_line_by_line=window_line_by_line,
+            chunk_width_vel=chunk_width_vel,
             v_half_window_m_s=v_half_window_m_s,
             v_step_m_s=v_step_m_s,
             ccf_input_velocity_m_s=ccf_input_velocity_m_s,
@@ -2298,18 +2288,17 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
 
     out = StellarRVCCFPrimitive.call(
         input_model,
-        algorithm="ccf_line_mask",
+        algorithm="line_mask",
         mask_path=str(seed_mask_path),
         ccf_input_velocity=float(ccf_input_velocity_m_s),
         do_fibers=[fiber_s],
         do_orders=do_orders,
-        window_line_by_line=bool(window_line_by_line),
-        window_size_um=float(window_size_um),
+        chunk_width_vel=chunk_width_vel,
         v_half_window=float(v_half_window_m_s),
-        v_step_coarse=float(v_step_m_s),
+        vel_step=float(v_step_m_s),
         mask_interp="linear" if int(mask_ccf_pixel_interp_order) == 1 else "lanczos",
-        ccf_zb=float(zb),
-        outlier_sigma=float(outlier_sigma),
+        vel_bc=float(zb) * C_M_S,
+        rv_outlier_sigma=float(outlier_sigma),
         save_result=False,
         save_preview=False,
         show_preview=False,
@@ -2339,8 +2328,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
     template_path: str | None = None,
     output_path: str | None = None,
     masks_directory: str | None = None,
-    window_size_um: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["window_size_um"],
-    window_line_by_line: bool = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["window_line_by_line"],
+    chunk_width_vel: float | str = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["chunk_width_vel"],
     v_half_window_m_s: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_half_window_m_s"],
     v_step_m_s: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_step_m_s"],
     ccf_input_velocity_m_s: float = CCFOPT_SINGLE_LINE_STELLAR_RV_KW[
@@ -2363,7 +2351,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
     Build a static rest-frame CCF-opt delta mask by zeroing single-line CCF bias.
 
     For each seed line, run the same line-mask CCF path as
-    ``StellarRVCCFPrimitive(algorithm="ccf_line_mask")`` with **line-by-line**
+    ``StellarRVCCFPrimitive(algorithm="line_mask")`` with **line-by-line**
     settings (:data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`, matching
     ``rv_recovery_sim.ipynb``) but with a mask containing **only that line**.
     Shift the line center so the recovered RV equals the injected prior
@@ -2448,7 +2436,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             fiber=fiber_s,
             do_orders=do_orders,
             order_vec=order_vec,
-            window_size_um=float(window_size_um),
+            chunk_width_vel=chunk_width_vel,
             mask_path=None,
             mask_wavelength=np.asarray([lam0_f], dtype=np.float64),
             mask_weight=np.asarray([1.0], dtype=np.float64),
@@ -2461,7 +2449,6 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             want_preview=False,
             min_good_pixels=int(ccf_min_good_pixels),
             mask_ccf_pixel_interp_order=int(mask_ccf_pixel_interp_order),
-            window_line_by_line=bool(window_line_by_line),
         )
         rvs_a = np.asarray(rvs, dtype=np.float64).ravel()
         errs_a = np.asarray(errs, dtype=np.float64).ravel()
@@ -2533,7 +2520,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
                 fiber=fiber_s,
                 do_orders=do_orders,
                 order_vec=order_vec,
-                window_size_um=float(window_size_um),
+                chunk_width_vel=chunk_width_vel,
                 mask_path=None,
                 mask_wavelength=np.asarray([lam_new], dtype=np.float64),
                 mask_weight=np.asarray([1.0], dtype=np.float64),
@@ -2546,7 +2533,6 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
                 want_preview=False,
                 min_good_pixels=int(ccf_min_good_pixels),
                 mask_ccf_pixel_interp_order=int(mask_ccf_pixel_interp_order),
-                window_line_by_line=bool(window_line_by_line),
             )
             rvs2_a = np.asarray(rvs2, dtype=np.float64).ravel()
             errs2_a = np.asarray(errs2, dtype=np.float64).ravel()
@@ -2591,7 +2577,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
     # gates when all surviving lines are used together (catches residual aliases).
     n_fullmask_drop = 0
     if (
-        bool(window_line_by_line)
+        chunk_width_vel == "LBL"
         and centers_um_arr.size > 0
         and (
             (
@@ -2618,7 +2604,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             fiber=fiber_s,
             do_orders=do_orders,
             order_vec=order_vec,
-            window_size_um=float(window_size_um),
+            chunk_width_vel="LBL",
             mask_path=None,
             mask_wavelength=centers_um_arr,
             mask_weight=w_tmp,
@@ -2631,7 +2617,6 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             want_preview=False,
             min_good_pixels=int(ccf_min_good_pixels),
             mask_ccf_pixel_interp_order=int(mask_ccf_pixel_interp_order),
-            window_line_by_line=True,
         )
         wl_f = np.asarray(wl_f, dtype=np.float64).ravel()
         rvs_f = np.asarray(rvs_f, dtype=np.float64).ravel()
@@ -2709,8 +2694,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             os.path.abspath(template_path) if template_path is not None else None
         ),
         "fiber": fiber_s,
-        "window_size_um": float(window_size_um),
-        "window_line_by_line": bool(window_line_by_line),
+        "chunk_width_vel": chunk_width_vel,
         "v_half_window_m_s": float(v_half_window_m_s),
         "v_step_m_s": float(v_step_m_s),
         "ccf_input_velocity_m_s": float(ccf_input_velocity_m_s),

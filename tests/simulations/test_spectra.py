@@ -22,26 +22,21 @@ def test_get_order_list_bspec_defaults_no_hdf():
 def test_apply_ccfopt_defaults_for_line_by_line():
     from hispecdrp.utils.line_mask_utils import (
         CCFOPT_SINGLE_LINE_STELLAR_RV_KW,
-        STELLAR_RV_WIDE_WINDOW_UM,
         apply_ccfopt_defaults_for_line_by_line,
     )
 
-    ws, vh, vs = apply_ccfopt_defaults_for_line_by_line(
-        window_size_um=STELLAR_RV_WIDE_WINDOW_UM,
+    vh, vs = apply_ccfopt_defaults_for_line_by_line(
         v_half_window=15000.0,
-        v_step_coarse=25.0,
+        vel_step=25.0,
     )
     kw = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
-    assert ws == kw["window_size_um"]
     assert vh == kw["v_half_window_m_s"]
     assert vs == kw["v_step_m_s"]
 
-    ws2, vh2, vs2 = apply_ccfopt_defaults_for_line_by_line(
-        window_size_um=0.3,
+    vh2, vs2 = apply_ccfopt_defaults_for_line_by_line(
         v_half_window=12000.0,
-        v_step_coarse=5.0,
+        vel_step=5.0,
     )
-    assert ws2 == 0.3
     assert vh2 == 12000.0
     assert vs2 == 5.0
 

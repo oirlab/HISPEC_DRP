@@ -216,7 +216,7 @@ def correct_line_mask_rvbias(line_mask: MaskLines, rvccf, max_rv_bias: float = 5
 
     ``rvccf`` is the line-by-line RVCCF table of
     :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`, run with
-    ``line_mask`` and ``window_line_by_line=True`` on a spectrum simulated with ``vel_star=0`` and
+    ``line_mask`` and ``chunk_width_vel="LBL"`` on a spectrum simulated with ``vel_star=0`` and
     ``vel_bc=0``, so each row's RV is the bias of one line in one order. A line's bias is the
     inverse-variance mean of its rows over the orders it falls in. Each line with a bias of at most
     ``max_rv_bias`` is moved by its bias, λ' = λ (1 + bias / c), and the other lines are dropped,
@@ -368,13 +368,13 @@ def _measure_line_rvs(model_L2, mask_path: Path):
     """Measures the RV of each line of a mask alone in each order of an L2 spectrum with the spline CCF and returns the wavelengths, RVs and RV errors of the line-by-line RVCCF table."""
     result = StellarRVCCFPrimitive.call(
         model_L2,
-        algorithm="ccf_line_mask",
+        algorithm="line_mask",
         mask_interp="spline",
         mask_path=str(mask_path),
         ccf_input_velocity=0.0,
         do_fibers=["1"],
-        window_line_by_line=True,
-        ccf_zb=0.0,
+        chunk_width_vel="LBL",
+        vel_bc=0.0,
         save_result=False,
         save_preview=False,
         show_preview=False,

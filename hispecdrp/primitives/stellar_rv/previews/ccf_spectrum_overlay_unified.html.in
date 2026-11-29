@@ -86,7 +86,7 @@ __SPECTRUM_HELP__
     let ccfPlotReady = false;
     let sliderPlotRaf = null;
 
-    /** Line-window mask overlay: padded ``window_size_um`` band (µm); else null. */
+    /** Line-window mask overlay: padded 15 km/s ``LBL`` band (µm); else null. */
     function spectrumBandUmFromPayload(o) {
       const slo = Number(o.spectrum_band_lo_um);
       const shi = Number(o.spectrum_band_hi_um);
@@ -731,7 +731,7 @@ __SPECTRUM_HELP__
       return shapes;
     }
 
-    /** ``window_size_um`` ±½ edges (µm) for line-window mask overlay — light grey guides. */
+    /** ``LBL`` band ±½ edges (µm) for line-window mask overlay — light grey guides. */
     function appendWindowSizeUmGuideLines(shapes, st) {
       const gl = {
         type: "line",

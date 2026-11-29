@@ -33,7 +33,7 @@ from hispecdrp.simulations.simulate_spectra import make_ccfopt_mask, stellar_rv_
 
 def test_step_grid_and_no_reject_defaults():
     assert list(STEP_BULK_RV_KM_S) == [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
-    assert STELLAR_RV_NO_REJECT_KW["outlier_sigma"] == NO_LINE_REJECTION_SIGMA
+    assert STELLAR_RV_NO_REJECT_KW["rv_outlier_sigma"] == NO_LINE_REJECTION_SIGMA
     assert NO_LINE_REJECTION_SIGMA >= 1.0e20
 
 
@@ -53,7 +53,7 @@ def test_stellar_rv_kwargs_keep_all_lines():
         template="lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5",
         **STELLAR_RV_NO_REJECT_KW,
     )
-    assert kw["outlier_sigma"] == NO_LINE_REJECTION_SIGMA
+    assert kw["rv_outlier_sigma"] == NO_LINE_REJECTION_SIGMA
 
 
 def test_rate_map_and_ramp_accept_truth_spectrum_and_overrides():

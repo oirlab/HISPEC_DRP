@@ -1,5 +1,5 @@
 """
-Stellar RV tests: **ccf_stellar_template** (log-λ CCF, median/MAD rejection, IV weighted mean).
+Stellar RV tests: **template** (log-λ CCF, median/MAD rejection, IV weighted mean).
 
 Synthetic L2 uses :func:`_order_wavelength_grid` and Gaussian lines; rest templates use
 **3×** L2 pixels per order to reduce log-λ CCF bias.
@@ -19,10 +19,10 @@ Faster CI / local iteration (skips tests marked ``slow``: BT-Settl parallel line
   ``save_preview`` is set). In ``test_stellar_rv_primitive_recovers_rv_per_chunk``, opens the unified preview when
   set. After ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`` or
   ``test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel``, runs lte049 + packaged
-  **delta** mask ``ccf_line_mask``: mask-overlay via ``write_mask_overlay_debug_pages`` (auto-open) and
+  **delta** mask ``line_mask``: mask-overlay via ``write_mask_overlay_debug_pages`` (auto-open) and
   ``create_stellar_rv_preview`` → unified ``*_preview.html``, then ``webbrowser.open``, with a timing
   summary (``-s``). After ``test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel``, runs the same
-  lte049 BSPEC stack with ``algorithm="ccf_stellar_template"`` (unified Plotly ``*_preview.html`` and
+  lte049 BSPEC stack with ``algorithm="template"`` (unified Plotly ``*_preview.html`` and
   template-overlay debug HTML). **Either all of these optional preview legs run or none** — there is no
   separate toggle per preview type.
 
@@ -37,9 +37,9 @@ run on **all** BSPEC echelle orders from ``HISPECConfig``. Use a comma-separated
 ``139,140``) for multiple specific orders.
 
 For ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`` only, override chunk width with
-``--bspec-window-um <µm>`` or ``HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM=<µm>`` (default ``0.3``, same as
-:data:`WINDOW_UM`). Very small windows imply **many chunks**; tight ``RVCCFAVG`` vs injected checks are
-tuned for the default width. For exploratory runs and **previews** when agreement is poor, set
+``--bspec-chunk-width-vel <km/s>`` or ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<km/s>`` (default
+``"order"``, same as :data:`CHUNK_WIDTH_VEL`). Small widths imply **many chunks**; tight ``RVCCFAVG`` vs
+injected checks are tuned for the default. For exploratory runs and **previews** when agreement is poor, set
 ``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``.
 
 Simulated ``spec_err`` is proportional to ``|flux|`` by default (``rel_floor`` × amplitude, default
@@ -67,14 +67,13 @@ With ``HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER`` > ``1``, the BT-Settl line-mask 
 
   HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER=2 HISPEC_DRP_BSPEC_BTSETTL_ORDER=all HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
 
-**Line-mask line-by-line chunking (``window_line_by_line=True``)** —
+**Line-mask line-by-line chunking (``chunk_width_vel="LBL"``)** —
 ``test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel`` uses the same lte049
 BSPEC stack and mask file, but chunks the spectrum in the observed frame at each mask line
-(non-overlapping Voronoi intervals around lines shifted by ``ccf_input_velocity`` = injected RV).
-It sets ``window_size_um`` = :data:`_BTSETTL_LINE_WINDOW_N1_WINDOW_UM` (symmetric spectral band about each
-predicted observed mask line, see
-:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.mask_line_window_spectrum_band_um`), coarse CCF limits
-``ccf_input_velocity`` ± :data:`_BTSETTL_LINE_WINDOW_N1_V_COARSE_HALF_SPAN_KM_S` km/s, and ``v_step_coarse`` =
+(non-overlapping Voronoi intervals around lines shifted by ``ccf_input_velocity`` = injected RV),
+cut down to the 15 km/s band about each predicted observed mask line (see
+:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.mask_line_window_spectrum_band_um`). It sets CCF limits
+``ccf_input_velocity`` ± :data:`_BTSETTL_LINE_WINDOW_N1_V_COARSE_HALF_SPAN_KM_S` km/s, and ``vel_step`` =
 :data:`_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE` m/s. The CCF ``v`` grid is **uniform** at that step
 around ``ccf_input_velocity`` (``v_half_window``).
 (line-window mode still requires ``ccf_input_velocity`` for chunking; see ``run_ccf_line_mask_for_fiber``).
@@ -108,7 +107,7 @@ and ``…_NPZ=`` at the end.
 
 **Injected-RV scan (11 × 10 m/s around −110 km/s)** — ``test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan``
 
-Rebuilds the lte049 BSPEC line-window stack at each injected RV, runs ``ccf_line_mask``, reads ``RVCCFAVG`` per step,
+Rebuilds the lte049 BSPEC line-window stack at each injected RV, runs ``line_mask``, reads ``RVCCFAVG`` per step,
 fits a **weighted offset** with slope fixed at unity (``RV_rec ≈ RV_inj + β₀``, weights ``1/RV_ERR²``), reports
 scatter about ``y = x + β₀``, writes a Matplotlib PNG under the pytest ``tmp_path``, and prints its path. Primitive
 settings match :data:`_BTSETTL_LINE_WINDOW_N1_*` (same MCMC-tuned defaults as the parallel line-window test). Optional
@@ -121,7 +120,7 @@ copy to ``examples/output/``::
 **Parallel BT-Settl BSPEC template-CCF test** — ``test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel``
 
 Same synthetic lte049 echelle stack and ``process_orders_rvs_numba_parallel`` phase as the line-mask
-parallel test, then ``StellarRVCCFPrimitive`` with ``algorithm="ccf_stellar_template"`` (rest-frame
+parallel test, then ``StellarRVCCFPrimitive`` with ``algorithm="template"`` (rest-frame
 ``template_wavelength`` / ``template_flux`` from the session cache). Same ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
 selection as the line-mask tests. Optional unified preview + template-overlay HTML when
 ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``::
@@ -138,7 +137,7 @@ selection as the line-mask tests. Optional unified preview + template-overlay HT
 primitive writes the unified preview HTML under ``tests/output/stellar_rv_plots/`` (no extra figures).
 
 ``HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1`` — during ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask``,
-after the lte049 ``ccf_line_mask`` preview path (or a lightweight variant if previews are off), write JSON + NPZ
+after the lte049 ``line_mask`` preview path (or a lightweight variant if previews are off), write JSON + NPZ
 debug dumps of per-order/mean ``v`` (m/s), ``ccf``, ``ccf_err`` (if present), and ``gaussian_fit`` (Gaussian RV / err /
 params). Prints ``HISPEC_DRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=`` with the JSON path (the JSON references the NPZ).
 
@@ -178,7 +177,7 @@ from hispecdrp.primitives.utils.ccf.ccf_common import V_MAX_DEFAULT_M_S, V_MIN_D
 from hispecdrp.primitives.utils.ccf.ccf_utils import (
     LINE_MASK_CCF_STORED_NEGATED_FROM_RAW,
     build_line_mask_chunk_wavelength_intervals_line_by_line,
-    ccf_order_n_chunks_for_span,
+    get_order_chunk_count,
     line_mask_n_chunks_for_order_line_by_line,
     process_orders_rvs_numba_parallel,
     rv_per_chunks_line_mask,
@@ -210,18 +209,16 @@ SIGMA_V_KM_S = 5.0
 ABSORPTION_DEPTH = 0.05
 FLAT_FLUX = 100.0
 _TEMPLATE_PIXELS_PER_ORDER_FACTOR = 3
-WINDOW_UM = 0.3
-# Line-window ``ccf_line_mask`` tests (:func:`test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel`,
-# :func:`test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan`): symmetric spectral band
-# about each predicted observed mask line (Voronoi chunk boundaries); coarse CCF ± span (km/s) and step (m/s);
-# Values from optimized MCMC (``examples/mcmc_line_window_beta0_sigma.py``).
-_BTSETTL_LINE_WINDOW_N1_WINDOW_UM = 5.648870581175803e-05
+CHUNK_WIDTH_VEL = "order"
+# Line-window ``line_mask`` tests (:func:`test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel`,
+# :func:`test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan`): CCF ± span (km/s)
+# and step (m/s); values from optimized MCMC (``examples/mcmc_line_window_beta0_sigma.py``).
 _BTSETTL_LINE_WINDOW_N1_V_COARSE_HALF_SPAN_KM_S = 9.245174152881138
 _BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE = 3.473801843213507
 _BTSETTL_LINE_WINDOW_N1_MASK_CCF_PIXEL_INTERP_ORDER = 3
 _BTSETTL_WL_RANGE_UM = (0.95, 1.4)
 
-# Mask-line ``ccf_line_mask`` BT-Settl tests: default echelle order when ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
+# Mask-line ``line_mask`` BT-Settl tests: default echelle order when ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
 # is unset (see :func:`_bspec_btsettl_orders_from_env`).
 _DEFAULT_BSPEC_BTSETTL_CCF_LINE_MASK_ORDER = 139
 # lte049 + polynomial L2 (same construction as line-mask smoke scripts)
@@ -237,7 +234,7 @@ def _lte049_btsettl_spec_h5_path() -> str:
 
 
 def _lte049_btsettl_paired_mask_path() -> str:
-    """Packaged lte049 template-derived **delta** line mask (``ccf_line_mask`` tests)."""
+    """Packaged lte049 template-derived **delta** line mask (``line_mask`` tests)."""
     path = package_data_masks_dir() / LTE049_BTSETTL_MASK_MAS
     if not path.is_file():
         raise FileNotFoundError(f"Missing packaged BT-Settl delta mask: {path}")
@@ -245,7 +242,7 @@ def _lte049_btsettl_paired_mask_path() -> str:
 
 
 def _lte049_btsettl_paired_mask_path_tophat() -> str:
-    """Packaged lte049 template-derived **tophat** (finite-width segment) mask for ``ccf_line_mask`` tests."""
+    """Packaged lte049 template-derived **tophat** (finite-width segment) mask for ``line_mask`` tests."""
     d = package_data_masks_dir()
     for name in (
         "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.tophat.mas",
@@ -301,9 +298,9 @@ def _mask_ccf_pixel_interp_order_from_env() -> int:
         v = int(raw)
     except ValueError:
         return 3
-    from hispecdrp.primitives.utils.ccf.ccf_utils import MAX_MASK_CCF_PIXEL_INTERP_ORDER
+    from hispecdrp.primitives.utils.lanczos import MAX_LANCZOS_ORDER
 
-    return max(1, min(v, MAX_MASK_CCF_PIXEL_INTERP_ORDER))
+    return max(1, min(v, MAX_LANCZOS_ORDER))
 
 
 def _want_bspec_btsettl_previews() -> bool:
@@ -327,29 +324,31 @@ def _want_bspec_btsettl_line_window_serialize_rv_ccf() -> bool:
     return _truthy_env("HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF")
 
 
-def _btsettl_parallel_line_mask_window_um() -> float:
+def _btsettl_parallel_line_mask_chunk_width_vel() -> float | str:
     """
-    ``window_size_um`` (µm) for :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`.
+    Returns the ``chunk_width_vel`` for :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`.
 
-    Reads ``HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM`` (set by ``pytest --bspec-window-um <µm>`` via
-    ``conftest.py`` or exported manually). When unset, returns :data:`WINDOW_UM` (0.3). A non-empty
-    invalid value raises ``ValueError``.
+    It reads ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL`` (set by ``pytest --bspec-chunk-width-vel <km/s>``
+    via ``conftest.py`` or exported manually). When that is unset it returns :data:`CHUNK_WIDTH_VEL`
+    (``"order"``). A value that is not ``"order"`` or a positive number raises ``ValueError``.
     """
     import math
 
-    raw = os.environ.get("HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM", "").strip()
+    raw = os.environ.get("HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL", "").strip()
     if not raw:
-        return float(WINDOW_UM)
+        return CHUNK_WIDTH_VEL
+    if raw == "order":
+        return "order"
     try:
         v = float(raw)
     except ValueError as exc:
         raise ValueError(
-            "HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM must be a float (micron); "
+            "HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL must be 'order' or a float (km/s); "
             f"got {raw!r}"
         ) from exc
     if not math.isfinite(v) or v <= 0.0:
         raise ValueError(
-            "HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM must be finite and > 0 (micron); "
+            "HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL must be finite and > 0 (km/s); "
             f"got {raw!r}"
         )
     return float(v)
@@ -401,7 +400,7 @@ def _bspec_btsettl_orders_from_env(full: list[int]) -> list[int] | None:
 
 
 def _bspec_btsettl_ccf_line_mask_order_ids() -> list[int]:
-    """Echelle orders for BSPEC line-mask (``ccf_line_mask``) tests."""
+    """Echelle orders for BSPEC line-mask (``line_mask``) tests."""
     full = hispec_config.HISPECConfig.get_order_list("BSPEC")
     if not full:
         pytest.skip("No BSPEC orders in HISPECConfig")
@@ -454,7 +453,7 @@ def _print_btsettl_test_timing_summary(
 def _bspec_btsettl_ge20_mask_flat(
     wave_2d: np.ndarray,
     order_tasks: list[tuple[int, int]],
-    window_um: float,
+    chunk_width_vel: float | str,
 ) -> np.ndarray:
     """
     Flattened mask: True where a wavelength chunk has >=20 pixels (same binning as
@@ -466,7 +465,7 @@ def _bspec_btsettl_ge20_mask_flat(
         w_min = float(np.nanmin(w))
         w_max = float(np.nanmax(w))
         span = float(w_max - w_min)
-        n_chunk = ccf_order_n_chunks_for_span(span, float(window_um))
+        n_chunk = get_order_chunk_count(w_min, w_max, chunk_width_vel)
         for k in range(n_chunk):
             lam_lo = w_min + k * span / n_chunk
             lam_hi = w_min + (k + 1) * span / n_chunk
@@ -762,7 +761,7 @@ def _print_btsettl_line_mask_recovery_report(
     report_title: str | None = None,
 ) -> None:
     """
-    Print injected vs recovered RVs for ``ccf_line_mask`` BSPEC lte049 test: either
+    Print injected vs recovered RVs for ``line_mask`` BSPEC lte049 test: either
     IV-collapsed **per echelle order** rows (default) or **every RVCCF table row** (one line
     per chunk when ``per_chunk_rows=True``), then bias vs truth, ``RVCCFAVG`` aggregate, and
     recomputed robust weighted mean (``combine_rv_estimates_median_mad_weighted``) with IV vs
@@ -923,7 +922,7 @@ def _print_btsettl_template_ccf_recovery_report(
     outlier_sigma: float,
 ) -> None:
     """
-    Same layout as :func:`_print_btsettl_line_mask_recovery_report` for ``ccf_stellar_template``
+    Same layout as :func:`_print_btsettl_line_mask_recovery_report` for ``template``
     (log-λ weighted template CCF + ``fit_ccf_rv`` per chunk; no mask-line negation convention).
     """
     avg = getattr(output_model, "rvccfavg_fib1", None)
@@ -1138,20 +1137,19 @@ def _run_lte049_k2all_line_mask_previews(
     mask_path: str | None = None,
     do_orders: list[int] | None = None,
     serialize_only: bool = False,
-    window_size_um: float | None = None,
+    chunk_width_vel: float | str = CHUNK_WIDTH_VEL,
     l2_model: datamodels.L2Model | None = None,
-    window_line_by_line: bool = False,
     ccf_input_velocity_m_s: float | None = None,
-    v_min_coarse: float | None = None,
-    v_max_coarse: float | None = None,
-    v_step_coarse: float | None = None,
+    vel_min: float | None = None,
+    vel_max: float | None = None,
+    vel_step: float | None = None,
     mask_ccf_pixel_interp_order: int | None = None,
     also_serialize_rv_ccf: bool = False,
     defer_mask_ccf_serialize_path_print: bool = False,
     line_mask_preview_out_dir: str | None = None,
 ) -> tuple[list[tuple[str, float, str, bool]], tuple[str, str] | None]:
     """
-    BSPEC L2 + ``ccf_line_mask`` with a packaged ``.mas`` mask (previews / mask-overlay HTML).
+    BSPEC L2 + ``line_mask`` with a packaged ``.mas`` mask (previews / mask-overlay HTML).
 
     By default this loads lte049 and builds an L2 via :func:`_build_bspec_l2_btsettl_doppler_poly`
     (Doppler-shifted BT-Settl × polynomial in observed µm). That model is **not** identical to the
@@ -1163,18 +1161,17 @@ def _run_lte049_k2all_line_mask_previews(
     ``mask_path`` defaults to the packaged lte049 **delta** mask (serial BT-Settl preview).
     Pass :data:`LTE049_BTSETTL_MASK_MAS` for the parallel test (same paired template mask).
 
-    ``window_size_um`` defaults to :data:`WINDOW_UM` (0.3 µm). Pass the same value as the
+    ``chunk_width_vel`` defaults to :data:`CHUNK_WIDTH_VEL` (``"order"``). Pass the same value as the
     main parallel test’s line-mask chunk width so preview RVs and RVCCF tables match the
-    validation ``StellarRVCCFPrimitive`` pass (ignored for chunk count when
-    ``window_line_by_line`` is true).
+    validation ``StellarRVCCFPrimitive`` pass.
 
-    When ``window_line_by_line`` is true, also pass ``ccf_input_velocity_m_s`` (m/s); the
+    When ``chunk_width_vel`` is ``"LBL"``, also pass ``ccf_input_velocity_m_s`` (m/s); the
     primitive uses mask-line Voronoi chunking at that velocity (same as production
-    ``window_line_by_line`` + ``ccf_input_velocity``).
+    ``chunk_width_vel="LBL"`` + ``ccf_input_velocity``).
 
-    Optional ``v_min_coarse`` / ``v_max_coarse`` (m/s) are forwarded to the primitive so preview
+    Optional ``vel_min`` / ``vel_max`` (m/s) are forwarded to the primitive so preview
     runs match a narrow coarse CCF span (e.g. the line-window parallel test). Optional
-    ``v_step_coarse`` (m/s) defaults to ``50``; pass the same value as the validation primitive when
+    ``vel_step`` (m/s) defaults to ``50``; pass the same value as the validation primitive when
     the coarse step is non-default.
 
     ``mask_ccf_pixel_interp_order`` — if set, forwarded to the preview primitive; otherwise
@@ -1213,27 +1210,27 @@ def _run_lte049_k2all_line_mask_previews(
 
     rows: list[tuple[str, float, str, bool]] = []
 
-    w_um = float(window_size_um) if window_size_um is not None else float(WINDOW_UM)
+    window_line_by_line = chunk_width_vel == "LBL"
     suffix = (
         "lte049_line_mask_line_window"
         if window_line_by_line
         else "lte049_line_mask"
     )
-    prim_line_kw: dict = {"window_line_by_line": bool(window_line_by_line)}
+    prim_line_kw: dict = {"chunk_width_vel": chunk_width_vel}
     if window_line_by_line:
         if ccf_input_velocity_m_s is None or not math.isfinite(float(ccf_input_velocity_m_s)):
             raise ValueError(
-                "_run_lte049_k2all_line_mask_previews: window_line_by_line requires "
+                "_run_lte049_k2all_line_mask_previews: chunk_width_vel='LBL' requires "
                 "finite ccf_input_velocity_m_s"
             )
         prim_line_kw["ccf_input_velocity"] = float(ccf_input_velocity_m_s)
 
     v_grid_kw: dict = {}
-    if v_min_coarse is not None:
-        v_grid_kw["v_min_coarse"] = float(v_min_coarse)
-    if v_max_coarse is not None:
-        v_grid_kw["v_max_coarse"] = float(v_max_coarse)
-    v_step_c = float(v_step_coarse) if v_step_coarse is not None else 50.0
+    if vel_min is not None:
+        v_grid_kw["vel_min"] = float(vel_min)
+    if vel_max is not None:
+        v_grid_kw["vel_max"] = float(vel_max)
+    v_step_c = float(vel_step) if vel_step is not None else 50.0
 
     # Line-window tests require ``ccf_input_velocity`` (uniform grid center).
     v_line_uniform_step_kw: dict = {}
@@ -1319,12 +1316,11 @@ def _run_lte049_k2all_line_mask_previews(
         with patch.object(srv_prev, "create_stellar_rv_preview", lambda _p: None):
             out = StellarRVCCFPrimitive.call(
                 model,
-                algorithm="ccf_line_mask",
+                algorithm="line_mask",
                 mask_path=mask_path,
                 do_fibers=["1"],
                 do_orders=do_orders,
-                window_size_um=w_um,
-                v_step_coarse=v_step_c,
+                vel_step=v_step_c,
                 ccf_parabolic_vertex_n_samples=int(ccf_parabolic_vertex_n_samples),
                 mask_interp="linear" if _pio_preview == 1 else "lanczos",
                 show_preview=False,
@@ -1345,12 +1341,11 @@ def _run_lte049_k2all_line_mask_previews(
             with patch.object(srv_prev, "create_stellar_rv_preview", _timed_create):
                 out = StellarRVCCFPrimitive.call(
                     model,
-                    algorithm="ccf_line_mask",
+                    algorithm="line_mask",
                     mask_path=mask_path,
                     do_fibers=["1"],
                     do_orders=do_orders,
-                    window_size_um=w_um,
-                    v_step_coarse=v_step_c,
+                    vel_step=v_step_c,
                     ccf_parabolic_vertex_n_samples=int(ccf_parabolic_vertex_n_samples),
                     mask_interp="linear" if _pio_preview == 1 else "lanczos",
                     show_preview=False,
@@ -1438,23 +1433,22 @@ def _run_lte049_btsettl_template_previews(
     tmp_path: str,
     *,
     do_orders: list[int] | None = None,
-    window_size_um: float | None = None,
+    chunk_width_vel: float | str = CHUNK_WIDTH_VEL,
     l2_model: datamodels.L2Model,
     template_wavelength_um: np.ndarray,
     template_flux: np.ndarray,
 ) -> list[tuple[str, float, str, bool]]:
     """
-    Same BSPEC L2 as the parallel test + ``ccf_stellar_template`` with unified Plotly preview.
+    Same BSPEC L2 as the parallel test + ``template`` with unified Plotly preview.
 
     Expect ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` when HTML-only Plotly behavior is desired
     (Kaleido PNG policy in :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`).
     Writes ``*_template_overlay_debug_fib*.html`` (spectrum + shifted stellar template + CCF),
-    analogous to mask-overlay debug for ``ccf_line_mask``.
+    analogous to mask-overlay debug for ``line_mask``.
     """
     import hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview as srv_prev
 
     rows: list[tuple[str, float, str, bool]] = []
-    w_um = float(window_size_um) if window_size_um is not None else float(WINDOW_UM)
     if do_orders is None:
         do_orders = _line_mask_preview_do_orders()
 
@@ -1477,13 +1471,13 @@ def _run_lte049_btsettl_template_previews(
     with patch.object(srv_prev, "create_stellar_rv_preview", _timed_create):
         out = StellarRVCCFPrimitive.call(
             l2_model,
-            algorithm="ccf_stellar_template",
+            algorithm="template",
             template_wavelength=np.asarray(template_wavelength_um, dtype=np.float64),
             template_flux=np.asarray(template_flux, dtype=np.float64),
             do_fibers=["1"],
             do_orders=do_orders,
-            window_size_um=w_um,
-            v_step_coarse=float(_TEST_TEMPLATE_CCF_V_STEP_M_S),
+            chunk_width_vel=chunk_width_vel,
+            vel_step=float(_TEST_TEMPLATE_CCF_V_STEP_M_S),
             ccf_input_velocity=None,
             show_preview=False,
             save_preview=True,
@@ -1499,7 +1493,7 @@ def _run_lte049_btsettl_template_previews(
     rv_remainder = max(apply_wall - t_unified_html, 0.0)
     rows.append(
         (
-            "StellarRVCCFPrimitive.apply (ccf_stellar_template) — total wall",
+            "StellarRVCCFPrimitive.apply (template) — total wall",
             apply_wall,
             "StellarRVCCFPrimitive.apply → _perform, save_output, _create_preview; template CCF",
             True,
@@ -1580,7 +1574,7 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk(spectrograph):
     """Synthetic L2 + template on three mid-band orders; combined RV matches inject."""
     from tests.utils import fast_ccf_orders
 
-    algorithm = "ccf_stellar_template"
+    algorithm = "template"
     n_pix = 1024
     orders = fast_ccf_orders(spectrograph)
     input_rv_m_s = INPUT_RV_KM_S * 1000.0
@@ -1606,7 +1600,7 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk(spectrograph):
         template_flux=template_flux,
         do_fibers=["1"],
         do_orders=orders,
-        window_size_um=WINDOW_UM,
+        chunk_width_vel=CHUNK_WIDTH_VEL,
         debug_ccf=False,
         algorithm=algorithm,
         show_preview=show,
@@ -1664,10 +1658,9 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     when unset). For all echelle orders from ``HISPECConfig``, set ``HISPEC_DRP_BSPEC_BTSETTL_ORDER=all``
     or pass pytest ``--bspec-all-orders``. Use a comma-separated list for multiple orders. Selected
     orders are passed to :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` as ``do_orders`` on construct
-    and on ``apply``. Line-mask and template CCF chunking use :func:`_btsettl_parallel_line_mask_window_um`
-    (default :data:`WINDOW_UM`, 0.3 µm); override with ``pytest --bspec-window-um <µm>`` or
-    ``HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM``. A typical echelle order span is smaller than 0.3 µm, so
-    expect **one chunk per order** unless you narrow ``window_size_um`` or many orders are selected.
+    and on ``apply``. Line-mask and template CCF chunking use :func:`_btsettl_parallel_line_mask_chunk_width_vel`
+    (default :data:`CHUNK_WIDTH_VEL`, ``"order"``, one chunk per order); override with
+    ``pytest --bspec-chunk-width-vel <km/s>`` or ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL``.
 
     Optional ``HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER`` sets
     ``StellarRVCCFPrimitive.mask_ccf_pixel_interp_order`` (and the line-mask chunk benchmark).
@@ -1676,7 +1669,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     same lte049 spectrum), not a separate wide third-party catalog. When
     ``ccf_input_velocity`` is unset, the mask-line CCF runs an auto-center scout on the
     broad uniform grid, then refines on a centered window (``v_half_window`` at
-    ``v_step_coarse``). This test uses the coarse uniform grid only when a center is
+    ``vel_step``). This test uses the coarse uniform grid only when a center is
     not provided; with scout enabled by default, recovery uses the centered refine grid.
 
     Chunk RVs use the Gaussian CCF centroid from :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv`
@@ -1698,7 +1691,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         statistics **after** the wall-time summary so they appear at the end of the log (not buried
         under preview / INFO lines).
 
-        **Relax strict checks** (e.g. non-default ``window_size_um`` / many chunks): set
+        **Relax strict checks** (e.g. non-default ``chunk_width_vel`` / many chunks): set
         ``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``
         so template-CCF recovery, ``RVCCFAVG`` vs injected, and chunk-benchmark timing asserts are
         skipped when they would fail—previews still run.
@@ -1757,7 +1750,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     bad_flux = ~np.isfinite(spec_2d) | (spec_2d <= 0.0)
     dq_2d[bad_flux] |= do_not_use_u
 
-    window_um_eff = _btsettl_parallel_line_mask_window_um()
+    chunk_width_vel_eff = _btsettl_parallel_line_mask_chunk_width_vel()
     timing_rows.append(
         (
             "lte049: stack BSPEC 2-D model (interp Doppler-shifted BT-Settl per order)",
@@ -1767,7 +1760,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         )
     )
 
-    ge20_flat = _bspec_btsettl_ge20_mask_flat(wave_2d, order_tasks, window_um_eff)
+    ge20_flat = _bspec_btsettl_ge20_mask_flat(wave_2d, order_tasks, chunk_width_vel_eff)
     nthr = resolve_numba_threads(6)
     t0 = time.perf_counter()
     all_rvs, all_rv_errs, all_wl, _n_chunks_per_order, _chunk_start = (
@@ -1779,7 +1772,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
             do_not_use,
             template_ln,
             flux_rest,
-            window_um_eff,
+            chunk_width_vel_eff,
             order_tasks,
             max_cores=6,
             return_ccf=False,
@@ -1791,7 +1784,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         (
             f"lte049: process_orders_rvs_numba_parallel (numba_threads={nthr}, "
             f"ccf_v_step={_TEST_TEMPLATE_CCF_V_STEP_M_S} m/s, "
-            f"window_um={window_um_eff:.6f})",
+            f"chunk_width_vel={chunk_width_vel_eff})",
             parallel_wall,
             "process_orders_rvs_numba_parallel, _process_all_orders_ccf_numba (prange), "
             "process_all_orders_rvs_numba (_ccf_rv_from_ccf / fit_ccf_rv, serial)",
@@ -1851,15 +1844,14 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     t0 = time.perf_counter()
     out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
-        algorithm="ccf_line_mask",
+        algorithm="line_mask",
         mask_path=mas_lte049,
         do_fibers=["1"],
         do_orders=orders,
-        window_size_um=window_um_eff,
-        window_line_by_line=False,
-        v_step_coarse=50.0,
+        chunk_width_vel=chunk_width_vel_eff,
+        vel_step=50.0,
         mask_interp="linear" if _mask_ccf_pixel_interp_order_from_env() == 1 else "lanczos",
-        outlier_sigma=4.0,
+        rv_outlier_sigma=4.0,
         max_cores=6,
         save_preview=False,
         show_preview=False,
@@ -1879,7 +1871,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     tbl_rvccf = getattr(out_rvccf, "rvccf_fib1", None)
     _assert_rvccf_table_matches_hdu_schema(tbl_rvccf, label="rvccf_fib1")
     _print_rvccf_hdu_validation_report(tbl_rvccf, label="rvccf_fib1")
-    assert tbl_rvccf is not None and len(tbl_rvccf) > 0, "expected non-empty rvccf_fib1 from ccf_line_mask"
+    assert tbl_rvccf is not None and len(tbl_rvccf) > 0, "expected non-empty rvccf_fib1 from line_mask"
     for i in range(len(tbl_rvccf)):
         nv = int(tbl_rvccf["N_VEL"][i])
         ccf = tbl_rvccf["CCF"][i]
@@ -1913,19 +1905,19 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     # ------------------------------------------------------------------
     # ccf_line_mask chunk-parallel benchmark (rv_per_chunks_line_mask path)
     # ------------------------------------------------------------------
-    # With the default ``window_um_eff`` (0.3 µm unless overridden), many single-order calls
+    # With the default ``chunk_width_vel_eff`` (0.3 µm unless overridden), many single-order calls
     # have only 1 chunk, which can hide parallel scaling. Use a smaller benchmark window to
     # force many chunks.
     #
     # Each synthetic echelle row has span ~147/order^2 µm (see _order_wavelength_grid).
     # A fixed 0.01 µm window can be *wider* than the order span, so
-    # ``ccf_order_n_chunks_for_span`` yields 1 chunk and Numba ``prange`` over chunks
+    # ``get_order_chunk_count`` yields 1 chunk and Numba ``prange`` over chunks
     # never parallelizes. Tie the window to a representative span so each order
     # contributes many chunks (``_calc_mask_ccf_chunks_numba`` prange).
     bench_orders = order_tasks[: min(3, len(order_tasks))]
     oi0 = bench_orders[0][0]
     span0 = float(np.ptp(wave_2d[oi0]))
-    bench_window_um = min(0.01, window_um_eff / 20.0, max(1e-6, span0 / 16.0))
+    bench_chunk_width_vel = C_KM_S * span0 / float(np.nanmean(wave_2d[oi0])) / 16.0
     mask_lines = MaskLines.load(mas_lte049)
     bench_times: dict[int, float] = {}
     bench_chunks: dict[int, int] = {}
@@ -1942,7 +1934,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
                 spec_err_2d[oi],
                 d_bad,
                 mask_lines,
-                window_size_um=bench_window_um,
+                chunk_width_vel=bench_chunk_width_vel,
                 v_min_m_s=V_MIN_DEFAULT_M_S,
                 v_max_m_s=V_MAX_DEFAULT_M_S,
                 v_step_m_s=v_step,
@@ -1956,7 +1948,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         timing_rows.append(
             (
                 f"lte049: ccf_line_mask chunk benchmark req_cores={req_cores} "
-                f"(effective={eff_threads[req_cores]}, window={bench_window_um:.4f} um)",
+                f"(effective={eff_threads[req_cores]}, chunk_width_vel={bench_chunk_width_vel:.1f} km/s)",
                 bench_times[req_cores],
                 "rv_per_chunks_line_mask, _calc_mask_ccf_chunks_numba (prange over chunks), "
                 "numba_thread_scope, rv_from_ccf_line_mask",
@@ -2005,7 +1997,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
             str(tmp_path),
             mask_path=mas_lte049,
             do_orders=orders,
-            window_size_um=window_um_eff,
+            chunk_width_vel=chunk_width_vel_eff,
             l2_model=out_rvccf,
             serialize_only=(
                 _want_bspec_btsettl_serialize_mask_ccf()
@@ -2026,7 +2018,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         out_rvccf,
         tbl_rvccf,
         injected_rv_m_s=input_rv_m_s,
-        outlier_sigma=float(getattr(prim_rvccf, "outlier_sigma", 4.0)),
+        outlier_sigma=float(getattr(prim_rvccf, "rv_outlier_sigma", 4.0)),
     )
 
 
@@ -2093,7 +2085,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     bad_flux = ~np.isfinite(spec_2d) | (spec_2d <= 0.0)
     dq_2d[bad_flux] |= do_not_use_u
 
-    window_um_eff = _btsettl_parallel_line_mask_window_um()
+    chunk_width_vel_eff = _btsettl_parallel_line_mask_chunk_width_vel()
     timing_rows.append(
         (
             "lte049 tophat mask: stack BSPEC 2-D model (interp Doppler-shifted BT-Settl per order)",
@@ -2124,18 +2116,17 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     _pio = _mask_ccf_pixel_interp_order_from_env()
     out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
-        algorithm="ccf_line_mask",
+        algorithm="line_mask",
         mask_path=mas_lte049,
         do_fibers=["1"],
         do_orders=orders,
-        window_size_um=window_um_eff,
-        window_line_by_line=False,
+        chunk_width_vel=chunk_width_vel_eff,
         mask_interp="linear" if _pio == 1 else "lanczos",
         # The full width of every line in the packaged BT-Settl tophat masks.
         mask_line_width=4217.089419845329,
-        outlier_sigma=4.0,
+        rv_outlier_sigma=4.0,
         max_cores=6,
-        v_step_coarse=float(v_step),
+        vel_step=float(v_step),
         show_preview=False,
         save_preview=False,
         output_dir=str(tmp_path),
@@ -2176,7 +2167,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     bench_orders = order_tasks[: min(3, len(order_tasks))]
     oi0 = bench_orders[0][0]
     span0 = float(np.ptp(wave_2d[oi0]))
-    bench_window_um = min(0.01, window_um_eff / 20.0, max(1e-6, span0 / 16.0))
+    bench_chunk_width_vel = C_KM_S * span0 / float(np.nanmean(wave_2d[oi0])) / 16.0
     mask_lines = MaskLines.load(mas_lte049)
     bench_times: dict[int, float] = {}
     bench_chunks: dict[int, int] = {}
@@ -2193,7 +2184,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
                 spec_err_2d[oi],
                 d_bad,
                 mask_lines,
-                window_size_um=bench_window_um,
+                chunk_width_vel=bench_chunk_width_vel,
                 v_min_m_s=V_MIN_DEFAULT_M_S,
                 v_max_m_s=V_MAX_DEFAULT_M_S,
                 v_step_m_s=v_step,
@@ -2207,7 +2198,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
         timing_rows.append(
             (
                 f"lte049 tophat mask: ccf_line_mask chunk benchmark req_cores={req_cores} "
-                f"(effective={eff_threads[req_cores]}, window={bench_window_um:.4f} um)",
+                f"(effective={eff_threads[req_cores]}, chunk_width_vel={bench_chunk_width_vel:.1f} km/s)",
                 bench_times[req_cores],
                 "rv_per_chunks_line_mask, _calc_mask_ccf_chunks_numba (prange over chunks), "
                 "numba_thread_scope, rv_from_ccf_line_mask",
@@ -2253,7 +2244,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
             str(tmp_path),
             mask_path=mas_lte049,
             do_orders=orders,
-            window_size_um=window_um_eff,
+            chunk_width_vel=chunk_width_vel_eff,
             l2_model=out_rvccf,
             serialize_only=(
                 _want_bspec_btsettl_serialize_mask_ccf()
@@ -2274,7 +2265,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
         out_rvccf,
         tbl_rvccf,
         injected_rv_m_s=input_rv_m_s,
-        outlier_sigma=float(getattr(prim_rvccf, "outlier_sigma", 4.0)),
+        outlier_sigma=float(getattr(prim_rvccf, "rv_outlier_sigma", 4.0)),
         report_title="test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask — RV recovery (m/s)",
     )
 
@@ -2284,18 +2275,18 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
 ):
     """
     Same lte049 BSPEC echelle stack and paired ``.mas`` mask as
-    :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`, but ``ccf_line_mask`` uses
-    ``window_line_by_line=True`` with ``ccf_input_velocity`` equal to the injected RV. Chunks are
+    :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`, but ``line_mask`` uses
+    ``chunk_width_vel="LBL"`` with ``ccf_input_velocity`` equal to the injected RV. Chunks are
     non-overlapping wavelength intervals between midpoints of consecutive mask-line positions in
-    the observed frame (spectrum outside those intervals is unused).
+    the observed frame, cut down to the 15 km/s band about each line (spectrum outside is unused).
 
-    Uses :data:`_BTSETTL_LINE_WINDOW_N1_WINDOW_UM`, :data:`_BTSETTL_LINE_WINDOW_N1_V_COARSE_HALF_SPAN_KM_S`,
+    Uses :data:`_BTSETTL_LINE_WINDOW_N1_V_COARSE_HALF_SPAN_KM_S`,
     :data:`_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE`, and
     :data:`_BTSETTL_LINE_WINDOW_N1_MASK_CCF_PIXEL_INTERP_ORDER` (MCMC-tuned in ``examples/mcmc_line_window_beta0_sigma.py``).
-    The velocity grid is **uniform** at ``v_step_coarse`` in a centered ``v_half_window``.
+    The velocity grid is **uniform** at ``vel_step`` in a centered ``v_half_window``.
 
     Asserts ``RVCCFAVG`` vs the injected RV: for ``mask_ccf_pixel_interp_order`` :math:`\\le 1`,
-    require ``|bias| < 50`` m/s (the narrow :data:`_BTSETTL_LINE_WINDOW_N1_WINDOW_UM` mask weighting
+    require ``|bias| < 50`` m/s (the narrow line-by-line band
     shifts aggregate ``RVCCFAVG`` by tens of m/s while per-chunk ``RV_ERR`` remains
     :math:`\\sim 10^2` m/s). For higher-order Lagrange sampling, require
     ``|bias| < max(50, 3 * RV_ERR)`` m/s on ``rvccfavg_fib1`` (``RV_ERR`` from the same row;
@@ -2323,8 +2314,8 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
         )
     input_rv_m_s = INPUT_RV_KM_S * 1000.0
     v_coarse_half_m_s = float(_BTSETTL_LINE_WINDOW_N1_V_COARSE_HALF_SPAN_KM_S) * 1000.0
-    v_min_coarse_m_s = float(input_rv_m_s - v_coarse_half_m_s)
-    v_max_coarse_m_s = float(input_rv_m_s + v_coarse_half_m_s)
+    vel_min_m_s = float(input_rv_m_s - v_coarse_half_m_s)
+    vel_max_m_s = float(input_rv_m_s + v_coarse_half_m_s)
     n_pix = _TEST_ECHELLE_N_PIX
     t0 = time.perf_counter()
     w_rest = lte049_btsettl_session_cache["w_rest"]
@@ -2365,7 +2356,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     bad_flux = ~np.isfinite(spec_2d) | (spec_2d <= 0.0)
     dq_2d[bad_flux] |= do_not_use_u
 
-    window_um_eff = float(_BTSETTL_LINE_WINDOW_N1_WINDOW_UM)
+    chunk_width_vel_eff = "LBL"
     timing_rows.append(
         (
             "lte049 line-window: stack BSPEC 2-D model",
@@ -2414,18 +2405,17 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     t0 = time.perf_counter()
     out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
-        algorithm="ccf_line_mask",
+        algorithm="line_mask",
         mask_path=mas_lte049,
         do_fibers=["1"],
         do_orders=orders,
-        window_size_um=window_um_eff,
-        window_line_by_line=True,
+        chunk_width_vel=chunk_width_vel_eff,
         ccf_input_velocity=float(input_rv_m_s),
-        v_min_coarse=v_min_coarse_m_s,
-        v_max_coarse=v_max_coarse_m_s,
-        v_step_coarse=float(_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE),
+        vel_min=vel_min_m_s,
+        vel_max=vel_max_m_s,
+        vel_step=float(_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE),
         mask_interp="linear" if _BTSETTL_LINE_WINDOW_N1_MASK_CCF_PIXEL_INTERP_ORDER == 1 else "lanczos",
-        outlier_sigma=4.0,
+        rv_outlier_sigma=4.0,
         max_cores=6,
         save_preview=False,
         show_preview=False,
@@ -2452,7 +2442,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
             wave_2d[oi],
             mask_lines,
             v_center_m_s=input_rv_m_s,
-            zb=float(getattr(prim_rvccf, "ccf_zb", 0.0)),
+            zb=prim_rvccf.get_zb(rvccf_l2),
         )
         n_tbl = int(np.sum(ord_col == int(order)))
         assert n_tbl == n_exp, f"order={order}: RVCCF rows {n_tbl} vs expected chunks {n_exp}"
@@ -2472,7 +2462,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     assert abs(rv_ccfavg - input_rv_m_s) < _rvccfavg_tol_m_s, (
         "line-mask line-window aggregate RV vs injected: expect |bias| < "
         f"{_rvccfavg_tol_m_s:g} m/s (mask_ccf_pixel_interp_order={_pio}; "
-        f"narrow window_size_um={window_um_eff:g} µm; 3×RV_ERR floor for pio>1; "
+        f"chunk_width_vel={chunk_width_vel_eff}; 3×RV_ERR floor for pio>1; "
         f"RV_ERR={rv_agg_err:.2f} m/s) "
         f"(got RVCCFAVG={rv_ccfavg:.4f} m/s, injected={input_rv_m_s:.4f} m/s)"
     )
@@ -2486,13 +2476,12 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
             str(tmp_path),
             mask_path=mas_lte049,
             do_orders=orders,
-            window_size_um=window_um_eff,
+            chunk_width_vel=chunk_width_vel_eff,
             l2_model=out_rvccf,
-            window_line_by_line=True,
             ccf_input_velocity_m_s=float(input_rv_m_s),
-            v_min_coarse=v_min_coarse_m_s,
-            v_max_coarse=v_max_coarse_m_s,
-            v_step_coarse=float(_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE),
+            vel_min=vel_min_m_s,
+            vel_max=vel_max_m_s,
+            vel_step=float(_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE),
             mask_ccf_pixel_interp_order=int(_BTSETTL_LINE_WINDOW_N1_MASK_CCF_PIXEL_INTERP_ORDER),
             serialize_only=(
                 (
@@ -2523,7 +2512,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
         out_rvccf,
         tbl_rvccf,
         injected_rv_m_s=input_rv_m_s,
-        outlier_sigma=float(getattr(prim_rvccf, "outlier_sigma", 4.0)),
+        outlier_sigma=float(getattr(prim_rvccf, "rv_outlier_sigma", 4.0)),
         per_chunk_rows=True,
         report_title=(
             "test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel — "
@@ -2667,7 +2656,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
     orders = _bspec_btsettl_ccf_line_mask_order_ids()
     n_pix = _TEST_ECHELLE_N_PIX
     n_orders = len(orders)
-    window_um_eff = float(_BTSETTL_LINE_WINDOW_N1_WINDOW_UM)
+    chunk_width_vel_eff = "LBL"
     do_not_use = int(datamodels.DQ_FLAGS["DO_NOT_USE"])
     do_not_use_u = np.uint32(do_not_use)
     mask_lines = MaskLines.load(mas_lte049)
@@ -2731,18 +2720,17 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
         v_max_c = float(inj_m_s + v_coarse_half_m_s)
         out = StellarRVCCFPrimitive.call(
             rvccf_l2,
-            algorithm="ccf_line_mask",
+            algorithm="line_mask",
             mask_path=mas_lte049,
             do_fibers=["1"],
             do_orders=orders,
-            window_size_um=window_um_eff,
-            window_line_by_line=True,
+            chunk_width_vel=chunk_width_vel_eff,
             ccf_input_velocity=float(inj_m_s),
-            v_min_coarse=v_min_c,
-            v_max_coarse=v_max_c,
-            v_step_coarse=float(_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE),
+            vel_min=v_min_c,
+            vel_max=v_max_c,
+            vel_step=float(_BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE),
             mask_interp="linear" if _BTSETTL_LINE_WINDOW_N1_MASK_CCF_PIXEL_INTERP_ORDER == 1 else "lanczos",
-            outlier_sigma=4.0,
+            rv_outlier_sigma=4.0,
             max_cores=6,
             save_preview=False,
             show_preview=False,
@@ -2816,12 +2804,12 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
     tmp_path, lte049_btsettl_session_cache,
 ):
     """
-    Eleven ``ccf_line_mask`` runs on a synthetic BSPEC L2 stack: injected Doppler RV stepped by
+    Eleven ``line_mask`` runs on a synthetic BSPEC L2 stack: injected Doppler RV stepped by
     10 m/s from ``-110 km/s − 50 m/s`` to ``+50 m/s`` (same grid as the line-window scan).
 
     Unlike :func:`test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan`,
     this uses **current** :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` defaults for the
-    revised CCF path (wavelength ``window_size_um`` chunks, auto-center velocity scout, Gaussian
+    revised CCF path (``chunk_width_vel="order"`` chunks, auto-center velocity scout, Gaussian
     vertex ``n=31``, Lagrange order 3). Reads ``RVCCFAVG``, fits ``RV_rec ≈ RV_inj + β₀``, and
     writes a Matplotlib PNG under ``tmp_path``.
 
@@ -2892,12 +2880,12 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
         # Wide-window chunking (legacy mode); line-by-line is the primitive default.
         out = StellarRVCCFPrimitive.call(
             rvccf_l2,
-            algorithm="ccf_line_mask",
+            algorithm="line_mask",
             mask_path=mas_lte049,
             do_fibers=["1"],
             do_orders=orders,
-            window_line_by_line=False,
-            outlier_sigma=4.0,
+            chunk_width_vel="order",
+            rv_outlier_sigma=4.0,
             max_cores=6,
             save_preview=False,
             show_preview=False,
@@ -2983,7 +2971,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     """
     BT-Settl **lte049** + BSPEC echelle stack: same ``process_orders_rvs_numba_parallel`` phase and
     chunk-eligibility assertions as :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`,
-    then :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` with ``algorithm="ccf_stellar_template"``
+    then :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` with ``algorithm="template"``
     (rest-frame ``template_wavelength`` / ``template_flux`` from the session cache).
 
     Echelle order selection matches the line-mask test (``_bspec_btsettl_ccf_line_mask_order_ids``).
@@ -3040,7 +3028,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     bad_flux = ~np.isfinite(spec_2d) | (spec_2d <= 0.0)
     dq_2d[bad_flux] |= do_not_use_u
 
-    window_um_eff = float(WINDOW_UM)
+    chunk_width_vel_eff = CHUNK_WIDTH_VEL
     timing_rows.append(
         (
             "lte049: stack BSPEC 2-D model (interp Doppler-shifted BT-Settl per order)",
@@ -3050,7 +3038,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
         )
     )
 
-    ge20_flat = _bspec_btsettl_ge20_mask_flat(wave_2d, order_tasks, window_um_eff)
+    ge20_flat = _bspec_btsettl_ge20_mask_flat(wave_2d, order_tasks, chunk_width_vel_eff)
     nthr = resolve_numba_threads(6)
     t0 = time.perf_counter()
     all_rvs, all_rv_errs, all_wl, _n_chunks_per_order, _chunk_start = (
@@ -3062,7 +3050,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
             do_not_use,
             template_ln,
             flux_rest,
-            window_um_eff,
+            chunk_width_vel_eff,
             order_tasks,
             max_cores=6,
             return_ccf=False,
@@ -3074,7 +3062,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
         (
             f"lte049: process_orders_rvs_numba_parallel (numba_threads={nthr}, "
             f"ccf_v_step={_TEST_TEMPLATE_CCF_V_STEP_M_S} m/s, "
-            f"window_um={window_um_eff:.6f})",
+            f"chunk_width_vel={chunk_width_vel_eff})",
             parallel_wall,
             "process_orders_rvs_numba_parallel, _process_all_orders_ccf_numba (prange), "
             "process_all_orders_rvs_numba (_ccf_rv_from_ccf / fit_ccf_rv, serial)",
@@ -3120,15 +3108,15 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     t0 = time.perf_counter()
     out_tpl, prim_tpl = StellarRVCCFPrimitive.call(
         tpl_l2,
-        algorithm="ccf_stellar_template",
+        algorithm="template",
         template_wavelength=np.asarray(w_rest, dtype=np.float64),
         template_flux=np.asarray(flux_rest, dtype=np.float64),
         do_fibers=["1"],
         do_orders=orders,
-        window_size_um=window_um_eff,
-        v_step_coarse=float(_TEST_TEMPLATE_CCF_V_STEP_M_S),
+        chunk_width_vel=chunk_width_vel_eff,
+        vel_step=float(_TEST_TEMPLATE_CCF_V_STEP_M_S),
         ccf_input_velocity=None,
-        outlier_sigma=4.0,
+        rv_outlier_sigma=4.0,
         max_cores=6,
         save_preview=False,
         show_preview=False,
@@ -3138,7 +3126,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     )
     timing_rows.append(
         (
-            "RVCCF_HDU: StellarRVCCFPrimitive ccf_stellar_template → rvccf_fib1 schema check",
+            "RVCCF_HDU: StellarRVCCFPrimitive template → rvccf_fib1 schema check",
             time.perf_counter() - t0,
             "StellarRVCCFPrimitive.apply, _write_rv_tables, assemble_rvccf_fib_table",
             True,
@@ -3148,7 +3136,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     tbl_tpl = getattr(out_tpl, "rvccf_fib1", None)
     _assert_rvccf_table_matches_hdu_schema(tbl_tpl, label="rvccf_fib1")
     _print_rvccf_hdu_validation_report(tbl_tpl, label="rvccf_fib1")
-    assert tbl_tpl is not None and len(tbl_tpl) > 0, "expected non-empty rvccf_fib1 from ccf_stellar_template"
+    assert tbl_tpl is not None and len(tbl_tpl) > 0, "expected non-empty rvccf_fib1 from template"
     for i in range(len(tbl_tpl)):
         nv = int(tbl_tpl["N_VEL"][i])
         ccf = tbl_tpl["CCF"][i]
@@ -3167,7 +3155,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
     bench_orders = order_tasks[: min(3, len(order_tasks))]
     oi0 = bench_orders[0][0]
     span0 = float(np.ptp(wave_2d[oi0]))
-    bench_window_um = min(0.01, WINDOW_UM / 20.0, max(1e-6, span0 / 16.0))
+    bench_chunk_width_vel = C_KM_S * span0 / float(np.nanmean(wave_2d[oi0])) / 16.0
     oi_rows = [p[0] for p in bench_orders]
     wave_b = wave_2d[oi_rows]
     spec_b = spec_2d[oi_rows]
@@ -3188,7 +3176,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
             do_not_use,
             template_ln,
             flux_rest,
-            float(bench_window_um),
+            float(bench_chunk_width_vel),
             order_tasks_b,
             max_cores=req_cores,
             return_ccf=False,
@@ -3200,7 +3188,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
             (
                 f"lte049: template CCF benchmark process_orders_rvs_numba_parallel "
                 f"req_cores={req_cores} (effective={eff_threads[req_cores]}, "
-                f"n_chunks={bench_chunks[req_cores]}, window_um={bench_window_um:.4f})",
+                f"n_chunks={bench_chunks[req_cores]}, chunk_width_vel={bench_chunk_width_vel:.1f} km/s)",
                 bench_times[req_cores],
                 "process_orders_rvs_numba_parallel, _process_all_orders_ccf_numba (prange), "
                 "process_all_orders_rvs_numba",
@@ -3249,7 +3237,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
             _run_lte049_btsettl_template_previews(
                 str(tmp_path),
                 do_orders=orders,
-                window_size_um=window_um_eff,
+                chunk_width_vel=chunk_width_vel_eff,
                 l2_model=out_tpl,
                 template_wavelength_um=w_rest,
                 template_flux=flux_rest,
@@ -3268,5 +3256,5 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
         out_tpl,
         tbl_tpl,
         injected_rv_m_s=input_rv_m_s,
-        outlier_sigma=float(getattr(prim_tpl, "outlier_sigma", 4.0)),
+        outlier_sigma=float(getattr(prim_tpl, "rv_outlier_sigma", 4.0)),
     )

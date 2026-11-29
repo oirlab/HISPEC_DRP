@@ -112,11 +112,10 @@ def test_rv_per_chunks_line_mask_accepts_decreasing_wavelength():
     dq = np.zeros(n, dtype=bool)
     mask = MaskLines.from_delta_centers_um(np.array([lam0]), np.array([1.0]))
     kw = dict(
-        window_size_um=0.02,
+        chunk_width_vel="LBL",
         v_min_m_s=-20_000.0,
         v_max_m_s=20_000.0,
         v_step_m_s=100.0,
-        window_line_by_line=True,
         line_mask_line_chunk_v_center_m_s=0.0,
         min_good_pixels=9,
         max_cores=1,

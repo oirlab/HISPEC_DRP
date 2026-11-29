@@ -58,14 +58,14 @@ def pytest_addoption(parser):
         ),
     )
     parser.addoption(
-        "--bspec-window-um",
+        "--bspec-chunk-width-vel",
         action="store",
         default=None,
-        metavar="UM",
+        metavar="KM_S",
         help=(
             "BSPEC BT-Settl test_fit_ccf_tophat_style_btsettl_bspec_all_chunks_parallel: set "
-            "window_size_um in micron (sets HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM). Default 0.3 "
-            "when unset."
+            "chunk_width_vel in km/s or 'order' (sets HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL). "
+            "Default 'order' when unset."
         ),
     )
     parser.addoption(
@@ -76,7 +76,7 @@ def pytest_addoption(parser):
             "BSPEC BT-Settl test_fit_ccf_tophat_style_btsettl_bspec_all_chunks_parallel: skip strict "
             "template-CCF recovery, RVCCFAVG, and chunk-benchmark timing asserts "
             "(sets HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1). Use with non-default "
-            "--bspec-window-um or when you need previews despite loose RV agreement."
+            "--bspec-chunk-width-vel or when you need previews despite loose RV agreement."
         ),
     )
 
@@ -88,9 +88,9 @@ def pytest_configure(config):
     )
     if config.getoption("--bspec-all-orders", default=False):
         os.environ["HISPEC_DRP_BSPEC_BTSETTL_ORDER"] = "all"
-    w_um = config.getoption("--bspec-window-um", default=None)
-    if w_um is not None:
-        os.environ["HISPEC_DRP_BSPEC_BTSETTL_WINDOW_UM"] = str(w_um).strip()
+    chunk_width_vel = config.getoption("--bspec-chunk-width-vel", default=None)
+    if chunk_width_vel is not None:
+        os.environ["HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL"] = str(chunk_width_vel).strip()
     if config.getoption("--bspec-relax-parallel-asserts", default=False):
         os.environ["HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS"] = "1"
 

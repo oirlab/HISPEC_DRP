@@ -36,7 +36,7 @@ E2E_STAGE2_PRIMITIVES: dict[str, type] = dict(_stage2_pipeline.Stage2Pipeline.PR
 
 # Keys copied from class PARAMETERS into default ``primitives`` dicts for E2E.
 _E2E_PARAM_SKIP = frozenset({"output_dir", "output_file", "output_path", "suffix"})
-_STELLAR_RV_E2E_PARAM_SKIP = frozenset({"ccf_zb"})
+_STELLAR_RV_E2E_PARAM_SKIP = frozenset({"vel_bc"})
 
 
 def repository_root() -> Path:
@@ -1067,7 +1067,7 @@ def log_e2e_rv_performance_summary(
     if gaia_target is not None:
         log.info(
             "E2E Gaia target %s (source_id=%s): Gaia RV=%.3f km/s, reference BERV=%.3f km/s, "
-            "injected stellar RV=%.3f km/s (BERV via CCF ccf_zb only)",
+            "injected stellar RV=%.3f km/s (BERV via CCF vel_bc only)",
             gaia_target.target_meta.get("target_name"),
             gaia_target.source_id,
             gaia_target.gaia_rv_km_s,

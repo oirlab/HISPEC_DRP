@@ -101,7 +101,7 @@ class E2EConfig:
     template_filename: str | None = None
     stellar_rv_mask_path: str | None = None
     # Optional Stage-2 ``primitives`` overrides merged on top of defaults (e.g. stellar_rv
-    # ``v_step_coarse``). Nested dicts are shallow-merged per
+    # ``vel_step``). Nested dicts are shallow-merged per
     # primitive name.
     stage2_primitives: dict[str, Any] | None = None
     # Optional Stage-1 ``primitives`` overrides (e.g. ``spec_extract.method``).
@@ -639,7 +639,7 @@ def run_e2e_simulation(config: E2EConfig) -> E2EResult:
         target_meta["mjd_mid"] = float(exposure_mid_mjd)
         logger.info(
             "E2E Doppler: stellar RV=%.3f km/s (comparison metric), "
-            "topocentric template shift=%.3f km/s (Gaia RV - BERV); BERV removed in CCF via ccf_zb.",
+            "topocentric template shift=%.3f km/s (Gaia RV - BERV); BERV removed in CCF via vel_bc.",
             injected_rv_km_s,
             doppler_rv_km_s,
         )
@@ -2431,25 +2431,24 @@ def stellar_rv_kwargs_for_e2e_sim(
     Keyword arguments for :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` on E2E blaze L2.
 
     Uses :data:`~hispecdrp.utils.line_mask_utils.CCFOPT_SINGLE_LINE_STELLAR_RV_KW`
-    (line-by-line ccfopt defaults).  Set ``ccf_zb=0`` when ``barycentric_velocity_km_s=0``
-    and ``barycorr`` is skipped.
+    (line-by-line ccfopt defaults).  Sets ``vel_bc=0`` for ``barycentric_velocity_km_s=0``
+    with ``barycorr`` skipped.
     """
     from ..utils.line_mask_utils import CCFOPT_SINGLE_LINE_STELLAR_RV_KW
 
     kw = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
     inj_m_s = float(bulk_rv_km_s) * 1000.0
     pars: dict[str, Any] = {
-        "algorithm": "ccf_line_mask",
+        "algorithm": "line_mask",
         "mask_path": str(mask_path),
         "ccf_input_velocity": inj_m_s,
         "do_fibers": [str(int(f)) for f in fibers],
-        "window_line_by_line": True,
-        "window_size_um": float(kw["window_size_um"]),
+        "chunk_width_vel": kw["chunk_width_vel"],
         "v_half_window": float(kw["v_half_window_m_s"]),
-        "v_step_coarse": float(kw["v_step_m_s"]),
+        "vel_step": float(kw["v_step_m_s"]),
         "mask_interp": "linear" if int(kw["mask_ccf_pixel_interp_order"]) == 1 else "lanczos",
         "ccf_min_good_pixels": int(kw["ccf_min_good_pixels"]),
-        "ccf_zb": 0.0,
+        "vel_bc": 0.0,
         "save_preview": False,
         "show_preview": False,
     }
@@ -4406,13 +4405,12 @@ def calibrate_wavesol_from_injected_comb(
 
 
 HIGH_PRECISION_STELLAR_RV_ARGS: dict[str, Any] = {
-    "algorithm": "ccf_line_mask",
+    "algorithm": "line_mask",
     "mask_interp": "linear",
-    "window_line_by_line": True,
+    "chunk_width_vel": "LBL",
     "v_half_window": 500.0,
-    "v_step_coarse": 0.01,
-    "chunk_rv_prior_half_width_m_s": 3000.0,
-    "outlier_sigma": 4.0,
+    "vel_step": 0.01,
+    "rv_outlier_sigma": 4.0,
     "preview_write_png": False,
     "save_overlay_debug": False,
     "save_preview": False,

@@ -231,7 +231,7 @@ def resolve_e2e_gaia_target(
     observed RV ``Gaia RV - BERV + extra_rv_km_s`` (``barycorrpy``: ``v_bary =
     v_obs + BERV``) so extracted ``WAVE_FIB*`` matches real observations.
     **Comparison metric:** ``injected_rv_km_s`` is the Gaia catalog
-    ``radial_velocity`` only; BERV is applied in Stage 2 CCF via ``ccf_zb``, not in
+    ``radial_velocity`` only; BERV is applied in Stage 2 CCF via ``vel_bc``, not in
     the reported injected value. ``extra_rv_km_s`` shifts the simulated template
     Doppler only (not the injected comparison metric).
 
@@ -299,7 +299,7 @@ def resolve_e2e_gaia_target(
     )
 
     logger.info(
-        "E2E Gaia target %s: G=%.2f, Gaia RV=%.3f km/s, BERV=%.3f km/s (CCF ccf_zb only), "
+        "E2E Gaia target %s: G=%.2f, Gaia RV=%.3f km/s, BERV=%.3f km/s (CCF vel_bc only), "
         "extra RV=%.3f km/s, injected stellar RV=%.3f km/s, topo Doppler=%.3f km/s, mjd_mid=%.5f",
         meta["target_name"],
         _finite_float(star_data.get("phot_g_mean_mag"), float("nan")),

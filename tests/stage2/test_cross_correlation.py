@@ -1,5 +1,5 @@
 """
-Test stellar template CCF (``StellarRVCCFPrimitive`` / ``ccf_stellar_template``) with
+Test stellar template CCF (``StellarRVCCFPrimitive`` / ``template``) with
 ``debug_ccf=True`` for per-chunk diagnostics, and synthetic L2 spectra (BSPEC/RSPEC)
 that recover input RV within uncertainty.
 """
@@ -21,7 +21,7 @@ def _template_ccf_primitive(model, **kwargs) -> StellarRVCCFPrimitive:
     """``StellarRVCCFPrimitive`` configured for template cross-correlation."""
     return StellarRVCCFPrimitive.call(
         model,
-        algorithm="ccf_stellar_template",
+        algorithm="template",
         save_preview=False,
         **kwargs,
     )
@@ -262,7 +262,7 @@ def test_stellar_rv_primitive_debug_ccf_logs_per_chunk(capsys, template_path):
         template_path=template_path,
         do_fibers=["1"],
         debug_ccf=True,
-        window_size_um=0.5,
+        chunk_width_vel="order",
     )
     assert out is not None
 
@@ -283,7 +283,7 @@ def test_stellar_rv_primitive_debug_ccf_wavelength_vs_signal(capsys, template_pa
         template_path=template_path,
         do_fibers=["1"],
         debug_ccf=True,
-        window_size_um=0.3,
+        chunk_width_vel="order",
     )
 
     captured = capsys.readouterr()
@@ -349,7 +349,7 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk_synthetic(spectrograph):
         template_flux=template_flux,
         do_fibers=["1"],
         do_orders=orders,
-        window_size_um=0.3,
+        chunk_width_vel="order",
         debug_ccf=False,
     )
     assert result is not None
