@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import shutil
+from functools import lru_cache
 from pathlib import Path
 
 import astropy.units as u
+import h5py
 import numpy as np
 
 from .. import datamodels
@@ -29,6 +31,9 @@ __all__ = [
     "prepare_stage1_cals",
     "rate_map_to_l0",
     "extract_and_blaze_l2",
+    "template_ab_scale",
+    "aperture_enclosed_fraction",
+    "calibrate_extracted_to_template_flux",
     "recover_rv_from_rate_map",
     "recover_rv_from_ramp",
 ]
@@ -408,6 +413,212 @@ def _remove_run_dir(run_dir: str | Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+@lru_cache(maxsize=4)
+def _grating_blaze(spectrograph: str) -> tuple[float, float]:
+    """Blaze angle in degrees and groove spacing in mm, from the HDF header.
+
+    The painter stores grooves per mm and passes ``1 / (gpmm / mm)`` into the
+    sinc. The returned spacing is that length, in millimeters.
+    """
+    spectrograph = str(spectrograph).upper()
+    srm = SimulateRateMap()
+    model = srm.bspec_hdf_model if spectrograph == "BSPEC" else srm.rspec_hdf_model
+    path = srm.hdf_file_directory + model
+    with h5py.File(path, "r") as hdf:
+        spec = hdf["CCD_1"]["Spectrograph"]
+        blaze_deg = float(spec.attrs["blaze"])
+        gpmm = float(spec.attrs["gpmm"])
+    return blaze_deg, 1.0 / gpmm
+
+
+def _blaze_sinc(
+    wave_um: np.ndarray,
+    orders: np.ndarray,
+    *,
+    spectrograph: str,
+) -> np.ndarray:
+    """Echelle blaze used when the rate map was painted, one value per pixel."""
+    from .simulate_rate_map import _blaze_efficiency_sinc
+
+    blaze_deg, spacing_mm = _grating_blaze(spectrograph)
+    blaze_angle = abs(blaze_deg) * u.deg
+    groove_spacing = spacing_mm * u.mm
+    out = np.ones(wave_um.shape, dtype=np.float64)
+    for i, order in enumerate(np.asarray(orders).tolist()):
+        eff = _blaze_efficiency_sinc(
+            blaze_angle,
+            int(order),
+            groove_spacing,
+            np.asarray(wave_um[i], dtype=np.float64) * u.micron,
+        )
+        out[i] = np.asarray(getattr(eff, "value", eff), dtype=np.float64)
+    return out
+
+
+def template_ab_scale(
+    template: str,
+    *,
+    mag_ab: float = 3.05,
+    filter_band: str = "J",
+) -> float:
+    """Factor ``load_btsettl_spectrum`` applies to reach ``mag_ab``.
+
+    ``build_l2`` paints the file flux. The rate map paints that flux times
+    this constant. Dividing it out puts the extracted spectrum on the native
+    L2 flux scale.
+    """
+    path = get_spectrum_path(template, base_dir=templates_data_dir())
+    _wave, flux_file = load_btsettl_spectrum(path)
+    _wave_m, flux_mag = load_btsettl_spectrum(
+        path,
+        mag_ab=float(mag_ab),
+        filter_band=normalize_2mass_band(filter_band),
+    )
+    file_v = np.asarray(flux_file.value, dtype=np.float64)
+    mag_v = np.asarray(flux_mag.value, dtype=np.float64)
+    ok = np.isfinite(file_v) & np.isfinite(mag_v) & (np.abs(file_v) > 0.0)
+    if not np.any(ok):
+        raise RuntimeError(f"no finite template flux in {template}")
+    ratio = mag_v[ok] / file_v[ok]
+    return float(np.median(ratio))
+
+
+def aperture_enclosed_fraction(
+    wave_um: np.ndarray,
+    *,
+    fiber: int = 1,
+    spectrograph: str = "BSPEC",
+    extraction_aperture: float = 8.0,
+) -> np.ndarray:
+    """Fraction of each order's PSF that falls inside the box aperture.
+
+    One stamp per order, at the wavelength nearest that order's median
+    pixel. The profile is the stamp collapsed along the spectral axis.
+    The box sum is low by this factor; dividing it out restores the flux
+    that landed outside the aperture.
+    """
+    from .e2e_pipeline import _load_hdf_model_data, _order_list
+
+    spectrograph = str(spectrograph).upper()
+    _name, model = _load_hdf_model_data(spectrograph)
+    pixelsize = float(model.get("pixelsize", 1.0))
+    fiber_block = model[f"fiber_{int(fiber)}"]
+    half = float(extraction_aperture) / 2.0
+    wave_um = np.asarray(wave_um, dtype=np.float64)
+    orders = _order_list(spectrograph)
+    if len(orders) != wave_um.shape[0]:
+        raise ValueError(
+            f"{len(orders)} HDF orders for a wavelength grid with {wave_um.shape[0]} rows"
+        )
+    out = np.ones(len(orders), dtype=np.float64)
+    for i, order in enumerate(orders):
+        block = fiber_block[str(order)]
+        spacing = float(np.asarray(block["psf_data_spacing"]).ravel()[0])
+        oversample = pixelsize / spacing
+        waves = np.asarray(block["psf_wavelengths"], dtype=np.float64)
+        target = float(np.nanmedian(wave_um[i]))
+        stamp = np.asarray(block["psf_stamps"][int(np.argmin(np.abs(waves - target)))])
+        profile = np.sum(np.maximum(stamp, 0.0), axis=1)
+        total = float(profile.sum())
+        if not np.isfinite(total) or total <= 0.0 or not np.isfinite(oversample):
+            continue
+        center = 0.5 * (profile.size - 1)
+        position = (np.arange(profile.size) - center) / float(oversample)
+        out[i] = float(profile[np.abs(position) <= half].sum() / total)
+    return out
+
+
+def calibrate_extracted_to_template_flux(
+    model,
+    wave_um: np.ndarray,
+    *,
+    fiber: int = 1,
+    spectrograph: str = "BSPEC",
+    mag_scale: float = 1.0,
+    orders: np.ndarray | None = None,
+    extraction_aperture: float = 8.0,
+    throughput: np.ndarray | None = None,
+):
+    """Convert a box-extracted photon rate to the native L2 flux density.
+
+    The painter multiplies the magnitude-scaled template by the telescope
+    area, converts energy flux density to photons per micron, multiplies by
+    the echelle blaze, and bins by the sample width. The box sum of a pixel
+    is that photon rate times the fraction of the PSF inside the aperture.
+    Dividing by the blaze, the pixel width, the aperture throughput, the
+    area, and the photon-energy factor, then by ``mag_scale``, returns the
+    file flux density ``build_l2`` writes into ``SPEC``.
+
+    ``wave_um`` is the geometric wavelength of each extracted pixel, in
+    microns, in the same row and column order as ``SPEC``. The model's own
+    WAVE (the LFC solution) is left unchanged.
+    """
+    from ..datamodels import hispec_config
+
+    spectrograph = str(spectrograph).upper()
+    fiber = int(fiber)
+    spec = np.asarray(getattr(model, f"spec_fib{fiber}"), dtype=np.float64)
+    wave_um = np.asarray(wave_um, dtype=np.float64)
+    if wave_um.shape != spec.shape:
+        raise ValueError(
+            f"wavelength grid shape {wave_um.shape} != spectrum shape {spec.shape}"
+        )
+    if orders is None:
+        orders = np.asarray(hispec_config.HISPECConfig.get_order_list(spectrograph))
+    orders = np.asarray(orders)
+    if orders.shape[0] != spec.shape[0]:
+        raise ValueError(
+            f"{orders.shape[0]} orders for a spectrum with {spec.shape[0]} rows"
+        )
+
+    dlam_um = np.abs(np.gradient(wave_um, axis=1))
+    blaze = _blaze_sinc(wave_um, orders, spectrograph=spectrograph)
+    if throughput is None:
+        throughput = aperture_enclosed_fraction(
+            wave_um,
+            fiber=fiber,
+            spectrograph=spectrograph,
+            extraction_aperture=extraction_aperture,
+        )
+    throughput = np.asarray(throughput, dtype=np.float64).reshape(-1, 1)
+    denom = blaze * dlam_um * throughput
+    good = np.isfinite(spec) & np.isfinite(denom) & (denom > 0.0) & np.isfinite(wave_um)
+    photons = np.where(good, spec, np.nan)
+
+    wave_q = wave_um * u.micron
+    ph_density = (photons / denom) * (u.ph / u.s / u.micron)
+    energy = ph_density.to(
+        u.erg / u.s / u.AA,
+        equivalencies=u.spectral_density(wave_q),
+    )
+    area = np.pi * (SimulateRateMap().telescope_primary_diameter ** 2) / 4.0
+    flux_density = ((energy / area) / float(mag_scale)).to(
+        u.erg / u.s / u.cm**2 / u.AA
+    )
+    cal = np.asarray(flux_density.value, dtype=np.float64)
+    cal = np.where(good, cal, spec)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = np.ones(spec.shape, dtype=np.float64)
+        ok = good & (np.abs(spec) > 0.0) & np.isfinite(cal)
+        scale[ok] = cal[ok] / spec[ok]
+    setattr(model, f"spec_fib{fiber}", cal.astype(np.float32))
+    err_attr = f"spec_err_fib{fiber}"
+    err = getattr(model, err_attr, None)
+    if err is not None:
+        setattr(model, err_attr, (np.asarray(err, dtype=np.float64) * scale).astype(np.float32))
+    for stem in ("spec_var_poisson", "spec_var_rnoise"):
+        attr = f"{stem}_fib{fiber}"
+        var = getattr(model, attr, None)
+        if var is not None:
+            setattr(
+                model,
+                attr,
+                (np.asarray(var, dtype=np.float64) * scale**2).astype(np.float32),
+            )
+    return model
+
+
 def extract_and_blaze_l2(
     l0: datamodels.L0Model,
     *,
@@ -416,6 +627,7 @@ def extract_and_blaze_l2(
     extraction_aperture: float = 8.0,
     stage1_cals: dict | None = None,
     save_result: bool = True,
+    blaze_kwargs: dict | None = None,
 ) -> datamodels.L2Model:
     """Stage 1 box extract + sim WAVE, then blaze-correct to L2.
 
@@ -452,6 +664,7 @@ def extract_and_blaze_l2(
             do_fibers=do_fibers,
             fiberflat=stage1_cals["fiberflat"],
             save_result=bool(save_result),
+            **(blaze_kwargs or {}),
         )
 
 

@@ -1,10 +1,15 @@
 """Six ideal-spectrum RV paths: native L2, rate map, and UTR, each with two masks.
 
 The original mask is the packaged depth-weighted delta list. The ccfopt mask
-shifts those wavelengths by a smooth per-order function of the RV=0 line RVs.
-On the rate-map and UTR paths each kept line is also a tophat as wide as the
-LFC Gaussian LSF, so the mask profile matches the extracted line. Both extracted
-paths use the LFC wavelength solution from ``ProcessLFCPipeline`` and divide by
+is the native-L2 line-by-line list: each seed line is shifted by its own RV
+at inject = 0 until that line's CCF is at zero. The UTR path uses that same
+file. The rate-map path uses a separate list rezeroed the same way on the
+flux-calibrated rate-map spectrum at inject = 0. Both extracted paths use
+the LFC wavelength solution from
+``ProcessLFCPipeline``. That solution is derived once and attached to every
+rate-map and UTR spectrum. The rate-map fiber flat is unity. After the box
+sum, the rate-map spectrum is converted from photons per pixel back to the
+template flux density painted by ``build_l2``. The UTR path still divides by
 a fiber flat extracted with the same traces and aperture as the science image.
 The UTR ramp is closed: identity detector flat, zero dark, identity
 nonlinearity, and the Stage 0 steps that invert those maps.
@@ -23,9 +28,13 @@ from .ideal_spectrum_rv import (
     FIBERFLAT_IDENTITY,
     build_identity_fiberflat,
     build_template_rate_map,
+    aperture_enclosed_fraction,
+    calibrate_extracted_to_template_flux,
     extract_and_blaze_l2,
+    geometric_hdf_wavesol,
     prepare_stage1_cals,
     rate_map_to_l0,
+    template_ab_scale,
 )
 from .rv_step_diagnostics import (
     NO_LINE_REJECTION_SIGMA,
@@ -45,10 +54,10 @@ MASKS = {
     "original": "delta",
     "ccfopt": "ccfopt.delta",
 }
-# Per-order polynomial of the RV=0 line RVs. Degree 2 is a zero point, a
-# scale, and a small curvature. Lines that miss that curve by more than the
-# gate are blends and are left out of the mask.
-SMOOTH_POLY_DEG = 1
+# Per-order constant (degree 0) of the RV=0 line RVs. A slope fit to the
+# line-to-line scatter does not track a Doppler shift, so it is not used.
+# Lines that miss the constant by more than the gate are blends.
+SMOOTH_POLY_DEG = 0
 SMOOTH_CLIP_SIGMA = 4.0
 SMOOTH_RESIDUAL_GATE_M_S = 500.0
 SMOOTH_MATCH_HALF_M_S = 5000.0
@@ -94,15 +103,8 @@ def recover_l2_grid(
         dtype=np.float64,
     )
     out = Path(output_dir or "test_data/e2e_line_list_rv/l2_mask")
-    with quiet_pipeline_logging():
-        l2_0 = build_l2(
-            0.0,
-            spectrograph=SPECTROGRAPH,
-            template=TEMPLATE,
-            fiber=FIBER,
-            n_fine=N_FINE,
-        )
-    masks = _masks_for_path(l2_0, out)
+    masks = mask_paths()
+    masks["ccfopt"] = native_ccfopt_mask(out)
     rows = {name: [] for name in masks}
     for rv in grid:
         print(f"L2 {rv:.1f} km/s", flush=True)
@@ -268,8 +270,20 @@ def _smooth_model(
         return ("median", float(np.median(y)))
     med = float(np.median(y))
     keep = np.abs(y - med) <= SMOOTH_RESIDUAL_GATE_M_S
-    if int(keep.sum()) < SMOOTH_POLY_DEG + 2:
+    if int(keep.sum()) < max(SMOOTH_POLY_DEG + 2, 1):
         keep = np.ones(x.size, dtype=bool)
+    if SMOOTH_POLY_DEG == 0:
+        for _ in range(5):
+            med = float(np.median(y[keep]))
+            scale = float(np.std(y[keep] - med))
+            if not np.isfinite(scale) or scale <= 0.0:
+                break
+            updated = np.abs(y - med) <= SMOOTH_CLIP_SIGMA * max(scale, 1.0)
+            if int(updated.sum()) < 1 or np.array_equal(updated, keep):
+                keep = updated
+                break
+            keep = updated
+        return ("median", float(np.median(y[keep])))
     x0 = float(np.median(x[keep]))
     coef = None
     for _ in range(5):
@@ -549,27 +563,172 @@ def _smooth_ccfopt_mask(l2, output_dir: Path, lsf_model=None) -> str:
     return str(written)
 
 
-def _masks_for_path(l2, output_dir: Path, lsf_model=None) -> dict[str, str]:
-    """Original packaged list, plus the smooth ccfopt list measured on ``l2``."""
+def _line_by_line_ccfopt_mask(
+    l2,
+    output_dir: Path,
+    filename: str | None = None,
+) -> str:
+    """ccfopt list with each seed line shifted by its own RV at inject = 0.
+
+    ``build_ccfopt_line_mask_from_l2_line_by_line_rv`` sets
+    ``λ' = λ × (1 + RV/c)`` and iterates until every kept line's CCF is at the
+    injected velocity. The fiber average of those lines then passes through
+    zero at inject = 0.
+    """
+    from ..utils.line_mask_utils import build_ccfopt_line_mask_from_l2_line_by_line_rv
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    name = filename or f"{Path(TEMPLATE).stem}.line_by_line.ccfopt.delta.mas"
+    dest = output_dir / name
+    print("building line-by-line ccfopt on the RV=0 spectrum", flush=True)
+    path, entries = build_ccfopt_line_mask_from_l2_line_by_line_rv(
+        mask_paths()["original"],
+        l2,
+        fiber=FIBER,
+        output_path=str(dest),
+        masks_directory=str(output_dir),
+        outlier_sigma=float(NO_LINE_REJECTION_SIGMA),
+    )
+    print(f"line-by-line ccfopt: {len(entries)} lines -> {path}", flush=True)
+    return str(path)
+
+
+def native_ccfopt_mask(output_dir: str | Path | None = None) -> str:
+    """The native-L2 line-by-line ccfopt list, built once and reused.
+
+    UTR recovery uses this file. The rate-map path uses
+    :func:`rate_map_ccfopt_mask` instead.
+    """
+    out = Path(output_dir or "test_data/e2e_line_list_rv/l2_mask")
+    dest = out / f"{Path(TEMPLATE).stem}.line_by_line.ccfopt.delta.mas"
+    if dest.is_file():
+        print(f"using native L2 ccfopt mask {dest}", flush=True)
+        return str(dest)
+    with quiet_pipeline_logging():
+        l2_0 = build_l2(
+            0.0,
+            spectrograph=SPECTROGRAPH,
+            template=TEMPLATE,
+            fiber=FIBER,
+            n_fine=N_FINE,
+        )
+    return _line_by_line_ccfopt_mask(l2_0, out)
+
+
+def shared_masks() -> dict[str, str]:
+    """Packaged original list and the native-L2 ccfopt list."""
     masks = mask_paths()
-    print("building smooth ccfopt on the RV=0 spectrum", flush=True)
-    masks["ccfopt"] = _smooth_ccfopt_mask(l2, output_dir, lsf_model=lsf_model)
+    masks["ccfopt"] = native_ccfopt_mask()
     return masks
+
+
+def rate_map_ccfopt_mask(
+    output_dir: str | Path,
+    wavesol,
+) -> str:
+    """Line-by-line ccfopt list rezeroed on the rate-map spectrum at inject 0.
+
+    The spectrum is the flux-calibrated box sum from
+    :func:`recover_rate_map_grid`, with the pre-derived LFC wavelengths
+    attached. Each kept seed line is shifted until its own CCF on that
+    spectrum is at 0. The native L2 list is not modified.
+    """
+    from astropy.io import fits
+
+    from ..datamodels.hispec_config import HISPECConfig
+
+    parent = Path(output_dir)
+    parent.mkdir(parents=True, exist_ok=True)
+    filename = f"{Path(TEMPLATE).stem}.rate_map.line_by_line.ccfopt.delta.mas"
+    dest = parent / filename
+    if dest.is_file():
+        print(f"using rate-map ccfopt mask {dest}", flush=True)
+        return str(dest)
+
+    rate_path = parent / "rate_map_p0.0kms" / "rate_map.fits"
+    with quiet_pipeline_logging():
+        if rate_path.is_file():
+            print(f"loading RV=0 rate map {rate_path}", flush=True)
+            rate0 = np.asarray(fits.getdata(rate_path), dtype=np.float64)
+        else:
+            rate0 = build_template_rate_map(
+                0.0,
+                template=TEMPLATE,
+                fiber=FIBER,
+                spectrograph=SPECTROGRAPH,
+                output_dir=parent / "rate_map_p0.0kms",
+            )
+        stage1 = prepare_stage1_cals(
+            parent,
+            rate0,
+            spectrograph=SPECTROGRAPH,
+            fiber=FIBER,
+            extraction_aperture=EXTRACTION_APERTURE,
+            wavesol=wavesol,
+            fiberflat_mode=FIBERFLAT_IDENTITY,
+        )
+        mag_scale = template_ab_scale(TEMPLATE, mag_ab=3.05, filter_band="J")
+        deposit_wave = np.asarray(
+            getattr(geometric_hdf_wavesol(SPECTROGRAPH), f"wave_fib{FIBER}"),
+            dtype=np.float64,
+        )
+        throughput = aperture_enclosed_fraction(
+            deposit_wave,
+            fiber=FIBER,
+            spectrograph=SPECTROGRAPH,
+            extraction_aperture=EXTRACTION_APERTURE,
+        )
+        l2 = extract_and_blaze_l2(
+            rate_map_to_l0(rate0, spectrograph=SPECTROGRAPH),
+            output_dir=parent / "rate_map_p0.0kms",
+            fiber=FIBER,
+            extraction_aperture=EXTRACTION_APERTURE,
+            stage1_cals=stage1,
+            save_result=False,
+        )
+        l2 = calibrate_extracted_to_template_flux(
+            l2,
+            deposit_wave,
+            fiber=FIBER,
+            spectrograph=SPECTROGRAPH,
+            mag_scale=mag_scale,
+            extraction_aperture=EXTRACTION_APERTURE,
+            throughput=throughput,
+        )
+    HISPECConfig.sync_echelle_orders_for_spectrograph(l2, SPECTROGRAPH)
+    print(
+        f"rate-map RV=0 spectrum orders "
+        f"{l2.meta.order_start}-{l2.meta.order_end}",
+        flush=True,
+    )
+    return _line_by_line_ccfopt_mask(l2, parent, filename=filename)
 
 
 def recover_rate_map_grid(
     output_dir: str | Path,
     wavesol,
-    lsf_model=None,
     injected_km_s: np.ndarray | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
-    """Native rate map, simulated fiber flat, LFC WAVE, blaze, both line lists."""
+    """Native rate map, one pre-derived LFC WAVE, flux-calibrated box sum.
+
+    ``wavesol`` is the LFC solution derived before any stellar spectrum is
+    painted. The same model is attached to every injected RV. The fiber flat
+    is unity, so the blaze step does not rescale the photon rate. The box
+    sum is then converted to the template flux density ``build_l2`` writes:
+    divide by the echelle blaze, the pixel width, the PSF fraction inside
+    the aperture, and the photon-energy and telescope-area factors, and
+    remove the AB-magnitude scale used to paint the rate map. The ccfopt
+    list is the one rezeroed on the RV = 0 rate-map spectrum.
+    """
     grid = np.asarray(
         INJECTED_RV_KM_S if injected_km_s is None else injected_km_s,
         dtype=np.float64,
     )
     parent = Path(output_dir)
     parent.mkdir(parents=True, exist_ok=True)
+    masks = mask_paths()
+    masks["ccfopt"] = rate_map_ccfopt_mask(parent, wavesol)
     with quiet_pipeline_logging():
         rate0 = build_template_rate_map(
             0.0,
@@ -578,17 +737,32 @@ def recover_rate_map_grid(
             spectrograph=SPECTROGRAPH,
             output_dir=parent / "rate_map_p0.0kms",
         )
-        stage1 = _stage1_cals(parent, rate0, wavesol)
-        l2_0 = extract_and_blaze_l2(
-            rate_map_to_l0(rate0, spectrograph=SPECTROGRAPH),
-            output_dir=parent / "rate_map_p0.0kms",
+        stage1 = prepare_stage1_cals(
+            parent,
+            rate0,
+            spectrograph=SPECTROGRAPH,
             fiber=FIBER,
             extraction_aperture=EXTRACTION_APERTURE,
-            stage1_cals=stage1,
-            save_result=False,
+            wavesol=wavesol,
+            fiberflat_mode=FIBERFLAT_IDENTITY,
         )
-    masks = _masks_for_path(l2_0, parent / "ccfopt_mask", lsf_model=lsf_model)
     rows = {name: [] for name in masks}
+    mag_scale = template_ab_scale(TEMPLATE, mag_ab=3.05, filter_band="J")
+    deposit_wave = np.asarray(
+        getattr(geometric_hdf_wavesol(SPECTROGRAPH), f"wave_fib{FIBER}"),
+        dtype=np.float64,
+    )
+    throughput = aperture_enclosed_fraction(
+        deposit_wave,
+        fiber=FIBER,
+        spectrograph=SPECTROGRAPH,
+        extraction_aperture=EXTRACTION_APERTURE,
+    )
+    print(
+        f"template AB scale {mag_scale:.6e}; "
+        f"aperture throughput median {np.median(throughput):.6f}",
+        flush=True,
+    )
     for rv in grid:
         print(f"rate map {rv:.1f} km/s", flush=True)
         run_dir = parent / f"rate_map_{float(rv):+.1f}kms".replace("+", "p").replace("-", "m")
@@ -609,6 +783,15 @@ def recover_rate_map_grid(
                 stage1_cals=stage1,
                 save_result=False,
             )
+            l2 = calibrate_extracted_to_template_flux(
+                l2,
+                deposit_wave,
+                fiber=FIBER,
+                spectrograph=SPECTROGRAPH,
+                mag_scale=mag_scale,
+                extraction_aperture=EXTRACTION_APERTURE,
+                throughput=throughput,
+            )
             both = _recover_both(l2, float(rv), masks)
         for name, rec in both.items():
             rows[name].append(rec)
@@ -620,7 +803,6 @@ def recover_rate_map_grid(
 def recover_utr_grid(
     output_dir: str | Path,
     wavesol,
-    lsf_model=None,
     injected_km_s: np.ndarray | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Closed noiseless UTR through Stages 0-2, then both line lists.
@@ -689,19 +871,11 @@ def recover_utr_grid(
     zero_dir = parent / "ramp_p0.0kms"
     try:
         with quiet_pipeline_logging():
-            rate0, l0_0 = _one_ramp(0.0, zero_dir)
+            rate0, _l0_0 = _one_ramp(0.0, zero_dir)
             stage1 = _stage1_cals(parent, rate0, wavesol)
-            l2_0 = extract_and_blaze_l2(
-                l0_0,
-                output_dir=zero_dir,
-                fiber=FIBER,
-                extraction_aperture=EXTRACTION_APERTURE,
-                stage1_cals=stage1,
-                save_result=False,
-            )
     finally:
         _remove_run_dir(zero_dir)
-    masks = _masks_for_path(l2_0, parent / "ccfopt_mask", lsf_model=lsf_model)
+    masks = shared_masks()
     rows = {name: [] for name in masks}
     for rv in grid:
         print(f"UTR {rv:.1f} km/s", flush=True)
@@ -764,28 +938,27 @@ def plot_two_masks(
 
     fig, ax = plt.subplots(figsize=(6.8, 4.8))
     ax.axhline(0.0, color="k", ls="--", lw=1)
-    peak = 0.0
-    for name in ("original", "ccfopt"):
-        bias_cm = (results[name]["recovered_m_s"] - results[name]["injected_m_s"]) * 100.0
-        peak = max(peak, float(np.max(np.abs(bias_cm))))
-    use_m_s = peak > 500.0
-    scale = 0.01 if use_m_s else 1.0
-    unit = "m/s" if use_m_s else "cm/s"
+    unit = "cm/s"
     for name, color in (("original", "C0"), ("ccfopt", "C1")):
         series = results[name]
         inj_km = series["injected_m_s"] / 1000.0
         bias_cm = (series["recovered_m_s"] - series["injected_m_s"]) * 100.0
         stats = series_stats(series)
-        mean = stats["mean_bias_cm_s"] * scale
-        std = stats["std_delta_cm_s"] * scale
+        mean = stats["mean_bias_cm_s"]
+        std = stats["std_delta_cm_s"]
+        at0 = bias_cm[int(np.where(np.isclose(inj_km, 0.0))[0][0])]
         ax.plot(
             inj_km,
-            bias_cm * scale,
+            bias_cm,
             "o-",
             ms=5,
             lw=1.2,
             color=color,
-            label=f"{name}: mean {mean:.2f} {unit}, std Delta {std:.2f} {unit}",
+            label=(
+                f"{name}: $\\mu$ = {mean:.2f} {unit}, "
+                f"$\\sigma$ = {std:.2f} {unit}, "
+                f"at 0 km/s {at0:.2f} {unit}"
+            ),
         )
     ax.set_xlabel("Injected RV (km/s)")
     ax.set_ylabel(f"Recovered - injected ({unit})")
