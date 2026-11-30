@@ -1,11 +1,11 @@
 """Six ideal-spectrum RV paths: native L2, rate map, and UTR, each with two masks.
 
-The original mask is the packaged depth-weighted delta list. The ccfopt mask
-is the native-L2 line-by-line list: each seed line is shifted by its own RV
-at inject = 0 until that line's CCF is at zero. The UTR path uses that same
-file. The rate-map path uses a separate list rezeroed the same way on the
-flux-calibrated rate-map spectrum at inject = 0. Both extracted paths use
-the LFC wavelength solution from
+The original mask is the packaged depth-weighted delta list. Each path has
+its own ccfopt list: each seed line is shifted by its own RV at inject = 0
+until that line's CCF is at zero. The native L2 list is measured on
+``build_l2``. The rate-map list is measured on the flux-calibrated box sum.
+The UTR list is measured on the Stage 0-2 spectrum of the noiseless ramp.
+Both extracted paths use the LFC wavelength solution from
 ``ProcessLFCPipeline``. That solution is derived once and attached to every
 rate-map and UTR spectrum. The rate-map fiber flat is unity. After the box
 sum, the rate-map spectrum is converted from photons per pixel back to the
@@ -50,6 +50,10 @@ N_FINE = 512
 INJECTED_RV_KM_S = np.linspace(-20.0, 20.0, 41)
 EXTRACTION_APERTURE = 8.0
 N_READS = 10
+# The noiseless ramp is float, not uint16. The default saturation reference
+# is still the 16-bit full well, and this spectrum crosses it on the second
+# read. 2^24 counts sits above the peak of the ramp and is exact in float32.
+UTR_SATURATION_DN = float(2**24)
 MASKS = {
     "original": "delta",
     "ccfopt": "ccfopt.delta",
@@ -597,8 +601,8 @@ def _line_by_line_ccfopt_mask(
 def native_ccfopt_mask(output_dir: str | Path | None = None) -> str:
     """The native-L2 line-by-line ccfopt list, built once and reused.
 
-    UTR recovery uses this file. The rate-map path uses
-    :func:`rate_map_ccfopt_mask` instead.
+    The rate-map and UTR paths use :func:`rate_map_ccfopt_mask` and
+    :func:`utr_ccfopt_mask` instead.
     """
     out = Path(output_dir or "test_data/e2e_line_list_rv/l2_mask")
     dest = out / f"{Path(TEMPLATE).stem}.line_by_line.ccfopt.delta.mas"
@@ -700,6 +704,35 @@ def rate_map_ccfopt_mask(
     print(
         f"rate-map RV=0 spectrum orders "
         f"{l2.meta.order_start}-{l2.meta.order_end}",
+        flush=True,
+    )
+    return _line_by_line_ccfopt_mask(l2, parent, filename=filename)
+
+
+def utr_ccfopt_mask(output_dir: str | Path, l2=None) -> str:
+    """Line-by-line ccfopt list rezeroed on the UTR spectrum at inject 0.
+
+    The spectrum is the Stage 0-2 product of the noiseless ramp at inject 0,
+    blaze-corrected with the extracted blackbody fiber flat. Each kept seed
+    line is shifted until its own CCF on that spectrum is at 0. The native
+    L2 list is not modified. Pass ``l2`` when the file does not exist yet.
+    """
+    from ..datamodels.hispec_config import HISPECConfig
+
+    parent = Path(output_dir)
+    parent.mkdir(parents=True, exist_ok=True)
+    filename = f"{Path(TEMPLATE).stem}.utr.line_by_line.ccfopt.delta.mas"
+    dest = parent / filename
+    if dest.is_file():
+        print(f"using UTR ccfopt mask {dest}", flush=True)
+        return str(dest)
+    if l2 is None:
+        raise FileNotFoundError(
+            f"UTR ccfopt mask {dest} does not exist and no RV=0 spectrum was given"
+        )
+    HISPECConfig.sync_echelle_orders_for_spectrograph(l2, SPECTROGRAPH)
+    print(
+        f"UTR RV=0 spectrum orders {l2.meta.order_start}-{l2.meta.order_end}",
         flush=True,
     )
     return _line_by_line_ccfopt_mask(l2, parent, filename=filename)
@@ -808,8 +841,12 @@ def recover_utr_grid(
     """Closed noiseless UTR through Stages 0-2, then both line lists.
 
     The ramp uses one identity detector flat, zero dark, and an identity
-    nonlinearity for every injected RV. Stage 0 applies the matching
-    flat, dark, gain, and nonlinearity steps.
+    nonlinearity for every injected RV. It is stored as float. The
+    saturation threshold is :data:`UTR_SATURATION_DN`, above the 16-bit
+    full well, so the PSF cores stay in the slope fit. The nonlinearity
+    correction is left off: its reference ceiling is that same full well,
+    and the forward ramp is already linear. The ccfopt list is the one
+    rezeroed on the RV = 0 spectrum after the blackbody blaze correction.
     """
     from .e2e_support import IDENTITY_UTR_FORWARD_NONLIN_POLY
     from .ideal_spectrum_rv import _remove_run_dir
@@ -829,7 +866,7 @@ def recover_utr_grid(
     shared: dict = {"cals": None}
     stage0 = get_default_stage0_primitives(
         run_bias_sub=False,
-        run_nonlin_corr=True,
+        run_nonlin_corr=False,
         run_jump_detec=False,
     )
 
@@ -850,13 +887,16 @@ def recover_utr_grid(
             save_ramp=False,
             extraction_aperture=float(EXTRACTION_APERTURE),
             # Identity forward model. kTC and read noise are zero so the
-            # slope fit sees the painted rate. The same calibration models
-            # are reused for every trial.
+            # slope fit sees the painted rate. The ramp stays in float;
+            # the saturation reference is raised with it so cores that
+            # pass 65535 counts are still fit. The same calibration
+            # models are reused for every trial.
             nonlin_coeffs=np.asarray(IDENTITY_UTR_FORWARD_NONLIN_POLY, dtype=np.float64),
             detflat_scale=0.0,
             dark_current=0.0,
             read_noise=0.0,
             kTC_noise=0.0,
+            saturation_dn=UTR_SATURATION_DN,
             convert_to_uint16=False,
             clip_ramps=False,
         )
@@ -868,14 +908,31 @@ def recover_utr_grid(
         l0 = run_stage0_simulation(_ramp, cals, str(run_dir), primitives=stage0)
         return np.asarray(rate), l0
 
+    mask_name = f"{Path(TEMPLATE).stem}.utr.line_by_line.ccfopt.delta.mas"
+    mask_missing = not (parent / mask_name).is_file()
     zero_dir = parent / "ramp_p0.0kms"
+    l2_0 = None
     try:
         with quiet_pipeline_logging():
-            rate0, _l0_0 = _one_ramp(0.0, zero_dir)
+            rate0, l0_0 = _one_ramp(0.0, zero_dir)
             stage1 = _stage1_cals(parent, rate0, wavesol)
+            if mask_missing:
+                print(
+                    "extracting UTR RV=0 spectrum for the ccfopt mask",
+                    flush=True,
+                )
+                l2_0 = extract_and_blaze_l2(
+                    l0_0,
+                    output_dir=zero_dir,
+                    fiber=FIBER,
+                    extraction_aperture=EXTRACTION_APERTURE,
+                    stage1_cals=stage1,
+                    save_result=False,
+                )
     finally:
         _remove_run_dir(zero_dir)
-    masks = shared_masks()
+    masks = mask_paths()
+    masks["ccfopt"] = utr_ccfopt_mask(parent, l2_0)
     rows = {name: [] for name in masks}
     for rv in grid:
         print(f"UTR {rv:.1f} km/s", flush=True)
