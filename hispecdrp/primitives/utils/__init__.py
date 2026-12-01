@@ -14,9 +14,9 @@ function states otherwise.
 ``CCFFitConfig``
     Gaussian CCF fit configuration.
 
-``MaskLines``, ``MaskLineStyle`` (from :mod:`hispecdrp.utils.line_mask_utils`)
-    Tabulated line-mask container (**delta** / **tophat** geometry) and style literal.
-    Use :meth:`~MaskLines.load` for disk masks (``.mas`` or two-column text).
+``LineMask`` (from :mod:`hispecdrp.primitives.utils.line_masks`)
+    Line mask: line centers in microns and weights. Use :meth:`~LineMask.load` for
+    ``.mask.fits`` files.
 
 ``fit_ccf_rv``, ``dv_per_pixel_m_s``, ``continuum_normalize``
     Gaussian fit to a CCF, rough per-pixel Δv, optional continuum division before CCF.
@@ -28,13 +28,11 @@ function states otherwise.
     Median/MAD outlier mask and inverse-variance weighted mean on chunk RVs
     (implemented in :mod:`hispecdrp.primitives.stellar_rv.rv_combine_utils`).
 
-``resolve_mask_path``, ``restrict_mask_to_chunk``, ``stellar_rv_ccf_mask_lines``, ``pixel_edges_from_wavelength``
-    Packaged-mask resolution, chunk restriction, StellarRV line-mask inputs, pixel edges (from :mod:`hispecdrp.utils.line_mask_utils`).
+``restrict_mask_to_chunk``, ``pixel_edges_from_wavelength``
+    Chunk restriction and pixel edges (from :mod:`hispecdrp.utils.line_mask_utils`).
 
 ``DEFAULT_PACKAGED_LINE_MASK_BASENAME``, ``packaged_default_line_mask_path``
-    Packaged default **delta** line mask for ``mask_path=None`` (see ``hispecdrp/data/masks/``).
-    Optional ``*.tophat.mas`` segment masks are produced by ``regenerate_template_masks.py`` only;
-    they are not part of the default RV API.
+    The packaged lte049 BT-Settl line mask (see ``hispecdrp/data/ccf_masks/``).
 
 ``run_ccf_line_mask_for_fiber``, ``build_ccf_preview_dict``, ``doppler_paint_lanczos``
     Line-mask CCF driver for one fiber (``StellarRVCCFPrimitive(algorithm="line_mask")``),
@@ -46,13 +44,9 @@ See :mod:`hispecdrp.primitives.utils.ccf` for full docstrings and references.
 
 from hispecdrp.utils.line_mask_utils import (
     DEFAULT_PACKAGED_LINE_MASK_BASENAME,
-    MaskLineStyle,
-    MaskLines,
     packaged_default_line_mask_path,
     pixel_edges_from_wavelength,
-    resolve_mask_path,
     restrict_mask_to_chunk,
-    stellar_rv_ccf_mask_lines,
 )
 
 from .ccf import (
@@ -70,6 +64,7 @@ from .ccf import (
     run_ccf_line_mask_for_fiber,
     rv_per_chunks,
 )
+from .line_masks import LineMask
 from .lanczos import (
     doppler_paint_lagrange,
     doppler_paint_lanczos,
@@ -85,8 +80,7 @@ __all__ = [
     "CCFBisectorConfig",
     "CCFFitConfig",
     "DEFAULT_PACKAGED_LINE_MASK_BASENAME",
-    "MaskLineStyle",
-    "MaskLines",
+    "LineMask",
     "combine_rvs_median_mad",
     "continuum_normalize",
     "doppler_paint_lanczos",
@@ -103,9 +97,7 @@ __all__ = [
     "pixel_edges_from_wavelength",
     "process_one_order_rvs",
     "process_orders_rvs_numba_parallel",
-    "resolve_mask_path",
     "restrict_mask_to_chunk",
-    "stellar_rv_ccf_mask_lines",
     "run_ccf_line_mask_for_fiber",
     "rv_per_chunks",
     "weighted_mean_rv",

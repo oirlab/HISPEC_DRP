@@ -1,25 +1,24 @@
-"""Line-mask utilities (mask I/O, MaskLines container, template-built masks).
+"""Line-mask utilities (packaged mask paths, chunk restriction, BT-Settl template-built masks).
 
-The canonical overview of mask formats and generation lives in the documentation:
-``docs/source/algorithms/line_mask.rst``.
+Line masks are :class:`~hispecdrp.primitives.utils.line_masks.LineMask` objects, saved as
+``.mask.fits`` files. The canonical overview of mask formats and generation lives in the
+documentation: ``docs/source/algorithms/line_mask.rst``.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
-from astropy import units as u
 from scipy.ndimage import maximum_filter1d
 from scipy.signal import argrelextrema
 
 from hispecdrp.utils.physical_constants import C_M_S
+from hispecdrp.primitives.utils.line_masks import LineMask
 from hispecdrp.primitives.utils.spectral_utils import doppler_shift_wave
 from hispecdrp.utils.spectral_template_utils import load_template_from_path
 
@@ -28,13 +27,6 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "DEFAULT_WIDTH_CALIBRATION_K2_ALL",
     "MASK_LINE_HALF_WIDTH_SLOPE_NM_PER_NM",
-    "MASK_STYLE_DELTA",
-    "MASK_STYLE_TOPHAT",
-    "MASK_STYLE_KPF",
-    "LINE_MASK_META_PREFIX",
-    "MaskLineStyle",
-    "MaskLines",
-    "masklines_wavelength_unit_meta",
     "package_data_masks_dir",
     "OPTIMAL_TEMPLATE_MASK_BUILD_KW",
     "RELAXED_TEMPLATE_MASK_BUILD_KW",
@@ -43,7 +35,6 @@ __all__ = [
     "IDEAL_SPECTRUM_STELLAR_RV_KW",
     "apply_ccfopt_defaults_for_line_by_line",
     "E2ERV_MASK_BUILD_KW",
-    "LineMaskEntry",
     "build_line_mask_from_template",
     "build_ccfopt_line_mask_from_template_and_seed",
     "build_ccfopt_line_mask_from_rvccf_table",
@@ -58,35 +49,14 @@ __all__ = [
     "packaged_default_line_mask_path",
     "paired_line_mask_path_for_template",
     "pixel_edges_from_wavelength",
-    "resolve_mask_path",
     "restrict_mask_to_chunk",
-    "stellar_rv_ccf_mask_lines",
     "load_atmospheric_transmission_um",
     "mean_transmission_over_velocity_interval_um",
-    "parse_mask_generation_meta_line",
-    "read_mask_generation_meta",
 ]
-
-# Prefix for a single-line JSON blob of generation parameters (after ``# ``).
-LINE_MASK_META_PREFIX = "# HISPEC_DRP_MASK_META "
-
-# Values for ``mask_style`` in :func:`read_mask_generation_meta` / written ``.mas`` JSON.
-MASK_STYLE_DELTA: str = "delta"
-MASK_STYLE_TOPHAT: str = "tophat"
-# Deprecated alias for :data:`MASK_STYLE_TOPHAT` (legacy on-disk value ``"kpf"``).
-MASK_STYLE_KPF: str = MASK_STYLE_TOPHAT
-
-
-def _normalize_mask_style(raw: str) -> str:
-    """Map legacy ``kpf`` mask_style labels to canonical ``tophat``."""
-    style = str(raw).strip().lower()
-    if style == "kpf":
-        return MASK_STYLE_TOPHAT
-    return style
 
 # Half-width (nm) vs line-center vacuum wavelength (nm): half_width ≈ slope * λ_nm + intercept.
 # Coefficients from a least-squares fit to bundled ``K2_all.mas`` (2797 segments); intercept
-# is numerically ~0 because mask segments are an almost fixed Δln λ (see data/masks/README.md).
+# is numerically ~0 because mask segments are an almost fixed Δln λ (see data/ccf_masks/README.md).
 DEFAULT_WIDTH_CALIBRATION_K2_ALL: tuple[float, float] = (
     7.033348083502036e-06,
     0.0,
@@ -142,7 +112,7 @@ CCFOPT_MASK_BUILD_KW: dict[str, Any] = {
 #
 # Line-by-line CCF (not order-window ensembles): each mask line is a rest-frame
 # λ calibrated once at injected RV=0 so that line's CCF → 0. The packaged
-# ``*.ccfopt.delta.mas`` is then static across bulk RV; only ``ccf_input_velocity``
+# ``*.ccfopt.mask.fits`` is then static across bulk RV; only ``ccf_input_velocity``
 # moves at runtime. Velocity grid (``v_half_window_m_s``, ``v_step_m_s``) is shared
 # with the ideal-spectrum RV recovery and build-ccfopt-mask simulation examples.
 CCFOPT_MAX_ABS_RV_M_S = 500.0
@@ -203,54 +173,24 @@ _DEFAULT_ATMOSPHERE_REL = os.path.join(
 )
 
 
-def parse_mask_generation_meta_line(line: str) -> dict | None:
-    """
-    If ``line`` starts with :data:`LINE_MASK_META_PREFIX`, return the parsed JSON object.
-
-    The remainder of the line after the prefix must be a single JSON object.
-    """
-    s = line.strip()
-    if not s.startswith(LINE_MASK_META_PREFIX):
-        return None
-    payload = s[len(LINE_MASK_META_PREFIX) :].strip()
-    try:
-        obj = json.loads(payload)
-    except json.JSONDecodeError:
-        return None
-    return obj if isinstance(obj, dict) else None
-
-
-def read_mask_generation_meta(path: str) -> dict | None:
-    """Scan the start of a ``.mas`` file for :func:`parse_mask_generation_meta_line`."""
-    with open(path, encoding="utf-8") as f:
-        for _ in range(200):
-            line = f.readline()
-            if not line:
-                break
-            meta = parse_mask_generation_meta_line(line)
-            if meta is not None:
-                return meta
-    return None
-
-
 def package_data_masks_dir() -> Path:
-    """Absolute path to ``hispecdrp/data/masks``."""
-    return Path(__file__).resolve().parents[1] / "data" / "masks"
+    """Returns the absolute path of ``hispecdrp/data/ccf_masks``."""
+    return Path(__file__).resolve().parents[1] / "data" / "ccf_masks"
 
 
-#: Packaged default **delta** line mask basename under :func:`package_data_masks_dir`.
+#: Packaged default line mask basename under :func:`package_data_masks_dir`.
 #: Prefer the e2e-validated mask used to bake ``HB.sim_hdf_wavesol.line_zp.fits``.
 DEFAULT_PACKAGED_LINE_MASK_BASENAME: str = (
-    "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.ccfopt.delta.mas"
+    "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.ccfopt.mask.fits"
 )
-#: Fallback when the CCF-opt product is absent (older checkouts / seed delta).
+#: Fallback when the CCF-opt product is absent (older checkouts / seed mask).
 _DEFAULT_PACKAGED_LINE_MASK_FALLBACK: str = (
-    "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.delta.mas"
+    "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.mask.fits"
 )
 
 
 def packaged_default_line_mask_path() -> str:
-    """Absolute path to the packaged default **delta** mask (same as ``resolve_mask_path(None)``)."""
+    """Returns the absolute path of the packaged lte049 BT-Settl ccfopt line mask, or of the plain lte049 mask when the ccfopt one is missing."""
     masks_dir = package_data_masks_dir()
     preferred = masks_dir / DEFAULT_PACKAGED_LINE_MASK_BASENAME
     if preferred.is_file():
@@ -262,486 +202,30 @@ def packaged_default_line_mask_path() -> str:
 def paired_line_mask_path_for_template(
     template_filename: str,
     *,
-    mask_style: str = MASK_STYLE_DELTA,
+    variant: str | None = None,
     masks_directory: Path | str | None = None,
 ) -> str:
     """
-    Resolve the packaged line mask paired with a template basename or path.
+    Returns the path of the packaged line mask paired with a template basename or path.
 
-    For template ``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5``, returns
-    ``.../lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.delta.mas`` when ``mask_style`` is
-    ``delta``.
+    For template ``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5``, the path is
+    ``.../lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.mask.fits`` when ``variant`` is ``None``, and
+    ``.../lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.ccfopt.mask.fits`` when ``variant`` is
+    ``"ccfopt"``.
     """
     stem = Path(template_filename).stem
     masks_dir = (
         Path(masks_directory) if masks_directory is not None else package_data_masks_dir()
     )
-    suffix = _normalize_mask_style(mask_style)
-    path = masks_dir / f"{stem}.{suffix}.mas"
+    if variant is None:
+        path = masks_dir / f"{stem}.mask.fits"
+    else:
+        path = masks_dir / f"{stem}.{variant}.mask.fits"
     if not path.is_file():
         raise FileNotFoundError(
             f"Paired line mask not found for template {template_filename!r}: {path}"
         )
     return str(path.resolve())
-
-
-def resolve_mask_path(mask_path: str | None) -> str:
-    """
-    Resolve ``mask_path`` to an absolute filesystem path, or the packaged default when ``None``.
-
-    Raises
-    ------
-    FileNotFoundError
-        If ``mask_path`` is ``None`` and the default mask file is missing.
-    """
-    if mask_path:
-        p = Path(mask_path).expanduser()
-        return str(p if p.is_absolute() else (Path.cwd() / p).resolve())
-    default_file = Path(packaged_default_line_mask_path())
-    if not default_file.is_file():
-        raise FileNotFoundError(
-            f"Default mask not found: {default_file}. "
-            "Pass StellarRVCCFPrimitive(mask_path=...) to use a custom mask."
-        )
-    return str(default_file)
-
-
-def masklines_wavelength_unit_meta(unit: u.UnitBase) -> dict[str, str]:
-    """Serializable Astropy/FITS unit strings for :attr:`MaskLines.metadata` wavelength keys."""
-    return {
-        "astropy_unit_string": unit.to_string(),
-        "fits_unit_string": unit.to_string("fits"),
-    }
-
-
-MaskLineStyle = Literal["delta", "tophat"]
-
-
-def _assert_mas_mask_style_matches_columns(
-    mask_file: str, ncols: int, meta: dict | None
-) -> None:
-    """
-    If ``.mas`` header JSON (``# HISPEC_DRP_MASK_META``) includes ``mask_style``, require
-    that it matches the numeric layout: ``delta`` → 2 columns (vacuum nm, weight);
-    ``tophat`` → ≥3 columns (start_nm, end_nm, weight, …). Legacy ``mask_style='kpf'``
-    is treated as ``tophat``.
-    """
-    if not meta:
-        return
-    raw = meta.get("mask_style")
-    if raw is None:
-        return
-    if not isinstance(raw, str):
-        raise ValueError(
-            f"mask_style in mask metadata ({mask_file!r}) must be a string, "
-            f"got {type(raw).__name__!r}"
-        )
-    style = _normalize_mask_style(raw)
-    if style in ("", "none", "null"):
-        return
-    if style == "delta":
-        if ncols != 2:
-            raise ValueError(
-                f"Mask metadata declares mask_style='delta' (wavelength_nm, weight) but "
-                f"{mask_file!r} has {ncols} numeric column(s); expected 2."
-            )
-        return
-    if style == MASK_STYLE_TOPHAT:
-        if ncols < 3:
-            raise ValueError(
-                f"Mask metadata declares mask_style='tophat' (start_nm, end_nm, weight) but "
-                f"{mask_file!r} has {ncols} numeric column(s); expected ≥3."
-            )
-        return
-    raise ValueError(
-        f"Unknown mask_style {raw!r} in mask metadata for {mask_file!r} "
-        "(expected 'delta' or 'tophat')"
-    )
-
-
-def _infer_wavelength_disk_to_um(values: np.ndarray) -> np.ndarray:
-    """
-    Infer wavelength column scale for legacy two-column text masks: median of positive finite
-    values → Å (>1e3) /1e4, nm (>10) /1e3, else assume µm. Not used for ``.mas`` (vacuum nm).
-    """
-    v = np.asarray(values, dtype=np.float64)
-    finite = np.isfinite(v) & (v > 0)
-    if not np.any(finite):
-        return v
-    med = float(np.nanmedian(v[finite]))
-    if med > 1e3:
-        return v / 1e4
-    if med > 10:
-        return v / 1e3
-    return v
-
-
-@dataclass(eq=False)
-class MaskLines:
-    """
-    Tabulated CCF line mask (**delta** zero-width lines or **tophat** finite segments).
-
-    **delta** — two on-disk columns (vacuum line-center nm, weight): ``line_left_edge``,
-    ``line_right_edge``, and ``line_center`` coincide; ``line_width`` is 0.
-    **tophat** — ≥3 columns (vacuum segment start nm, end nm, weight): ``line_center`` is the
-    segment midpoint; ``line_width = line_right_edge - line_left_edge``.
-
-    Wavelengths are **vacuum**; internal arrays use **microns** (nm÷1000 on read/write
-    for ``.mas``). Use :meth:`load` and :meth:`save` for disk I/O with
-    ``# HISPEC_DRP_MASK_META`` JSON (:func:`read_mask_generation_meta`).
-
-    CCF hot paths use :attr:`line_lambda_um` (centers, µm) and :attr:`weight`.
-    """
-
-    mask_style: MaskLineStyle
-    line_center: u.Quantity
-    line_left_edge: u.Quantity
-    line_right_edge: u.Quantity
-    line_width: u.Quantity
-    weight: np.ndarray
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.line_center, u.Quantity):
-            self.line_center = u.Quantity(
-                np.asarray(self.line_center, dtype=np.float64).ravel(), u.um
-            )
-        if not isinstance(self.line_left_edge, u.Quantity):
-            self.line_left_edge = u.Quantity(
-                np.asarray(self.line_left_edge, dtype=np.float64).ravel(), u.um
-            )
-        if not isinstance(self.line_right_edge, u.Quantity):
-            self.line_right_edge = u.Quantity(
-                np.asarray(self.line_right_edge, dtype=np.float64).ravel(), u.um
-            )
-        if not isinstance(self.line_width, u.Quantity):
-            self.line_width = u.Quantity(
-                np.asarray(self.line_width, dtype=np.float64).ravel(), u.um
-            )
-
-        lc = self.line_center.to(u.um)
-        ll = self.line_left_edge.to(u.um)
-        lr = self.line_right_edge.to(u.um)
-        lw = self.line_width.to(u.um)
-        self.line_center = lc
-        self.line_left_edge = ll
-        self.line_right_edge = lr
-        self.line_width = lw
-
-        w = np.asarray(self.weight, dtype=np.float64).ravel()
-        n = int(lc.size)
-        if ll.size != n or lr.size != n or lw.size != n:
-            raise ValueError(
-                "MaskLines wavelength quantities must all have the same shape as line_center."
-            )
-        if w.size != n:
-            raise ValueError("MaskLines.weight must match line_center length.")
-        if w.ndim != 1:
-            raise ValueError("MaskLines.weight must be 1D.")
-        self.weight = w
-
-        diff = (lr - ll).value
-        if not np.allclose(diff, lw.value, rtol=0.0, atol=1.0e-12):
-            raise ValueError(
-                "MaskLines.line_width must equal line_right_edge - line_left_edge (µm)."
-            )
-
-        if self.mask_style not in ("delta", MASK_STYLE_TOPHAT):
-            raise ValueError(
-                f"Unknown mask_style {self.mask_style!r} (expected 'delta' or 'tophat')."
-            )
-
-        self.metadata = dict(self.metadata or {})
-
-    @property
-    def line_lambda_um(self) -> np.ndarray:
-        """Rest line centers in µm (``line_center`` in µm)."""
-        return np.asarray(self.line_center.to_value(u.um), dtype=np.float64)
-
-    @classmethod
-    def _from_mas_path(cls, mask_file: str) -> MaskLines:
-        meta = read_mask_generation_meta(mask_file)
-        try:
-            data = np.loadtxt(mask_file, comments="#")
-        except OSError as e:
-            raise ValueError(f"Cannot read mask file: {mask_file}") from e
-        if data.ndim == 1:
-            data = data.reshape(1, -1)
-        ncols = int(data.shape[1])
-        _assert_mas_mask_style_matches_columns(mask_file, ncols, meta)
-        md: dict[str, Any] = dict(meta or {})
-        md["source_file"] = str(Path(mask_file).resolve())
-        md["disk_wavelength_unit"] = "vacuum_nanometer"
-        md["stored_wavelength_unit"] = masklines_wavelength_unit_meta(u.um)
-        if ncols == 2:
-            w_um = data[:, 0].astype(np.float64) / 1e3
-            weight = data[:, 1].astype(np.float64)
-            if "mask_style" not in md:
-                md["mask_style"] = "delta"
-                md["mask_style_inferred_from_columns"] = True
-            return cls.from_delta_centers_um(w_um, weight, metadata=md)
-        if ncols < 3:
-            raise ValueError(
-                f"Need 2 columns (wavelength_nm, weight) or ≥3 (start_nm, end_nm, weight): {mask_file}"
-            )
-        start = data[:, 0].astype(np.float64) / 1e3
-        end = data[:, 1].astype(np.float64) / 1e3
-        weight = data[:, 2].astype(np.float64)
-        lo = np.minimum(start, end)
-        hi = np.maximum(start, end)
-        if "mask_style" not in md:
-            md["mask_style"] = MASK_STYLE_TOPHAT
-            md["mask_style_inferred_from_columns"] = True
-        else:
-            md["mask_style"] = _normalize_mask_style(str(md["mask_style"]))
-        return cls.from_tophat_segment_edges_um(lo, hi, weight, metadata=md)
-
-    @classmethod
-    def _from_two_column_path(cls, mask_file: str) -> MaskLines:
-        try:
-            data = np.loadtxt(mask_file, comments="#")
-        except OSError as e:
-            raise ValueError(f"Cannot read mask file: {mask_file}") from e
-        if data.ndim == 1:
-            data = data.reshape(1, -1)
-        if data.shape[1] < 2:
-            raise ValueError(f"Need ≥2 columns (wavelength, weight): {mask_file}")
-        w = _infer_wavelength_disk_to_um(data[:, 0].astype(np.float64))
-        weight = data[:, 1].astype(np.float64)
-        md: dict[str, Any] = {
-            "source_file": str(Path(mask_file).resolve()),
-            "mask_style": "delta",
-            "disk_wavelength_column0": "inferred_angstrom_or_nm_or_micron_via_median_heuristic",
-            "stored_wavelength_unit": masklines_wavelength_unit_meta(u.um),
-        }
-        return cls.from_delta_centers_um(w, weight, metadata=md)
-
-    @classmethod
-    def load(cls, path: str) -> MaskLines:
-        """
-        Load a mask from disk: ``.mas`` (vacuum nm on disk → µm) or two-column text
-        (``.txt`` / ``.dat`` / ``.csv``; wavelength column Å/nm/µm via median heuristic).
-        Other extensions try ``.mas`` parsing first, then two-column.
-        """
-        p = Path(path)
-        suf = p.suffix.lower()
-        if suf == ".mas":
-            return cls._from_mas_path(path)
-        if suf in (".txt", ".dat", ".csv"):
-            return cls._from_two_column_path(path)
-        try:
-            return cls._from_mas_path(path)
-        except Exception:
-            return cls._from_two_column_path(path)
-
-    @classmethod
-    def from_delta_centers_um(
-        cls,
-        line_lambda_um: np.ndarray,
-        weight: np.ndarray,
-        *,
-        metadata: dict[str, Any] | None = None,
-    ) -> MaskLines:
-        """Build a **delta** mask: zero width at each center (µm)."""
-        x = np.asarray(line_lambda_um, dtype=np.float64).ravel()
-        wt = np.asarray(weight, dtype=np.float64).ravel()
-        center = x * u.um
-        z = np.zeros_like(x, dtype=np.float64) * u.um
-        md: dict[str, Any] = dict(metadata or {})
-        md.setdefault(
-            "hispecdrp_wavelength_columns",
-            {
-                "line_center": masklines_wavelength_unit_meta(u.um),
-                "line_left_edge": masklines_wavelength_unit_meta(u.um),
-                "line_right_edge": masklines_wavelength_unit_meta(u.um),
-                "line_width": masklines_wavelength_unit_meta(u.um),
-            },
-        )
-        md.setdefault("mask_style", "delta")
-        return cls(
-            mask_style="delta",
-            line_center=center,
-            line_left_edge=center,
-            line_right_edge=center,
-            line_width=z,
-            weight=wt,
-            metadata=md,
-        )
-
-    @classmethod
-    def from_tophat_segment_edges_um(
-        cls,
-        lo_um: np.ndarray,
-        hi_um: np.ndarray,
-        weight: np.ndarray,
-        *,
-        metadata: dict[str, Any] | None = None,
-    ) -> MaskLines:
-        """Build a **tophat** (finite-width) mask from rest segment bounds in µm."""
-        lo = np.asarray(lo_um, dtype=np.float64).ravel()
-        hi = np.asarray(hi_um, dtype=np.float64).ravel()
-        wt = np.asarray(weight, dtype=np.float64).ravel()
-        lo_q = lo * u.um
-        hi_q = hi * u.um
-        center = 0.5 * (lo_q + hi_q)
-        width = hi_q - lo_q
-        md: dict[str, Any] = dict(metadata or {})
-        md.setdefault(
-            "hispecdrp_wavelength_columns",
-            {
-                "line_center": masklines_wavelength_unit_meta(u.um),
-                "line_left_edge": masklines_wavelength_unit_meta(u.um),
-                "line_right_edge": masklines_wavelength_unit_meta(u.um),
-                "line_width": masklines_wavelength_unit_meta(u.um),
-            },
-        )
-        md.setdefault("mask_style", MASK_STYLE_TOPHAT)
-        return cls(
-            mask_style=MASK_STYLE_TOPHAT,
-            line_center=center,
-            line_left_edge=lo_q,
-            line_right_edge=hi_q,
-            line_width=width,
-            weight=wt,
-            metadata=md,
-        )
-
-    @classmethod
-    def from_kpf_segment_edges_um(
-        cls,
-        lo_um: np.ndarray,
-        hi_um: np.ndarray,
-        weight: np.ndarray,
-        *,
-        metadata: dict[str, Any] | None = None,
-    ) -> MaskLines:
-        """Deprecated alias for :meth:`from_tophat_segment_edges_um`."""
-        return cls.from_tophat_segment_edges_um(lo_um, hi_um, weight, metadata=metadata)
-
-    @classmethod
-    def empty_like_style(
-        cls, mask_style: MaskLineStyle, *, metadata: dict[str, Any] | None = None
-    ) -> MaskLines:
-        """Zero-line mask preserving ``mask_style`` (e.g. after wavelength restriction)."""
-        z = np.array([], dtype=np.float64) * u.um
-        md = dict(metadata or {})
-        md["n_lines"] = 0
-        md.setdefault(
-            "hispecdrp_wavelength_columns",
-            {
-                "line_center": masklines_wavelength_unit_meta(u.um),
-                "line_left_edge": masklines_wavelength_unit_meta(u.um),
-                "line_right_edge": masklines_wavelength_unit_meta(u.um),
-                "line_width": masklines_wavelength_unit_meta(u.um),
-            },
-        )
-        return cls(
-            mask_style=mask_style,
-            line_center=z,
-            line_left_edge=z,
-            line_right_edge=z,
-            line_width=z,
-            weight=np.array([], dtype=np.float64),
-            metadata=md,
-        )
-
-    def metadata_dict(self) -> dict[str, Any]:
-        """Shallow copy of :attr:`metadata` for inspection or JSON serialization."""
-        return dict(self.metadata)
-
-    def save(
-        self,
-        output_path: str | None = None,
-        *,
-        masks_directory: str | None = None,
-        basename: str | None = None,
-    ) -> str:
-        """
-        Write this mask to a ``.mas`` file.
-
-        **On-disk layout:** ``delta`` → vacuum line-center (nm), weight; ``tophat`` →
-        vacuum segment start (nm), end (nm), weight. One ``# HISPEC_DRP_MASK_META`` JSON
-        line (:func:`read_mask_generation_meta`).
-
-        When ``output_path`` is ``None``, writes
-        ``{masks_directory}/{basename}.{mask_style}.mas`` with ``basename`` from
-        ``metadata["template_path"]`` when set, else ``\"mask\"``. ``masks_directory``
-        defaults to :func:`package_data_masks_dir`.
-        """
-        style = str(self.mask_style)
-        if basename is not None:
-            stem = Path(basename).stem
-        else:
-            tp = self.metadata.get("template_path")
-            if isinstance(tp, str) and tp.strip():
-                stem = Path(tp.strip()).stem
-            else:
-                stem = "mask"
-
-        if masks_directory is None:
-            masks_directory = str(package_data_masks_dir())
-
-        if output_path is None:
-            out_path = Path(masks_directory).expanduser()
-            out_path.mkdir(parents=True, exist_ok=True)
-            out_path = out_path / f"{stem}.{style}.mas"
-        else:
-            out_path = Path(output_path).expanduser()
-            if out_path.parent != Path("."):
-                out_path.parent.mkdir(parents=True, exist_ok=True)
-
-        meta: dict[str, Any] = dict(self.metadata)
-        meta["mask_style"] = style
-        meta.setdefault("schema_version", 2)
-        meta["n_lines"] = int(self.line_center.size)
-        if style == "delta":
-            meta.setdefault(
-                "disk_wavelength_columns",
-                {
-                    "column0_line_center": "vacuum_nanometer",
-                    "column1_weight": "dimensionless",
-                },
-            )
-        else:
-            meta.setdefault(
-                "disk_wavelength_columns",
-                {
-                    "column0_segment_start": "vacuum_nanometer",
-                    "column1_segment_end": "vacuum_nanometer",
-                    "column2_weight": "dimensionless",
-                },
-            )
-
-        meta_json = json.dumps(meta, sort_keys=True, separators=(",", ":"))
-        if style == "delta":
-            col_desc = "wavelength_vac_nm, weight"
-        else:
-            col_desc = "start_nm, end_nm, weight"
-        header = (
-            f"# HISPEC DRP CCF line mask (columns: {col_desc}).\n"
-            f"# mask_style: {style}\n"
-            "# Metadata JSON on the next line (parse with read_mask_generation_meta).\n"
-            f"{LINE_MASK_META_PREFIX}{meta_json}\n"
-        )
-
-        wts = np.asarray(self.weight, dtype=np.float64)
-        parts: list[str] = [header]
-        if style == "delta":
-            lc_nm = self.line_center.to_value(u.nm)
-            for i in range(int(lc_nm.size)):
-                parts.append(
-                    f"  {float(lc_nm[i]): .16e}       {float(wts[i]): .16e}\n"
-                )
-        else:
-            lo_nm = self.line_left_edge.to_value(u.nm)
-            hi_nm = self.line_right_edge.to_value(u.nm)
-            for i in range(int(lo_nm.size)):
-                parts.append(
-                    f"  {float(lo_nm[i]): .16e}       {float(hi_nm[i]): .16e}       {float(wts[i]): .16e}\n"
-                )
-
-        out_path.write_text("".join(parts), encoding="utf-8")
-        return str(out_path.resolve())
 
 
 def pixel_edges_from_wavelength(wave_um: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -759,100 +243,26 @@ def pixel_edges_from_wavelength(wave_um: np.ndarray) -> tuple[np.ndarray, np.nda
 
 
 def restrict_mask_to_chunk(
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     w_min_um: float,
     w_max_um: float,
     *,
     v_min_m_s: float,
     v_max_m_s: float,
     zb: float = 0.0,
-) -> MaskLines:
+) -> LineMask:
     """
-    Keep lines whose rest **centers** can Doppler-shift into ``[w_min_um, w_max_um]`` for
-    some velocity in ``[v_min_m_s, v_max_m_s]`` (m/s) with denominator ``(1+zb)``.
+    Returns the lines whose centers can Doppler-shift into ``[w_min_um, w_max_um]`` for some
+    velocity in ``[v_min_m_s, v_max_m_s]`` (m/s) with denominator ``(1+zb)``.
     """
     zb1 = 1.0 + zb
     sh_a = (1.0 + v_min_m_s / C_M_S) / zb1
     sh_b = (1.0 + v_max_m_s / C_M_S) / zb1
     sh_lo = min(sh_a, sh_b)
     sh_hi = max(sh_a, sh_b)
-    lam = mask_lines.line_lambda_um
+    lam = mask_lines.centers
     keep = (lam * sh_hi >= w_min_um) & (lam * sh_lo <= w_max_um)
-    if not np.any(keep):
-        return MaskLines.empty_like_style(
-            mask_lines.mask_style,
-            metadata={
-                **mask_lines.metadata,
-                "restrict_mask_to_chunk": "empty",
-                "w_min_um": float(w_min_um),
-                "w_max_um": float(w_max_um),
-            },
-        )
-    k = np.asarray(keep, dtype=bool)
-    md = {
-        **mask_lines.metadata,
-        "restrict_mask_to_chunk": True,
-        "n_lines_before": int(mask_lines.line_center.size),
-        "n_lines_after": int(np.count_nonzero(k)),
-        "w_min_um": float(w_min_um),
-        "w_max_um": float(w_max_um),
-    }
-    return MaskLines(
-        mask_style=mask_lines.mask_style,
-        line_center=mask_lines.line_center[k],
-        line_left_edge=mask_lines.line_left_edge[k],
-        line_right_edge=mask_lines.line_right_edge[k],
-        line_width=mask_lines.line_width[k],
-        weight=mask_lines.weight[k],
-        metadata=md,
-    )
-
-
-def stellar_rv_ccf_mask_lines(
-    *,
-    mask_path: str | None,
-    mask_wavelength=None,
-    mask_weight=None,
-) -> tuple[MaskLines, str]:
-    """Resolve mask lines for line-mask CCF (path, default package mask, or in-memory arrays)."""
-    has_wl = mask_wavelength is not None
-    has_wt = mask_weight is not None
-    if has_wl or has_wt:
-        if not (has_wl and has_wt):
-            raise ValueError(
-                "mask_wavelength and mask_weight must both be provided when supplying an in-memory mask"
-            )
-        wl = np.asarray(mask_wavelength, dtype=np.float64).ravel()
-        wt = np.asarray(mask_weight, dtype=np.float64).ravel()
-        if wl.size != wt.size:
-            raise ValueError(
-                "mask_wavelength and mask_weight must have the same length "
-                f"(got {wl.size} vs {wt.size})"
-            )
-        if wl.size == 0:
-            raise ValueError("in-memory mask has zero lines")
-        return (
-            MaskLines.from_delta_centers_um(
-                wl,
-                wt,
-                metadata={
-                    "source": "in_memory_mask",
-                    "mask_style": "delta",
-                    "stored_wavelength_unit": masklines_wavelength_unit_meta(u.um),
-                },
-            ),
-            "in_memory_mask",
-        )
-    resolved = resolve_mask_path(mask_path)
-    return MaskLines.load(resolved), resolved
-
-
-@dataclass(frozen=True)
-class LineMaskEntry:
-    """One template-built mask row: vacuum wavelength (nm) and CCF weight."""
-
-    wavelength_nm: float
-    weight: float
+    return mask_lines[keep]
 
 
 def fit_half_width_linear_from_mas(mas_path: str) -> tuple[float, float]:
@@ -991,10 +401,7 @@ def _parabolic_minimum_wavelength_um(
     :math:`a > 0` and lies inside the bracketed interval. Otherwise returns
     ``wave_um[idx]``.
 
-    This aligns the stored segment midpoint ``(start_nm + end_nm)/2`` with the same
-    convention :meth:`MaskLines.load` uses for
-    three-column SPIROU masks (``line_lambda_um``), while improving precision over using
-    the grid sample at ``idx`` alone.
+    This improves precision over using the grid sample at ``idx`` alone.
     """
     n = int(wave_um.size)
     if n < 3 or idx <= 0 or idx >= n - 1:
@@ -1427,12 +834,12 @@ def build_line_mask_from_template(
     local_min_fn_window_half_width_nm: float | None = None,
     output_path: str | None = None,
     masks_directory: str | None = None,
-) -> tuple[str, list[LineMaskEntry]]:
+) -> tuple[str, LineMask]:
     """
-    Detect lines in a template spectrum and write a filtered ``.mas`` mask.
+    Detect lines in a template spectrum and write a filtered ``.mask.fits`` mask.
 
     Centroids come from :func:`detect_template_line_centers_gradient_um`. Each output
-    row is ``(wavelength_vacuum_nm, weight)`` with no segment edges. Raw weights are
+    row is a vacuum line center (µm) and a weight. Raw weights are
     continuum-normalized depth :math:`1 - F/F_c` at each line center (interpolated),
     then are divided by their sum so **output weights sum to 1**.
 
@@ -1477,17 +884,15 @@ def build_line_mask_from_template(
         Half-width of the wavelength interval (nm, vacuum) used for the local
         :math:`\\min(F/F_c)` test. If ``None``, uses ``5 ×`` the template median step (nm).
     output_path
-        Full path for the output ``.mas``. If ``None``, writes under
-        ``masks_directory`` as ``<template_basename>.delta.mas`` (``delta`` is the
-        on-disk :data:`MASK_STYLE_DELTA` layout; distinct stems per style match
-        :meth:`MaskLines.save`).
+        Full path for the output ``.mask.fits``. If ``None``, writes under
+        ``masks_directory`` as ``<template_basename>.mask.fits``.
     masks_directory
-        Default output directory (package ``data/masks`` if ``None``).
+        Default output directory (package ``data/ccf_masks`` if ``None``).
 
     Returns
     -------
-    path_written, entries
-        Output file path and in-memory rows (``wavelength_nm``, ``weight``).
+    path_written, line_mask
+        Output file path and the mask.
     """
     trans_path_resolved = os.path.normpath(
         transmission_file if transmission_file is not None else _DEFAULT_ATMOSPHERE_REL
@@ -1597,23 +1002,15 @@ def build_line_mask_from_template(
         raise ValueError("Cannot normalize mask weights: non-positive or non-finite sum")
     weights = weights / w_sum
 
-    entries: list[LineMaskEntry] = []
-    for i in range(centers_nm.size):
-        lam_nm = float(centers_nm[i])
-        wt = float(weights[i])
-        entries.append(LineMaskEntry(wavelength_nm=lam_nm, weight=wt))
-
     if masks_directory is None:
         masks_directory = str(package_data_masks_dir())
     os.makedirs(masks_directory, exist_ok=True)
 
     base = os.path.splitext(os.path.basename(template_path))[0]
-    auto_name = f"{base}.{MASK_STYLE_DELTA}.mas"
+    auto_name = f"{base}.mask.fits"
     out = output_path if output_path is not None else os.path.join(masks_directory, auto_name)
 
     meta: dict[str, Any] = {
-        "schema_version": 2,
-        "mask_style": MASK_STYLE_DELTA,
         "generator": "hispecdrp.utils.line_mask_utils.build_line_mask_from_template",
         "template_path": os.path.abspath(template_path),
         "wl_min_um": float(wl_min_um),
@@ -1627,7 +1024,6 @@ def build_line_mask_from_template(
         "transmission_file": trans_path_abs,
         "continuum_filter_size": int(continuum_filter_size),
         "centroid_method": "gradient",
-        "mask_line_geometry": "delta_two_column",
         "mask_weight_definition": "continuum_normalized_depth_1_minus_F_over_Fc",
         "weights_sum_normalized_to": 1.0,
         "deblend_merge_radius_nm": float(merge_r_nm),
@@ -1638,33 +1034,14 @@ def build_line_mask_from_template(
             if min_continuum_normalized_flux_floor is None
             else float(min_continuum_normalized_flux_floor)
         ),
-        "n_lines": int(len(entries)),
-    }
-    from astropy import units as _u
-
-    def _disk_u(unit: _u.UnitBase) -> dict[str, str]:
-        return {
-            "astropy_unit_string": unit.to_string(),
-            "fits_unit_string": unit.to_string("fits"),
-        }
-
-    meta["disk_wavelength_columns"] = {
-        "column0_line_center": "vacuum_nanometer",
-        "column1_weight": "dimensionless",
-    }
-    meta["hispecdrp_wavelength_columns"] = {
-        "line_center": masklines_wavelength_unit_meta(u.nm),
-        "line_left_edge": masklines_wavelength_unit_meta(u.nm),
-        "line_right_edge": masklines_wavelength_unit_meta(u.nm),
-        "line_width": masklines_wavelength_unit_meta(u.nm),
     }
 
-    centers_um_arr = (centers_nm * 1.0e-3).astype(np.float64)
-    ml = MaskLines.from_delta_centers_um(centers_um_arr, weights, metadata=meta)
-    path_written = ml.save(output_path=out)
+    line_mask = LineMask(centers_nm * 1.0e-3, weights, metadata=meta)
+    line_mask.save(out)
+    path_written = str(Path(out).resolve())
 
-    logger.info("Wrote %d mask lines to %s", len(entries), path_written)
-    return path_written, entries
+    logger.info("Wrote %d mask lines to %s", len(line_mask), path_written)
+    return path_written, line_mask
 
 def _ccfopt_single_line_gaussian_contrast(
     wave_um: np.ndarray,
@@ -1807,7 +1184,7 @@ def build_ccfopt_line_mask_from_template_and_seed(
     masks_directory: str | None = None,
     wave_um: np.ndarray | None = None,
     flux: np.ndarray | None = None,
-) -> tuple[str, list[LineMaskEntry]]:
+) -> tuple[str, LineMask]:
     """
     Refine a seed delta mask so each line maximizes single-line Gaussian CCF contrast at RV=0.
 
@@ -1823,25 +1200,21 @@ def build_ccfopt_line_mask_from_template_and_seed(
         Path to a BT-Settl ``.h5`` template (used for I/O naming / metadata; also loaded
         unless ``wave_um`` / ``flux`` are provided).
     seed_mask_path
-        Path to an existing delta ``.mas`` seed (typically the packaged depth-weighted mask).
+        Path to an existing ``.mask.fits`` seed (typically the packaged depth-weighted mask).
     wave_um, flux
         Optional in-memory vacuum-µm spectrum (for tests). When either is set, both must
         be set and ``template_path`` is used only for metadata / default output naming.
     output_path
-        Full output path. Default: ``<stem>.ccfopt.delta.mas`` under ``masks_directory``.
+        Full output path. Default: ``<stem>.ccfopt.mask.fits`` under ``masks_directory``.
 
     Returns
     -------
-    path_written, entries
-        Output ``.mas`` path and in-memory rows.
+    path_written, line_mask
+        Output ``.mask.fits`` path and the mask.
     """
-    seed = MaskLines.load(seed_mask_path)
-    if str(seed.mask_style) != MASK_STYLE_DELTA:
-        raise ValueError(
-            f"CCF-opt builder requires a delta seed mask; got style={seed.mask_style!r}"
-        )
-    seed_lam = np.asarray(seed.line_lambda_um, dtype=np.float64).ravel()
-    seed_w = np.asarray(seed.weight, dtype=np.float64).ravel()
+    seed = LineMask.load(seed_mask_path)
+    seed_lam = seed.centers
+    seed_w = seed.weights
     keep_seed = np.isfinite(seed_lam) & (seed_lam > 0.0) & np.isfinite(seed_w) & (seed_w > 0.0)
     seed_lam = seed_lam[keep_seed]
     if seed_lam.size == 0:
@@ -1942,21 +1315,14 @@ def build_ccfopt_line_mask_from_template_and_seed(
         raise ValueError("Cannot normalize CCF-opt weights: non-positive contrast sum")
     weights = contrasts / w_sum
 
-    entries: list[LineMaskEntry] = [
-        LineMaskEntry(wavelength_nm=float(centers_um_arr[i] * 1000.0), weight=float(weights[i]))
-        for i in range(centers_um_arr.size)
-    ]
-
     if masks_directory is None:
         masks_directory = str(package_data_masks_dir())
     os.makedirs(masks_directory, exist_ok=True)
     base = os.path.splitext(os.path.basename(template_path))[0]
-    auto_name = f"{base}.ccfopt.{MASK_STYLE_DELTA}.mas"
+    auto_name = f"{base}.ccfopt.mask.fits"
     out = output_path if output_path is not None else os.path.join(masks_directory, auto_name)
 
     meta: dict[str, Any] = {
-        "schema_version": 2,
-        "mask_style": MASK_STYLE_DELTA,
         "generator": (
             "hispecdrp.utils.line_mask_utils.build_ccfopt_line_mask_from_template_and_seed"
         ),
@@ -1973,32 +1339,21 @@ def build_ccfopt_line_mask_from_template_and_seed(
         "fine_step_m_s": float(fine_step_m_s),
         "rv_gate_m_s": float(rv_gate_m_s),
         "injected_rv_m_s": 0.0,
-        "mask_line_geometry": "delta_two_column",
         "mask_weight_definition": "abs_gaussian_ccf_contrast",
         "weights_sum_normalized_to": 1.0,
         "n_seed_lines": int(n_seed),
         "n_dropped_lines": int(n_drop),
-        "n_lines": int(len(entries)),
-        "disk_wavelength_columns": {
-            "column0_line_center": "vacuum_nanometer",
-            "column1_weight": "dimensionless",
-        },
-        "hispecdrp_wavelength_columns": {
-            "line_center": masklines_wavelength_unit_meta(u.nm),
-            "line_left_edge": masklines_wavelength_unit_meta(u.nm),
-            "line_right_edge": masklines_wavelength_unit_meta(u.nm),
-            "line_width": masklines_wavelength_unit_meta(u.nm),
-        },
     }
-    ml = MaskLines.from_delta_centers_um(centers_um_arr, weights, metadata=meta)
-    path_written = ml.save(output_path=out)
+    line_mask = LineMask(centers_um_arr, weights, metadata=meta)
+    line_mask.save(out)
+    path_written = str(Path(out).resolve())
     logger.info(
         "Wrote %d CCF-opt mask lines (%d dropped) to %s",
-        len(entries),
+        len(line_mask),
         n_drop,
         path_written,
     )
-    return path_written, entries
+    return path_written, line_mask
 
 
 def build_ccfopt_line_mask_from_rvccf_table(
@@ -2011,9 +1366,9 @@ def build_ccfopt_line_mask_from_rvccf_table(
     match_half_m_s: float = 5000.0,
     max_abs_rv_m_s: float = CCFOPT_MAX_ABS_RV_M_S,
     min_contrast: float = 0.0,
-) -> tuple[str, list[LineMaskEntry]]:
+) -> tuple[str, LineMask]:
     """
-    Build a CCF-opt delta mask from a line-by-line stellar-RV ``RVCCF`` table.
+    Build a CCF-opt line mask from a line-by-line stellar-RV ``RVCCF`` table.
 
     For each seed line, gather all ``RVCCF`` rows within ``match_half_m_s`` (any
     echelle order). Drop the seed when **any** matching row has
@@ -2029,14 +1384,14 @@ def build_ccfopt_line_mask_from_rvccf_table(
     Parameters
     ----------
     seed_mask_path
-        Path to the seed ``*.delta.mas`` (typically the packaged depth-weighted mask).
+        Path to the seed ``*.mask.fits`` (typically the packaged depth-weighted mask).
     rvccf_table
         Astropy table from ``StellarRVCCFPrimitive`` with ``chunk_width_vel="LBL"``
         (columns ``RV``, ``WAVELENGTH``, ``CCF``, ``V_MIN``, ``V_MAX``, ``V_STEP``).
     template_path
         Optional template path for metadata / default output naming.
     output_path, masks_directory
-        Output ``.mas`` path (default ``<stem>.ccfopt.delta.mas`` under
+        Output ``.mask.fits`` path (default ``<stem>.ccfopt.mask.fits`` under
         ``masks_directory``).
     match_half_m_s
         Maximum ``|Δv|`` between seed λ and chunk ``WAVELENGTH`` for a match.
@@ -2051,13 +1406,9 @@ def build_ccfopt_line_mask_from_rvccf_table(
         LINE_MASK_CCF_STORED_NEGATED_FROM_RAW,
     )
 
-    seed = MaskLines.load(seed_mask_path)
-    if str(seed.mask_style) != MASK_STYLE_DELTA:
-        raise ValueError(
-            f"CCF-opt RVCCF builder requires a delta seed mask; got style={seed.mask_style!r}"
-        )
-    seed_lam = np.asarray(seed.line_lambda_um, dtype=np.float64).ravel()
-    seed_w = np.asarray(seed.weight, dtype=np.float64).ravel()
+    seed = LineMask.load(seed_mask_path)
+    seed_lam = seed.centers
+    seed_w = seed.weights
     keep_seed = np.isfinite(seed_lam) & (seed_lam > 0.0) & np.isfinite(seed_w) & (seed_w > 0.0)
     seed_lam = seed_lam[keep_seed]
     if seed_lam.size == 0:
@@ -2156,11 +1507,6 @@ def build_ccfopt_line_mask_from_rvccf_table(
         raise ValueError("Cannot normalize CCF-opt weights: non-positive contrast sum")
     weights = contrasts_a / w_sum
 
-    entries: list[LineMaskEntry] = [
-        LineMaskEntry(wavelength_nm=float(centers_um_arr[i] * 1000.0), weight=float(weights[i]))
-        for i in range(centers_um_arr.size)
-    ]
-
     if masks_directory is None:
         masks_directory = str(package_data_masks_dir())
     os.makedirs(masks_directory, exist_ok=True)
@@ -2168,16 +1514,14 @@ def build_ccfopt_line_mask_from_rvccf_table(
         base = os.path.splitext(os.path.basename(template_path))[0]
     else:
         base = Path(seed_mask_path).name
-        for suffix in (".ccfopt.delta.mas", ".delta.mas", ".mas"):
+        for suffix in (".ccfopt.mask.fits", ".mask.fits"):
             if base.endswith(suffix):
                 base = base[: -len(suffix)]
                 break
-    auto_name = f"{base}.ccfopt.{MASK_STYLE_DELTA}.mas"
+    auto_name = f"{base}.ccfopt.mask.fits"
     out = output_path if output_path is not None else os.path.join(masks_directory, auto_name)
 
     meta: dict[str, Any] = {
-        "schema_version": 2,
-        "mask_style": MASK_STYLE_DELTA,
         "generator": (
             "hispecdrp.utils.line_mask_utils.build_ccfopt_line_mask_from_rvccf_table"
         ),
@@ -2189,34 +1533,23 @@ def build_ccfopt_line_mask_from_rvccf_table(
         "max_abs_rv_m_s": float(max_abs_rv_m_s),
         "min_contrast": float(min_contrast),
         "injected_rv_m_s": 0.0,
-        "mask_line_geometry": "delta_two_column",
         "mask_weight_definition": "abs_gaussian_ccf_contrast",
         "wavelength_offset_definition": "lambda_prime = lambda_seed * (1 + RV/c)",
         "weights_sum_normalized_to": 1.0,
         "n_seed_lines": int(seed_lam.size),
         "n_rvccf_rows": int(n_chunk),
         "n_dropped_lines": int(n_drop),
-        "n_lines": int(len(entries)),
-        "disk_wavelength_columns": {
-            "column0_line_center": "vacuum_nanometer",
-            "column1_weight": "dimensionless",
-        },
-        "hispecdrp_wavelength_columns": {
-            "line_center": masklines_wavelength_unit_meta(u.nm),
-            "line_left_edge": masklines_wavelength_unit_meta(u.nm),
-            "line_right_edge": masklines_wavelength_unit_meta(u.nm),
-            "line_width": masklines_wavelength_unit_meta(u.nm),
-        },
     }
-    ml = MaskLines.from_delta_centers_um(centers_um_arr, weights, metadata=meta)
-    path_written = ml.save(output_path=out)
+    line_mask = LineMask(centers_um_arr, weights, metadata=meta)
+    line_mask.save(out)
+    path_written = str(Path(out).resolve())
     logger.info(
         "Wrote %d CCF-opt mask lines from RVCCF (%d seed lines dropped) to %s",
-        len(entries),
+        len(line_mask),
         n_drop,
         path_written,
     )
-    return path_written, entries
+    return path_written, line_mask
 
 
 def build_ccfopt_line_mask_from_l2_line_by_line_rv(
@@ -2241,9 +1574,9 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
     ],
     zb: float = 0.0,
     max_seed_lines: int | None = None,
-) -> tuple[str, list[LineMaskEntry]]:
+) -> tuple[str, LineMask]:
     """
-    Build a CCF-opt delta mask from an injected-RV=0 L2 via line-by-line stellar RV.
+    Build a CCF-opt line mask from an injected-RV=0 L2 via line-by-line stellar RV.
 
     Two-step workflow (default ``use_single_line_builder=False``):
 
@@ -2289,7 +1622,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
     out = StellarRVCCFPrimitive.call(
         input_model,
         algorithm="line_mask",
-        mask_path=str(seed_mask_path),
+        mask=str(seed_mask_path),
         ccf_input_velocity=float(ccf_input_velocity_m_s),
         do_fibers=[fiber_s],
         do_orders=do_orders,
@@ -2346,9 +1679,9 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
     max_rv_err_m_s: float | None = CCFOPT_SINGLE_LINE_STELLAR_RV_KW["max_rv_err_m_s"],
     zb: float = 0.0,
     max_seed_lines: int | None = None,
-) -> tuple[str, list[LineMaskEntry]]:
+) -> tuple[str, LineMask]:
     """
-    Build a static rest-frame CCF-opt delta mask by zeroing single-line CCF bias.
+    Build a static rest-frame CCF-opt line mask by zeroing single-line CCF bias.
 
     For each seed line, run the same line-mask CCF path as
     ``StellarRVCCFPrimitive(algorithm="line_mask")`` with **line-by-line**
@@ -2359,7 +1692,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
 
     ``λ' = λ_seed × (1 + (RV − ccf_input_velocity) / c)``
 
-    The output ``.mas`` is a fixed rest-frame list (does not vary with bulk RV).
+    The output ``.mask.fits`` is a fixed rest-frame list (does not vary with bulk RV).
     Weights are proportional to ``|Gaussian CCF contrast|`` at the measured
     (pre-shift) CCF and are renormalized to sum to 1.
 
@@ -2375,7 +1708,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
     Parameters
     ----------
     seed_mask_path
-        Packaged ``*.delta.mas`` seed.
+        Packaged ``*.mask.fits`` seed.
     input_model
         Blaze-corrected L2-like model (``WAVE_FIB*`` / ``SPEC_FIB*``).
     fiber
@@ -2388,13 +1721,9 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
         run_ccf_line_mask_for_fiber,
     )
 
-    seed = MaskLines.load(seed_mask_path)
-    if str(seed.mask_style) != MASK_STYLE_DELTA:
-        raise ValueError(
-            f"CCF-opt single-line builder requires a delta seed; got style={seed.mask_style!r}"
-        )
-    seed_lam = np.asarray(seed.line_lambda_um, dtype=np.float64).ravel()
-    seed_w = np.asarray(seed.weight, dtype=np.float64).ravel()
+    seed = LineMask.load(seed_mask_path)
+    seed_lam = seed.centers
+    seed_w = seed.weights
     keep_seed = (
         np.isfinite(seed_lam)
         & (seed_lam > 0.0)
@@ -2437,9 +1766,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             do_orders=do_orders,
             order_vec=order_vec,
             chunk_width_vel=chunk_width_vel,
-            mask_path=None,
-            mask_wavelength=np.asarray([lam0_f], dtype=np.float64),
-            mask_weight=np.asarray([1.0], dtype=np.float64),
+            mask_lines=LineMask([lam0_f], [1.0]),
             v_min_m_s=float(vm),
             v_max_m_s=float(vx),
             v_step_m_s=v_step,
@@ -2521,9 +1848,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
                 do_orders=do_orders,
                 order_vec=order_vec,
                 chunk_width_vel=chunk_width_vel,
-                mask_path=None,
-                mask_wavelength=np.asarray([lam_new], dtype=np.float64),
-                mask_weight=np.asarray([1.0], dtype=np.float64),
+                mask_lines=LineMask([lam_new], [1.0]),
                 v_min_m_s=float(vm),
                 v_max_m_s=float(vx),
                 v_step_m_s=v_step,
@@ -2605,9 +1930,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             do_orders=do_orders,
             order_vec=order_vec,
             chunk_width_vel="LBL",
-            mask_path=None,
-            mask_wavelength=centers_um_arr,
-            mask_weight=w_tmp,
+            mask_lines=LineMask(centers_um_arr, w_tmp),
             v_min_m_s=float(vm),
             v_max_m_s=float(vx),
             v_step_m_s=v_step,
@@ -2661,14 +1984,6 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
         raise ValueError("Cannot normalize CCF-opt weights: non-positive contrast sum")
     weights = contrasts_a / w_sum
 
-    entries: list[LineMaskEntry] = [
-        LineMaskEntry(
-            wavelength_nm=float(centers_um_arr[i] * 1000.0),
-            weight=float(weights[i]),
-        )
-        for i in range(centers_um_arr.size)
-    ]
-
     if masks_directory is None:
         masks_directory = str(package_data_masks_dir())
     os.makedirs(masks_directory, exist_ok=True)
@@ -2676,16 +1991,14 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
         base = os.path.splitext(os.path.basename(template_path))[0]
     else:
         base = Path(seed_mask_path).name
-        for suffix in (".ccfopt.delta.mas", ".delta.mas", ".mas"):
+        for suffix in (".ccfopt.mask.fits", ".mask.fits"):
             if base.endswith(suffix):
                 base = base[: -len(suffix)]
                 break
-    auto_name = f"{base}.ccfopt.{MASK_STYLE_DELTA}.mas"
+    auto_name = f"{base}.ccfopt.mask.fits"
     out = output_path if output_path is not None else os.path.join(masks_directory, auto_name)
 
     meta: dict[str, Any] = {
-        "schema_version": 2,
-        "mask_style": MASK_STYLE_DELTA,
         "generator": (
             "hispecdrp.utils.line_mask_utils.build_ccfopt_line_mask_from_l2_single_line_ccf"
         ),
@@ -2712,7 +2025,6 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
         ),
         "zb": float(zb),
         "injected_rv_m_s": float(ccf_input_velocity_m_s),
-        "mask_line_geometry": "delta_two_column",
         "mask_weight_definition": "abs_gaussian_ccf_contrast",
         "wavelength_offset_definition": (
             "lambda_prime = lambda_seed * (1 + (RV - ccf_input_velocity) / c); "
@@ -2723,31 +2035,21 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
         "n_dropped_lines": int(n_drop),
         "n_lines_after_single_line_pass": int(n_after_single),
         "n_dropped_fullmask_filter": int(n_fullmask_drop),
-        "n_lines": int(len(entries)),
         "seed_single_line_rv_median_m_s": float(np.nanmedian(rvs_kept)),
         "seed_single_line_rv_mad_m_s": float(
             np.nanmedian(np.abs(rvs_kept - np.nanmedian(rvs_kept)))
         ),
-        "disk_wavelength_columns": {
-            "column0_line_center": "vacuum_nanometer",
-            "column1_weight": "dimensionless",
-        },
-        "hispecdrp_wavelength_columns": {
-            "line_center": masklines_wavelength_unit_meta(u.nm),
-            "line_left_edge": masklines_wavelength_unit_meta(u.nm),
-            "line_right_edge": masklines_wavelength_unit_meta(u.nm),
-            "line_width": masklines_wavelength_unit_meta(u.nm),
-        },
     }
-    ml = MaskLines.from_delta_centers_um(centers_um_arr, weights, metadata=meta)
-    path_written = ml.save(output_path=out)
+    line_mask = LineMask(centers_um_arr, weights, metadata=meta)
+    line_mask.save(out)
+    path_written = str(Path(out).resolve())
     logger.info(
         "Wrote %d CCF-opt single-line mask lines (%d seed dropped) to %s",
-        len(entries),
+        len(line_mask),
         n_drop,
         path_written,
     )
-    return path_written, entries
+    return path_written, line_mask
 
 
 def build_e2erv_line_mask_from_template(
@@ -2766,9 +2068,9 @@ def build_e2erv_line_mask_from_template(
     ],
     output_path: str | None = None,
     masks_directory: str | None = None,
-) -> tuple[str, list[LineMaskEntry]]:
+) -> tuple[str, LineMask]:
     """
-    Build a delta line mask aligned with e2e WAVE / RV truth (template centers).
+    Build a line mask aligned with e2e WAVE / RV truth (template centers).
 
     Uses parabolic absorption centroids (same family as the sim-HDF line WAVE
     correction), a resolution-element deblend that keeps the deepest line in each
@@ -2776,7 +2078,7 @@ def build_e2erv_line_mask_from_template(
     centers stay at template truth so CCF at injected RV=0 is unbiased when WAVE
     labels apparent line centers.
 
-    Default output: ``<template_stem>.e2erv.delta.mas``.
+    Default output: ``<template_stem>.e2erv.mask.fits``.
     """
     wave_um, flux = load_template_from_path(
         template_path, wl_min_um=wl_min_um, wl_max_um=wl_max_um
@@ -2828,11 +2130,9 @@ def build_e2erv_line_mask_from_template(
     out = (
         output_path
         if output_path is not None
-        else os.path.join(masks_directory, f"{base}.e2erv.delta.mas")
+        else os.path.join(masks_directory, f"{base}.e2erv.mask.fits")
     )
     meta: dict[str, Any] = {
-        "schema_version": 2,
-        "mask_style": MASK_STYLE_DELTA,
         "generator": "hispecdrp.utils.line_mask_utils.build_e2erv_line_mask_from_template",
         "template_path": os.path.abspath(template_path),
         "wl_min_um": float(wl_min_um),
@@ -2844,14 +2144,10 @@ def build_e2erv_line_mask_from_template(
         "centroid_method": "parabolic",
         "mask_weight_definition": "continuum_normalized_depth_1_minus_F_over_Fc",
         "weights_sum_normalized_to": 1.0,
-        "n_lines": int(centers.size),
         "purpose": "e2e_rv_aligned_with_sim_hdf_line_wave",
     }
-    ml = MaskLines.from_delta_centers_um(centers, weights, metadata=meta)
-    path_written = ml.save(output_path=out)
-    entries = [
-        LineMaskEntry(wavelength_nm=float(c * 1000.0), weight=float(w))
-        for c, w in zip(centers, weights)
-    ]
-    logger.info("Wrote %d e2erv mask lines to %s", len(entries), path_written)
-    return path_written, entries
+    line_mask = LineMask(centers, weights, metadata=meta)
+    line_mask.save(out)
+    path_written = str(Path(out).resolve())
+    logger.info("Wrote %d e2erv mask lines to %s", len(line_mask), path_written)
+    return path_written, line_mask

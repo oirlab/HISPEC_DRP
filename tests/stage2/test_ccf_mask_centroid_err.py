@@ -8,7 +8,7 @@ from hispecdrp.primitives.utils.ccf.ccf_utils import (
     median_pixel_dv_m_s,
     rv_per_chunks_line_mask,
 )
-from hispecdrp.utils.line_mask_utils import MaskLines
+from hispecdrp.primitives.utils.line_masks import LineMask
 from hispecdrp.utils.physical_constants import C_M_S
 
 
@@ -29,7 +29,7 @@ def _line_mask_rv(*, spec_err: float, v_step_m_s: float, depth: float = 0.40):
     spec = _gaussian_line(wave, lam0, depth, sig_um)
     err = np.full_like(spec, float(spec_err))
     dq = np.zeros(spec.size, dtype=bool)
-    mask = MaskLines.from_delta_centers_um(np.array([lam0]), np.array([1.0]))
+    mask = LineMask([lam0], [1.0])
     rvs, errs, *_rest = rv_per_chunks_line_mask(
         wave,
         spec,
@@ -101,7 +101,7 @@ def test_mask_ccf_err_is_interpolated_pixel_noise_not_line_scatter():
     spec_err = 0.01
     err = np.full_like(spec, spec_err)
     dq = np.zeros(spec.size, dtype=bool)
-    mask = MaskLines.from_delta_centers_um(np.array([lam_a, lam_b]), np.array([1.0, 1.0]))
+    mask = LineMask([lam_a, lam_b], [1.0, 1.0])
     _rvs, _errs, _c, v_grid, _ccf, _lo, _hi, _ng, ccf_std, *_rest = rv_per_chunks_line_mask(
         wave,
         spec,

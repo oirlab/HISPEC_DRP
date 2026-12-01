@@ -2,7 +2,7 @@
 Ideal-spectrum RV bias regression: compare recovery configs vs injected bulk RV.
 
 Exercises the same path as the **native-paint** ideal-spectrum RV recovery
-example (packaged lte040 + ``*.ccfopt.delta.mas``, no HDF LSF).  This test
+example (packaged lte040 + ``*.ccfopt.mask.fits``, no HDF LSF).  This test
 keeps that native grid so interpolation / window-alignment regressions stay
 isolated.
 
@@ -67,7 +67,7 @@ ALIGNED_LINEAR = IdealRvRecoveryConfig(
 
 
 def _mask_path() -> str:
-    return paired_line_mask_path_for_template(LTE040, mask_style="ccfopt.delta")
+    return paired_line_mask_path_for_template(LTE040, variant="ccfopt")
 
 
 def _orders() -> list[int]:
@@ -86,7 +86,7 @@ def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
     )
     rv_kw: dict = {
         "algorithm": "line_mask",
-        "mask_path": _mask_path(),
+        "mask": _mask_path(),
         "ccf_input_velocity": inj_m_s,
         "do_fibers": [str(FIBER)],
         "do_orders": list(orders),

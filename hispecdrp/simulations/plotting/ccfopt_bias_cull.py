@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from astropy.table import Table
 
-from ...utils.line_mask_utils import MaskLines
+from ...primitives.utils.line_masks import LineMask
 from ...utils.physical_constants import C_M_S
 
 
@@ -29,7 +29,7 @@ def compute_line_bias_table(
         Sequence of dicts with keys ``inject_m_s`` and ``rvccf`` (table with
         ``WAVELENGTH`` / ``RV`` columns), as produced by the bias-cull notebook.
     rezero_mask_path
-        Interim rezeroed ``*.mas`` used as the stable rest-λ / weight reference.
+        Interim rezeroed ``*.mask.fits`` used as the stable rest-λ / weight reference.
 
     Returns
     -------
@@ -37,9 +37,9 @@ def compute_line_bias_table(
         ``line_bias`` table, ``ref_lam``, ``ref_w``, ``mean_bias``, ``rms_bias``,
         ``bias_grid``, and optional written ``bias_table_path``.
     """
-    ml_ref = MaskLines.load(str(rezero_mask_path))
-    ref_lam = np.asarray(ml_ref.line_lambda_um, dtype=np.float64)
-    ref_w = np.asarray(ml_ref.weight, dtype=np.float64)
+    ml_ref = LineMask.load(rezero_mask_path)
+    ref_lam = ml_ref.centers
+    ref_w = ml_ref.weights
     n_ref = int(ref_lam.size)
 
     rv_grid = np.full((n_ref, len(bias_rv_results)), np.nan, dtype=np.float64)

@@ -2,21 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from astropy import units as u
-
+from hispecdrp.primitives.utils.line_masks import LineMask
 from hispecdrp.utils.line_mask_utils import (
     DEFAULT_WIDTH_CALIBRATION_K2_ALL,
-    LINE_MASK_META_PREFIX,
-    MASK_STYLE_DELTA,
-    MASK_STYLE_TOPHAT,
-    MaskLines,
     _cluster_max_depth,
     _continuum_normalized_d2_flux_dlam2_at_um,
     _local_min_continuum_normalized_flux_um,
@@ -30,8 +24,6 @@ from hispecdrp.utils.line_mask_utils import (
     load_atmospheric_transmission_um,
     mean_transmission_over_velocity_interval_um,
     package_data_masks_dir,
-    parse_mask_generation_meta_line,
-    read_mask_generation_meta,
     restrict_mask_to_chunk,
 )
 from hispecdrp.utils.physical_constants import C_M_S
@@ -50,18 +42,11 @@ def _lte049_tophat_mas_for_width_calibration() -> str | None:
     return None
 
 
-def _first_bundled_tophat_mas() -> str | None:
-    """Any ``*.tophat.mas`` (or legacy ``*.kpf.mas``) under ``package_data_masks_dir()``."""
-    d = package_data_masks_dir()
-    found = sorted(d.glob("*.tophat.mas")) + sorted(d.glob("*.kpf.mas"))
-    return str(found[0]) if found else None
-
-
 def test_fit_half_width_k2_all_matches_default_constant():
     mas = _lte049_tophat_mas_for_width_calibration()
     if mas is None:
         pytest.skip(
-            "lte049 tophat mask not in data/masks (optional; generate with regenerate_template_masks.py)"
+            "lte049 tophat mask not in data/ccf_masks (optional; generate with regenerate_template_masks.py)"
         )
     slope, icept = fit_half_width_linear_from_mas(mas)
     assert np.isclose(slope, DEFAULT_WIDTH_CALIBRATION_K2_ALL[0], rtol=1e-6)
@@ -96,12 +81,6 @@ def test_parabolic_depth_uses_flux_continuum_ratio_not_interp_of_depth():
     assert abs(wrong - 0.5) < 1e-12
     assert abs(right - 2.0 / 3.0) < 1e-12
     assert abs(wrong - right) > 0.1
-
-
-def test_parse_mask_generation_meta_line():
-    line = LINE_MASK_META_PREFIX + '{"schema_version":1,"n_lines":3}'
-    meta = parse_mask_generation_meta_line(line)
-    assert meta == {"schema_version": 1, "n_lines": 3}
 
 
 def test_segment_mean_depth_averages_over_interval():
@@ -153,34 +132,9 @@ def test_continuum_normalized_d2_matches_parabolic_curvature():
     assert np.isclose(got[0], 2.0 * k, rtol=0.02)
 
 
-def test_masklines_tophat_geometry_from_bundled_template_tophat():
-    mas = _first_bundled_tophat_mas()
-    if mas is None:
-        pytest.skip(
-            "no *.tophat.mas in data/masks (optional; generate with regenerate_template_masks.py)"
-        )
-    m = MaskLines.load(mas)
-    assert m.mask_style == MASK_STYLE_TOPHAT
-    assert m.line_center.unit.is_equivalent(u.um)
-    assert np.all(m.line_width.value > 0)
-    assert np.allclose(
-        m.line_center.value, 0.5 * (m.line_left_edge + m.line_right_edge).value
-    )
-    assert "source_file" in m.metadata
-    assert "hispecdrp_wavelength_columns" in m.metadata
-
-
-def test_masklines_delta_zero_width_and_restrict(tmp_path):
-    p = tmp_path / "delta.mas"
-    p.write_text(
-        "# test\n"
-        "  1500.0  2.5\n"
-        "  1500.1  3.0\n",
-        encoding="utf-8",
-    )
-    m = MaskLines.load(str(p))
-    assert m.mask_style == "delta"
-    assert np.all(m.line_width.to_value(u.um) == 0.0)
+def test_restrict_mask_to_chunk():
+    """Only the lines that can shift into the chunk for some velocity of the range are kept."""
+    m = LineMask([1.0, 1.5, 1.5001, 2.0], [0.1, 0.2, 0.3, 0.4])
     sub = restrict_mask_to_chunk(
         m,
         w_min_um=1.499,
@@ -188,152 +142,29 @@ def test_masklines_delta_zero_width_and_restrict(tmp_path):
         v_min_m_s=-200_000.0,
         v_max_m_s=200_000.0,
     )
-    assert sub.line_center.size >= 1
+    np.testing.assert_array_equal(sub.centers, [1.5, 1.5001])
+    np.testing.assert_array_equal(sub.weights, [0.2, 0.3])
 
 
-def test_masklines_load_two_column_mas(tmp_path):
-    p = tmp_path / "delta.mas"
-    p.write_text(
-        "# test\n"
-        "  1500.0  2.5\n"
-        "  1500.1  3.0\n",
-        encoding="utf-8",
-    )
-    m = MaskLines.load(str(p))
-    assert m.line_lambda_um.size == 2
-    assert np.allclose(m.line_lambda_um * 1e3, [1500.0, 1500.1])
-    assert np.allclose(m.weight, [2.5, 3.0])
-
-
-def test_masklines_load_mask_style_tophat_requires_three_columns(tmp_path):
-    meta_line = LINE_MASK_META_PREFIX + json.dumps(
-        {"schema_version": 1, "mask_style": "tophat"}, separators=(",", ":")
-    )
-    p = tmp_path / "bad_tophat.mas"
-    p.write_text(
-        f"{meta_line}\n"
-        "  1500.0  0.25\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="mask_style='tophat'"):
-        MaskLines.load(str(p))
-
-
-def test_masklines_load_legacy_mask_style_kpf_normalizes_to_tophat(tmp_path):
-    meta_line = LINE_MASK_META_PREFIX + json.dumps(
-        {"schema_version": 1, "mask_style": "kpf"}, separators=(",", ":")
-    )
-    p = tmp_path / "legacy_kpf.mas"
-    p.write_text(
-        f"{meta_line}\n"
-        "  1500.0  1500.1  0.25\n",
-        encoding="utf-8",
-    )
-    m = MaskLines.load(str(p))
-    assert m.mask_style == MASK_STYLE_TOPHAT
-
-
-def test_masklines_load_mask_style_delta_requires_two_columns(tmp_path):
-    meta_line = LINE_MASK_META_PREFIX + json.dumps(
-        {"schema_version": 1, "mask_style": "delta"}, separators=(",", ":")
-    )
-    p = tmp_path / "bad_delta.mas"
-    p.write_text(
-        f"{meta_line}\n"
-        "  967.31  967.32  0.2\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="mask_style='delta'"):
-        MaskLines.load(str(p))
-
-
-def test_masklines_load_unknown_mask_style_raises(tmp_path):
-    meta_line = LINE_MASK_META_PREFIX + json.dumps(
-        {"schema_version": 1, "mask_style": "spirou"}, separators=(",", ":")
-    )
-    p = tmp_path / "bad_style.mas"
-    p.write_text(
-        f"{meta_line}\n"
-        "  967.31  967.32  0.2\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="Unknown mask_style"):
-        MaskLines.load(str(p))
-
-
-@pytest.mark.parametrize("template_basename", ["lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5"])
-def test_build_line_mask_from_template_two_columns(tmp_path, template_basename):
-    here = os.path.dirname(__file__)
-    tpl = os.path.normpath(os.path.join(here, "..", "..", "hispecdrp", "data", "templates", template_basename))
-    if not os.path.isfile(tpl):
-        pytest.skip(f"missing template: {tpl}")
-    out = tmp_path / "out.mas"
-    # Narrow band keeps the full mask-build path but cuts wall time ~5-10x.
-    build_line_mask_from_template(
-        tpl, output_path=str(out), wl_min_um=1.45, wl_max_um=1.55
-    )
-    text = out.read_text(encoding="utf-8")
-    assert "wavelength_vac_nm" in text
-    meta = read_mask_generation_meta(str(out))
-    assert meta is not None
-    assert meta.get("mask_style") == MASK_STYLE_DELTA
-    assert "hispecdrp_wavelength_columns" in meta
-    assert "disk_wavelength_columns" in meta
-    data = np.loadtxt(str(out), comments="#")
-    assert data.ndim == 2 and data.shape[1] == 2
-    assert np.isclose(np.sum(data[:, 1]), 1.0, rtol=0.0, atol=1e-12)
-    m = MaskLines.load(str(out))
-    assert m.line_lambda_um.size == data.shape[0]
-    assert np.allclose(m.line_lambda_um * 1e3, data[:, 0])
-
-
-@pytest.mark.parametrize("template_basename", ["lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5"])
-def test_build_line_mask_from_template_default_output_includes_mask_style(
-    tmp_path, template_basename
-):
+def test_build_line_mask_from_template(tmp_path):
+    """The template mask is written as ``<stem>.mask.fits`` with weights summing to 1, and the saved file matches the returned mask."""
     here = os.path.dirname(__file__)
     tpl = os.path.normpath(
-        os.path.join(here, "..", "..", "hispecdrp", "data", "templates", template_basename)
+        os.path.join(here, "..", "..", "hispecdrp", "data", "templates", "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5")
     )
     if not os.path.isfile(tpl):
         pytest.skip(f"missing template: {tpl}")
-    path_written, _entries = build_line_mask_from_template(
-        tpl,
-        masks_directory=str(tmp_path),
-        output_path=None,
-        wl_min_um=1.45,
-        wl_max_um=1.55,
+    # Narrow band keeps the full mask-build path but cuts wall time ~5-10x.
+    path_written, line_mask = build_line_mask_from_template(
+        tpl, masks_directory=str(tmp_path), wl_min_um=1.45, wl_max_um=1.55
     )
-    expect = tmp_path / f"{Path(tpl).stem}.{MASK_STYLE_DELTA}.mas"
-    assert Path(path_written) == expect.resolve()
-    assert expect.is_file()
-
-
-def test_masklines_save_default_name_includes_mask_style(tmp_path):
-    m = MaskLines.from_delta_centers_um(
-        np.array([1.0, 1.1]),
-        np.array([0.4, 0.6]),
-        metadata={"template_path": "/x/foo.h5"},
-    )
-    p = m.save(masks_directory=str(tmp_path))
-    assert Path(p).name == "foo.delta.mas"
-    m2 = MaskLines.load(p)
-    assert m2.mask_style == "delta"
-    assert m2.line_lambda_um.size == 2
-
-
-def test_masklines_save_tophat_default_name_includes_mask_style(tmp_path):
-    m = MaskLines.from_tophat_segment_edges_um(
-        np.array([1.0, 1.2]),
-        np.array([1.01, 1.21]),
-        np.array([1.0, 2.0]),
-        metadata={"template_path": "/data/bar.h5"},
-    )
-    p = m.save(masks_directory=str(tmp_path))
-    assert Path(p).name == "bar.tophat.mas"
-    m2 = MaskLines.load(p)
-    assert m2.mask_style == MASK_STYLE_TOPHAT
-    assert m2.line_lambda_um.size == 2
+    assert Path(path_written) == (tmp_path / f"{Path(tpl).stem}.mask.fits").resolve()
+    assert np.isclose(np.sum(line_mask.weights), 1.0, rtol=0.0, atol=1e-12)
+    assert np.all((line_mask.centers >= 1.45) & (line_mask.centers <= 1.55))
+    loaded = LineMask.load(path_written)
+    assert not loaded.optimized
+    np.testing.assert_array_equal(loaded.centers, line_mask.centers)
+    assert loaded.metadata["generator"] == "hispecdrp.utils.line_mask_utils.build_line_mask_from_template"
 
 
 def test_compare_line_center_lists_um_counts():
@@ -388,7 +219,7 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
     model.spec_dq_fib2 = np.zeros((1, 64), dtype=np.uint32)
 
     def _stub_run_ccf_line_mask_for_fiber(**kwargs):
-        mw = np.asarray(kwargs["mask_wavelength"], dtype=np.float64).ravel()
+        mw = kwargs["mask_lines"].centers
         assert mw.size == 1
         assert kwargs["chunk_width_vel"] == "LBL"
         assert abs(float(kwargs["ccf_half_window_m_s"]) - lmu.CCFOPT_SINGLE_LINE_STELLAR_RV_KW["v_half_window_m_s"]) < 1e-6
@@ -417,14 +248,11 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
         _stub_run_ccf_line_mask_for_fiber,
     )
 
-    seed_path = tmp_path / "seed.delta.mas"
-    MaskLines.from_delta_centers_um(
-        np.array([seed_lam]),
-        np.array([1.0]),
-    ).save(output_path=str(seed_path))
+    seed_path = tmp_path / "seed.mask.fits"
+    LineMask([seed_lam], [1.0]).save(seed_path)
 
-    out_path = tmp_path / "from_l2.ccfopt.delta.mas"
-    path, entries = lmu.build_ccfopt_line_mask_from_l2_single_line_ccf(
+    out_path = tmp_path / "from_l2.ccfopt.mask.fits"
+    path, line_mask = lmu.build_ccfopt_line_mask_from_l2_single_line_ccf(
         str(seed_path),
         model,
         fiber=2,
@@ -435,13 +263,12 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
         max_rv_err_m_s=None,
     )
     assert Path(path).is_file()
-    assert len(entries) == 1
+    assert len(line_mask) == 1
     expected = seed_lam * (1.0 + rv_m_s / C_M_S)
-    recovered = entries[0].wavelength_nm * 1.0e-3
+    recovered = line_mask[0]["center"]
     assert abs(recovered - expected) / expected * C_M_S < 1.0
-    assert abs(float(entries[0].weight) - 1.0) < 1e-9
-    meta = read_mask_generation_meta(path)
-    assert meta is not None
+    assert abs(line_mask[0]["weight"] - 1.0) < 1e-9
+    meta = LineMask.load(path).metadata
     assert "build_ccfopt_line_mask_from_l2_single_line_ccf" in str(
         meta.get("generator", "")
     )
@@ -458,11 +285,8 @@ def test_build_ccfopt_line_mask_from_rvccf_table_shifts_and_weights(tmp_path):
     seed_lam = 1.50
     rv_m_s = 100.0
     contrast = 0.4
-    seed_path = tmp_path / "seed.delta.mas"
-    MaskLines.from_delta_centers_um(
-        np.array([seed_lam]),
-        np.array([1.0]),
-    ).save(output_path=str(seed_path))
+    seed_path = tmp_path / "seed.mask.fits"
+    LineMask([seed_lam], [1.0]).save(seed_path)
 
     v_min, v_max, v_step = -500.0, 500.0, 25.0
     v_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
@@ -479,8 +303,8 @@ def test_build_ccfopt_line_mask_from_rvccf_table_shifts_and_weights(tmp_path):
             "V_STEP": np.array([v_step], dtype=np.float64),
         }
     )
-    out_path = tmp_path / "from_rvccf.ccfopt.delta.mas"
-    path, entries = build_ccfopt_line_mask_from_rvccf_table(
+    out_path = tmp_path / "from_rvccf.ccfopt.mask.fits"
+    path, line_mask = build_ccfopt_line_mask_from_rvccf_table(
         str(seed_path),
         tbl,
         template_path=str(tmp_path / "synthetic.h5"),
@@ -488,13 +312,12 @@ def test_build_ccfopt_line_mask_from_rvccf_table_shifts_and_weights(tmp_path):
         masks_directory=str(tmp_path),
     )
     assert Path(path).is_file()
-    assert len(entries) == 1
+    assert len(line_mask) == 1
     expected = seed_lam * (1.0 + rv_m_s / C_M_S)
-    recovered = entries[0].wavelength_nm * 1.0e-3
+    recovered = line_mask[0]["center"]
     assert abs(recovered - expected) / expected * C_M_S < 1.0
-    assert abs(float(entries[0].weight) - 1.0) < 1e-9
-    meta = read_mask_generation_meta(path)
-    assert meta is not None
+    assert abs(line_mask[0]["weight"] - 1.0) < 1e-9
+    meta = LineMask.load(path).metadata
     assert meta.get("mask_weight_definition") == "abs_gaussian_ccf_contrast"
     assert "build_ccfopt_line_mask_from_rvccf_table" in str(meta.get("generator", ""))
 
@@ -506,11 +329,8 @@ def test_build_ccfopt_line_mask_from_rvccf_table_rejects_cross_order_bad_rv(tmp_
     from hispecdrp.utils.line_mask_utils import build_ccfopt_line_mask_from_rvccf_table
 
     seed_lam = 1.50
-    seed_path = tmp_path / "seed.delta.mas"
-    MaskLines.from_delta_centers_um(
-        np.array([seed_lam]),
-        np.array([1.0]),
-    ).save(output_path=str(seed_path))
+    seed_path = tmp_path / "seed.mask.fits"
+    LineMask([seed_lam], [1.0]).save(seed_path)
 
     def _tbl(rv_vals: list[float]) -> Table:
         v_min, v_max, v_step = -500.0, 500.0, 25.0
@@ -530,16 +350,16 @@ def test_build_ccfopt_line_mask_from_rvccf_table_rejects_cross_order_bad_rv(tmp_
             )
         return Table(rows)
 
-    good_path = tmp_path / "good.ccfopt.delta.mas"
-    _, good_entries = build_ccfopt_line_mask_from_rvccf_table(
+    good_path = tmp_path / "good.ccfopt.mask.fits"
+    _, good_mask = build_ccfopt_line_mask_from_rvccf_table(
         str(seed_path),
         _tbl([100.0]),
         output_path=str(good_path),
         masks_directory=str(tmp_path),
     )
-    assert len(good_entries) == 1
+    assert len(good_mask) == 1
 
-    bad_path = tmp_path / "bad.ccfopt.delta.mas"
+    bad_path = tmp_path / "bad.ccfopt.mask.fits"
     with pytest.raises(ValueError, match="kept no lines"):
         build_ccfopt_line_mask_from_rvccf_table(
             str(seed_path),
@@ -562,15 +382,11 @@ def test_build_ccfopt_line_mask_recovers_offset_center(tmp_path):
     sigma = true_lam * 1500.0 / C_M_S
     flux = 1.0 - 0.6 * np.exp(-0.5 * ((wave - true_lam) / sigma) ** 2)
 
-    seed_path = tmp_path / "seed.delta.mas"
-    MaskLines.from_delta_centers_um(
-        np.array([seed_lam]),
-        np.array([1.0]),
-        metadata={"template_path": str(tmp_path / "synthetic.h5")},
-    ).save(output_path=str(seed_path))
+    seed_path = tmp_path / "seed.mask.fits"
+    LineMask([seed_lam], [1.0]).save(seed_path)
 
-    out_path = tmp_path / "synthetic.ccfopt.delta.mas"
-    path, entries = build_ccfopt_line_mask_from_template_and_seed(
+    out_path = tmp_path / "synthetic.ccfopt.mask.fits"
+    path, line_mask = build_ccfopt_line_mask_from_template_and_seed(
         str(tmp_path / "synthetic.h5"),
         str(seed_path),
         wave_um=wave,
@@ -587,13 +403,12 @@ def test_build_ccfopt_line_mask_recovers_offset_center(tmp_path):
         masks_directory=str(tmp_path),
     )
     assert Path(path).is_file()
-    assert len(entries) == 1
-    assert abs(float(np.sum([e.weight for e in entries])) - 1.0) < 1e-9
-    recovered = entries[0].wavelength_nm * 1.0e-3
+    assert len(line_mask) == 1
+    assert abs(float(np.sum(line_mask.weights)) - 1.0) < 1e-9
+    recovered = line_mask[0]["center"]
     # Closer to truth than the biased seed, and within ~one fine-search half-width.
     assert abs(recovered - true_lam) < abs(seed_lam - true_lam)
     assert abs(recovered - true_lam) / true_lam * C_M_S < 500.0
-    meta = read_mask_generation_meta(path)
-    assert meta is not None
+    meta = LineMask.load(path).metadata
     assert meta.get("mask_weight_definition") == "abs_gaussian_ccf_contrast"
-    assert Path(path).name.endswith(".ccfopt.delta.mas")
+    assert Path(path).name.endswith(".ccfopt.mask.fits")

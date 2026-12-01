@@ -16,7 +16,6 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from typing import Any, Literal
 
-from astropy import units as u
 from astropy.table import Table
 from astropy.modeling import fitting
 from astropy.modeling.models import Const1D, Gaussian1D, Polynomial1D
@@ -32,12 +31,10 @@ from pathlib import Path
 
 from hispecdrp.utils.physical_constants import C_M_S
 from ..lanczos import MAX_LANCZOS_ORDER, get_lanczos_weights, interpolate_lanczos
+from ..line_masks import LineMask, filter_blended_lines
 from hispecdrp.utils.line_mask_utils import (
-    MaskLineStyle,
-    MaskLines,
     pixel_edges_from_wavelength,
     restrict_mask_to_chunk,
-    stellar_rv_ccf_mask_lines,
 )
 
 from ....datamodels.dqflags import DQ_FLAGS
@@ -177,7 +174,7 @@ def validate_line_mask_line_window_chunking_config(
 def line_mask_line_window_velocity_half_width_m_s(
     wave: np.ndarray,
     order_tasks: list[tuple[int, int]],
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     *,
     v_center_m_s: float,
     zb: float,
@@ -289,7 +286,7 @@ def mask_line_window_spectrum_band_um(
 
 
 def count_mask_lines_in_observed_wavelength_interval(
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     *,
     wl_lo_um: float,
     wl_hi_um: float,
@@ -302,8 +299,8 @@ def count_mask_lines_in_observed_wavelength_interval(
     Uses the same Doppler mapping as :func:`doppler_shift_from_barycenter` at
     ``v_center_m_s``.
     """
-    lam_r = np.asarray(mask_lines.line_lambda_um, dtype=np.float64).ravel()
-    wt = np.asarray(mask_lines.weight, dtype=np.float64).ravel()
+    lam_r = mask_lines.centers
+    wt = mask_lines.weights
     if lam_r.size == 0:
         return 0
     lam_obs = doppler_shift_from_barycenter(lam_r, float(v_center_m_s), float(zb))
@@ -314,7 +311,7 @@ def count_mask_lines_in_observed_wavelength_interval(
 
 def build_line_mask_chunk_wavelength_intervals_line_by_line(
     wave_um: np.ndarray,
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     *,
     v_center_m_s: float,
     zb: float,
@@ -367,8 +364,8 @@ def build_line_mask_chunk_wavelength_intervals_line_by_line(
             np.array([], dtype=np.float64),
         )
 
-    lam_r = np.asarray(mask_lines.line_lambda_um, dtype=np.float64).ravel()
-    wt = np.asarray(mask_lines.weight, dtype=np.float64).ravel()
+    lam_r = mask_lines.centers
+    wt = mask_lines.weights
     if lam_r.size == 0:
         return (
             np.array([], dtype=np.float64),
@@ -435,7 +432,7 @@ def build_line_mask_chunk_wavelength_intervals_line_by_line(
 
 def line_mask_n_chunks_for_order_line_by_line(
     wave_um: np.ndarray,
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     *,
     v_center_m_s: float,
     zb: float,
@@ -4382,7 +4379,7 @@ def process_one_order_rvs(
 
 
 # =============================================================================
-# Mask-shift line CCF (SPIROU .mas / KPF two-column)
+# Mask-shift line CCF (LineMask)
 # =============================================================================
 
 @njit(cache=True)
@@ -4984,7 +4981,7 @@ def rv_per_chunks_line_mask(
     spec: np.ndarray,
     spec_err: np.ndarray,
     dq_bad_mask: np.ndarray,
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     *,
     chunk_width_vel: float | str,
     v_min_m_s: float = V_MIN_DEFAULT_M_S,
@@ -4998,6 +4995,7 @@ def rv_per_chunks_line_mask(
     mask_ccf_pixel_interp_order: int = 3,
     line_mask_line_chunk_v_center_m_s: float | None = None,
     gaussian_seed_mean_m_s: float | None = None,
+    line_width_m_s: float = 0.0,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
@@ -5044,8 +5042,9 @@ def rv_per_chunks_line_mask(
         and interpolation.
     dq_bad_mask : np.ndarray
         True where pixel should be excluded (e.g. DO_NOT_USE).
-    mask_lines : MaskLines
-        Full-order mask; restricted per chunk via :func:`~hispecdrp.utils.line_mask_utils.restrict_mask_to_chunk`.
+    mask_lines : LineMask
+        The lines of this order (see :meth:`~hispecdrp.primitives.utils.line_masks.LineMask.get_order_lines`);
+        restricted per chunk via :func:`~hispecdrp.utils.line_mask_utils.restrict_mask_to_chunk`.
     chunk_width_vel : float or str
         How the order is chunked. ``"LBL"`` gives one chunk per mask line (requires finite
         ``line_mask_line_chunk_v_center_m_s``): the line's Voronoi cell cut down to a band of
@@ -5080,6 +5079,9 @@ def rv_per_chunks_line_mask(
         Optional Gaussian-fit seed (m s⁻¹) when
         ``line_mask_line_chunk_v_center_m_s`` is unset (e.g. centered-grid /
         auto-scout center).
+    line_width_m_s : float, optional
+        The full width in m/s of every mask line, centered on the line. ``0`` makes every
+        line a delta function.
 
     Returns
     -------
@@ -5286,7 +5288,7 @@ def rv_per_chunks_line_mask(
             v_max_m_s=v_r_hi,
             zb=zb,
         )
-        if mask_c.line_lambda_um.size == 0:
+        if len(mask_c) == 0:
             continue
 
         left_edges, right_edges = pixel_edges_from_wavelength(w_c)
@@ -5307,10 +5309,10 @@ def rv_per_chunks_line_mask(
                 s_use,
                 sn,
                 e_use,
-                mask_c.line_lambda_um.astype(np.float64),
-                mask_c.line_left_edge.to_value(u.um).astype(np.float64),
-                mask_c.line_right_edge.to_value(u.um).astype(np.float64),
-                mask_c.weight.astype(np.float64),
+                mask_c.centers,
+                mask_c.centers * (1.0 - 0.5 * line_width_m_s / C_M_S),
+                mask_c.centers * (1.0 + 0.5 * line_width_m_s / C_M_S),
+                mask_c.weights,
                 w_lo_out,
                 w_hi_out,
                 float(wl_center),
@@ -5591,9 +5593,7 @@ def run_ccf_line_mask_for_fiber(
     do_orders: list[int],
     order_vec: list[int],
     chunk_width_vel: float | str,
-    mask_path: str | None,
-    mask_wavelength=None,
-    mask_weight=None,
+    mask_lines: LineMask,
     v_min_m_s: float = V_MIN_DEFAULT_M_S,
     v_max_m_s: float = V_MAX_DEFAULT_M_S,
     v_step_m_s: float = V_STEP_DEFAULT_M_S,
@@ -5606,7 +5606,10 @@ def run_ccf_line_mask_for_fiber(
     min_good_pixels: int = 10,
     mask_ccf_pixel_interp_order: int = 3,
     mask_ccf_method: str = "tophat",
-    line_width_m_s: float | None = None,
+    line_width_m_s: float = 0.0,
+    mask_blend_separation_m_s: float = 0.0,
+    mask_max_blend_ratio: float = 0.1,
+    mask_min_depth: float = 0.0,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
@@ -5629,8 +5632,8 @@ def run_ccf_line_mask_for_fiber(
     ``mask_ccf_pixel_interp_order``.
 
     Reads ``SPEC_FIB*``, ``SPEC_ERR_FIB*``, ``SPEC_DQ_FIB*``, ``WAVE_FIB*`` from
-    ``input_model``, resolves mask lines via :func:`~hispecdrp.utils.line_mask_utils.stellar_rv_ccf_mask_lines`, and processes
-    each requested echelle order with :func:`rv_per_chunks_line_mask`.
+    ``input_model``, filters the mask lines with
+    :func:`~hispecdrp.primitives.utils.line_masks.filter_blended_lines`, and processes each requested echelle order with :func:`rv_per_chunks_line_mask`.
     Per-chunk CCFs use Numba Lanczos / linear sampling
     (:func:`_calc_mask_ccf_chunks_numba` / :func:`~hispecdrp.primitives.utils.lanczos.interpolate_lanczos`, controlled by
     ``mask_ccf_pixel_interp_order`` and parallelized under ``max_cores``). Final RVs are
@@ -5651,12 +5654,10 @@ def run_ccf_line_mask_for_fiber(
         How each order is chunked: ``"LBL"`` for one chunk per mask line (requires finite
         ``ccf_center_m_s``), ``"order"`` for one chunk per order, or a number for the largest
         chunk width in km/s. See :func:`rv_per_chunks_line_mask`.
-    mask_path : str or None
-        Path to mask file when not using in-memory ``mask_wavelength`` / ``mask_weight``;
-        ``None`` selects the packaged default (see README). Loaded via :meth:`~hispecdrp.utils.line_mask_utils.MaskLines.load`.
-    mask_wavelength, mask_weight : array-like or None, optional
-        When **both** are set, build the mask in memory (rest wavelengths in µm, weights same
-        length) and ignore ``mask_path`` for loading. See :func:`~hispecdrp.utils.line_mask_utils.stellar_rv_ccf_mask_lines`.
+    mask_lines : LineMask
+        The line mask. For an optimized mask, each order uses only the mask rows of that order
+        and this fiber, at their center plus their wavelength bias
+        (:meth:`~hispecdrp.primitives.utils.line_masks.LineMask.get_order_lines`).
     v_min_m_s, v_max_m_s, v_step_m_s : float, optional
         **Broad** uniform velocity search (m s⁻¹). When ``ccf_center_m_s`` is set,
         only ``v_step_m_s`` is used (as the sampling of the centered window);
@@ -5685,9 +5686,15 @@ def run_ccf_line_mask_for_fiber(
     mask_ccf_method : str, optional
         The per-chunk CCF, ``"tophat"`` (Numba Lanczos sampling) or ``"spline"`` (cubic spline
         of the spectrum, read at delta lines and integrated over tophat lines).
-    line_width_m_s : float or None, optional
-        The full width in m/s given to every mask line, in place of the widths stored in the
-        mask. ``0`` makes every line a delta function. ``None`` keeps the mask's own line edges.
+    line_width_m_s : float, optional
+        The full width in m/s of every mask line. ``0`` (the default) makes every line a delta
+        function.
+    mask_blend_separation_m_s, mask_max_blend_ratio, mask_min_depth : float, optional
+        The blend test and depth cut applied to the mask right after it is loaded, with
+        :func:`~hispecdrp.primitives.utils.line_masks.filter_blended_lines`: a line is rejected
+        when a line within ``mask_blend_separation_m_s`` is deeper than ``mask_max_blend_ratio``
+        times its weight, or when its weight is below ``mask_min_depth``. With the defaults, a
+        separation and minimum depth of 0, no line is rejected.
 
     Returns
     -------
@@ -5709,7 +5716,7 @@ def run_ccf_line_mask_for_fiber(
     Notes
     -----
     Mask and algorithm provenance: module docstring ``References``;
-    ``hispecdrp/data/masks/README.md``.
+    ``hispecdrp/data/ccf_masks/README.md``.
     """
 
     logger.info(
@@ -5795,30 +5802,21 @@ def run_ccf_line_mask_for_fiber(
     )
     err = science_centroid_spec_err(spec, err, spec_uncal, spec_uncal_err)
 
-    # Load mask before building the velocity grid so line-window mode can tighten broad ``v``.
-    mask_lines, mask_src_label = stellar_rv_ccf_mask_lines(
-        mask_path=mask_path,
-        mask_wavelength=mask_wavelength,
-        mask_weight=mask_weight,
+    # Filter the mask before building the velocity grid so line-window mode can tighten broad ``v``.
+    n_loaded = len(mask_lines)
+    mask_lines = filter_blended_lines(
+        mask_lines,
+        min_separation=mask_blend_separation_m_s,
+        max_blend_ratio=mask_max_blend_ratio,
+        min_depth=mask_min_depth,
     )
-    if mask_lines.line_lambda_um.size == 0:
-        raise ValueError(f"Mask loaded no lines: {mask_src_label}")
-    # Give every line the requested width, in place of the widths stored in the mask.
-    if line_width_m_s is not None:
-        centers = mask_lines.line_lambda_um
-        if float(line_width_m_s) == 0.0:
-            mask_lines = MaskLines.from_delta_centers_um(centers, mask_lines.weight)
-        else:
-            half = 0.5 * float(line_width_m_s) / C_M_S
-            mask_lines = MaskLines.from_tophat_segment_edges_um(
-                centers * (1.0 - half),
-                centers * (1.0 + half),
-                mask_lines.weight,
-            )
+    if len(mask_lines) == 0:
+        raise ValueError("The mask has no lines left after the blend test and depth cut.")
     logger.info(
-        "CCF line_mask: loaded mask source=%s n_line_segments=%d",
-        mask_src_label,
-        int(mask_lines.line_lambda_um.size),
+        "CCF line_mask: mask n_rows=%d optimized=%s, %d rows left after the blend test and depth cut",
+        n_loaded,
+        mask_lines.optimized,
+        len(mask_lines),
     )
 
     # TODO: refine mask-CCF DQ filtering policy. Today we only gate on DO_NOT_USE;
@@ -5931,6 +5929,7 @@ def run_ccf_line_mask_for_fiber(
             _kw_sc = {
                 "min_good_pixels": int(min_good_pixels),
                 "mask_ccf_pixel_interp_order": int(mask_ccf_pixel_interp_order),
+                "line_width_m_s": float(line_width_m_s),
                 **kw_rv_line_chunking,
             }
             try:
@@ -5939,7 +5938,7 @@ def run_ccf_line_mask_for_fiber(
                     _s_sc,
                     _e_sc,
                     _d_sc,
-                    mask_lines,
+                    mask_lines.get_order_lines(_ord_sc, fiber),
                     chunk_width_vel="order",
                     v_min_m_s=v_min_use,
                     v_max_m_s=v_max_use,
@@ -6021,8 +6020,11 @@ def run_ccf_line_mask_for_fiber(
         kw_rv = {
             "min_good_pixels": int(min_good_pixels),
             "mask_ccf_pixel_interp_order": int(mask_ccf_pixel_interp_order),
+            "line_width_m_s": float(line_width_m_s),
             **kw_rv_line_chunking,
         }
+        # The lines of this order, which for an optimized mask are its rows of this order and fiber.
+        order_lines = mask_lines.get_order_lines(order, fiber)
         if centered and ccf_center_m_s is not None and math.isfinite(float(ccf_center_m_s)):
             kw_rv["gaussian_seed_mean_m_s"] = float(ccf_center_m_s)
         elif (
@@ -6039,7 +6041,7 @@ def run_ccf_line_mask_for_fiber(
                 s,
                 e,
                 d_bad,
-                mask_lines,
+                order_lines,
                 chunk_width_vel="order",
                 v_min_m_s=v_min_use,
                 v_max_m_s=v_max_use,
@@ -6110,7 +6112,7 @@ def run_ccf_line_mask_for_fiber(
                 s,
                 e,
                 d_bad,
-                mask_lines,
+                order_lines,
                 chunk_width_vel=chunk_width_vel,
                 v_min_m_s=float(v_min_use),
                 v_max_m_s=float(v_max_use),
@@ -6140,7 +6142,7 @@ def run_ccf_line_mask_for_fiber(
                 s,
                 e,
                 d_bad,
-                mask_lines,
+                order_lines,
                 chunk_width_vel=chunk_width_vel,
                 v_min_m_s=float(v_min_use),
                 v_max_m_s=float(v_max_use),
@@ -6170,7 +6172,7 @@ def run_ccf_line_mask_for_fiber(
                 s,
                 e,
                 d_bad,
-                mask_lines,
+                order_lines,
                 chunk_width_vel=chunk_width_vel,
                 v_min_m_s=v_min_use,
                 v_max_m_s=v_max_use,
@@ -6377,7 +6379,7 @@ def run_ccf_line_mask_for_fiber(
             if kw_rv_line_chunking:
                 n_geom_dbg = line_mask_n_chunks_for_order_line_by_line(
                     w,
-                    mask_lines,
+                    order_lines,
                     v_center_m_s=float(kw_rv_line_chunking["line_mask_line_chunk_v_center_m_s"]),
                     zb=float(zb),
                     min_good_pixels=int(min_good_pixels),

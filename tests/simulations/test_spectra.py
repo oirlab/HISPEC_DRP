@@ -2,7 +2,10 @@
 
 from pathlib import Path
 
+import numpy as np
+
 from hispecdrp.datamodels import HISPECConfig
+from hispecdrp.primitives.utils.line_masks import LineMask
 from hispecdrp.simulations.simulate_spectra import (
     make_ccfopt_mask,
     make_l2,
@@ -63,11 +66,8 @@ def test_make_l2_single_order_shape():
 
 
 def test_ensure_lsf_ccfopt_mask_reuses_full_band(tmp_path):
-    dest = tmp_path / f"{Path(LTE040).stem}.lsf.ccfopt.delta.mas"
-    dest.write_text(
-        '# HISPEC_DRP_MASK_META {"n_lines": 867, "n_seed_lines": 1066}\n'
-        "1000.0 1.0\n"
-    )
+    dest = tmp_path / f"{Path(LTE040).stem}.lsf.ccfopt.mask.fits"
+    LineMask(np.linspace(1.0, 1.1, 867), np.ones(867)).save(dest)
     path = ensure_lsf_ccfopt_mask(LTE040, tmp_path, fiber=1)
     assert path == str(dest)
 

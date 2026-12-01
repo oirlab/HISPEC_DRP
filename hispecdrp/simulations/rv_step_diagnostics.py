@@ -690,7 +690,7 @@ def build_extract_matched_ccfopt_mask(
     fiberflat, then runs line-by-line ccfopt on that L2.
 
     Prefer this over convolving an ideal geometric-WAVE L2 with ProcessLFC LSF
-    (``*.lfc_lsf.ccfopt.delta.mas``): line shapes then match the rate-map path.
+    (``*.lfc_lsf.ccfopt.mask.fits``): line shapes then match the rate-map path.
     LFC WAVE + identity fiberflat remain the main ≪1 m/s bias fix; this mask
     only aligns ccfopt centroids with extract-matched line profiles.
 
@@ -750,7 +750,7 @@ def build_extract_matched_ccfopt_mask(
         fiber=fiber,
         rebuild_seed=rebuild_seed,
         l2=l2,
-        mask_suffix=".extract_matched.ccfopt.delta.mas",
+        mask_suffix=".extract_matched.ccfopt.mask.fits",
         **ccfopt_overrides,
     )
     info = {

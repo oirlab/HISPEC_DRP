@@ -14,7 +14,7 @@ from hispecdrp.primitives.utils.ccf.ccf_utils import (
     fit_ccf_rv_rows_numba,
     rv_per_chunks_line_mask,
 )
-from hispecdrp.utils.line_mask_utils import MaskLines
+from hispecdrp.primitives.utils.line_masks import LineMask
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "test_data" / "ccf_line_mask_chunk0.npz"
 
@@ -110,7 +110,7 @@ def test_rv_per_chunks_line_mask_accepts_decreasing_wavelength():
     spec = 1.0 - 0.5 * np.exp(-0.5 * ((w_inc - lam0) / 1.5e-4) ** 2)
     err = np.full(n, 0.01, dtype=np.float64)
     dq = np.zeros(n, dtype=bool)
-    mask = MaskLines.from_delta_centers_um(np.array([lam0]), np.array([1.0]))
+    mask = LineMask([lam0], [1.0])
     kw = dict(
         chunk_width_vel="LBL",
         v_min_m_s=-20_000.0,

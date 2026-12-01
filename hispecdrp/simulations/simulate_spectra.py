@@ -31,9 +31,9 @@ from ..utils.line_mask_utils import (
     build_ccfopt_line_mask_from_l2_line_by_line_rv,
     build_line_mask_from_template,
     paired_line_mask_path_for_template,
-    read_mask_generation_meta,
 )
 from ..primitives import StellarRVCCFPrimitive
+from ..primitives.utils.line_masks import LineMask
 from .e2e_gaia import resolve_e2e_mjd_start
 from .e2e_support import templates_data_dir
 from .simulate_rate_map import SimulateRateMap, _upsample_spectrum
@@ -352,7 +352,7 @@ def make_ccfopt_mask(
     **ccfopt_overrides,
 ) -> tuple[str, str, datamodels.L2Model]:
     """
-    Build a CCF-opt delta mask from a template via seed detection, ideal L2, and line-by-line RV.
+    Build a CCF-opt line mask from a template via seed detection, ideal L2, and line-by-line RV.
 
     Runs gradient seed detection on the 1D template, paints an injected-RV=0 L2 with
     :func:`make_l2` (unless ``l2`` is provided), then calls
@@ -361,10 +361,10 @@ def make_ccfopt_mask(
 
     When ``lsf_model`` is provided (ProcessLFC ``GaussianLSFModel``), the L2 is
     convolved with that empirical LSF and the default product name is
-    ``<stem>.lfc_lsf.ccfopt.delta.mas``. When ``apply_lsf=True`` without
+    ``<stem>.lfc_lsf.ccfopt.mask.fits``. When ``apply_lsf=True`` without
     ``lsf_model``, the HDF PSF→1-D LSF is used and the default name is
-    ``<stem>.lsf.ccfopt.delta.mas``. Pass a prebuilt ``l2`` (e.g. extract-matched
-    under LFC WAVE) with ``mask_suffix=".extract_matched.ccfopt.delta.mas"`` to
+    ``<stem>.lsf.ccfopt.mask.fits``. Pass a prebuilt ``l2`` (e.g. extract-matched
+    under LFC WAVE) with ``mask_suffix=".extract_matched.ccfopt.mask.fits"`` to
     skip painting; ``apply_lsf`` / ``lsf_model`` are ignored in that case.
 
     Returns ``(seed_mask_path, ccfopt_mask_path, l2_at_zero_rv)``.
@@ -375,16 +375,16 @@ def make_ccfopt_mask(
     template_path = get_spectral_template_path(template, base_dir=base_dir)
     stem = Path(template).stem
 
-    seed_mask = out_dir / f"{stem}.delta.mas"
+    seed_mask = out_dir / f"{stem}.mask.fits"
     if mask_suffix is None:
         if l2 is not None:
-            mask_suffix = ".extract_matched.ccfopt.delta.mas"
+            mask_suffix = ".extract_matched.ccfopt.mask.fits"
         elif lsf_model is not None:
-            mask_suffix = ".lfc_lsf.ccfopt.delta.mas"
+            mask_suffix = ".lfc_lsf.ccfopt.mask.fits"
         elif apply_lsf:
-            mask_suffix = ".lsf.ccfopt.delta.mas"
+            mask_suffix = ".lsf.ccfopt.mask.fits"
         else:
-            mask_suffix = ".ccfopt.delta.mas"
+            mask_suffix = ".ccfopt.mask.fits"
     if not str(mask_suffix).startswith("."):
         mask_suffix = "." + str(mask_suffix)
     ccfopt_mask = out_dir / f"{stem}{mask_suffix}"
@@ -439,18 +439,16 @@ def ensure_lsf_ccfopt_mask(
     **build_kwargs,
 ) -> str:
     """
-    Return a full-band ``*.lsf.ccfopt.delta.mas`` path, building it if needed.
+    Return a full-band ``*.lsf.ccfopt.mask.fits`` path, building it if needed.
 
-    The packaged ``lte040...lsf.ccfopt.delta.mas`` is a two-order smoke file
-    (``n_lines=18``). Ideal-spectrum recovery needs the full echelle product
+    The packaged ``lte040...lsf.ccfopt.mask.fits`` is a two-order smoke file
+    (18 lines). Ideal-spectrum recovery needs the full echelle product
     written by :func:`make_ccfopt_mask` with ``apply_lsf=True``.
     """
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    dest = out_dir / f"{Path(template).stem}.lsf.ccfopt.delta.mas"
-    meta = read_mask_generation_meta(str(dest)) if dest.is_file() else None
-    n_lines = int((meta or {}).get("n_lines") or 0)
-    if dest.is_file() and n_lines >= int(min_lines):
+    dest = out_dir / f"{Path(template).stem}.lsf.ccfopt.mask.fits"
+    if dest.is_file() and len(LineMask.load(dest)) >= int(min_lines):
         return str(dest)
     _, path, _ = make_ccfopt_mask(
         template,
@@ -472,11 +470,11 @@ def make_ccfopt_mask_lsf_matched(
     lsf_model=None,
     **kwargs,
 ) -> tuple[str, str, datamodels.L2Model]:
-    """Build an LSF-matched ``*.ccfopt.delta.mas`` from an ideal L2.
+    """Build an LSF-matched ``*.ccfopt.mask.fits`` from an ideal L2.
 
     Pass ``lsf_model`` (ProcessLFC ``GaussianLSFModel``) for an empirical LFC
-    LSF product (``*.lfc_lsf.ccfopt.delta.mas``). Otherwise uses the HDF PSF
-    library (``*.lsf.ccfopt.delta.mas``).
+    LSF product (``*.lfc_lsf.ccfopt.mask.fits``). Otherwise uses the HDF PSF
+    library (``*.lsf.ccfopt.mask.fits``).
     """
     return make_ccfopt_mask(
         template,
@@ -494,7 +492,7 @@ def stellar_rv_kwargs_for_ideal_spectrum(
     *,
     template: str,
     mask_path: str | None = None,
-    mask_style: str = "ccfopt.delta",
+    mask_variant: str = "ccfopt",
     spectrograph: str = "BSPEC",
     fiber: int = 1,
     order_start: int | None = None,
@@ -513,10 +511,10 @@ def stellar_rv_kwargs_for_ideal_spectrum(
     inj_m_s = float(bulk_rv_km_s) * 1000.0
     orders = hispec_config.HISPECConfig.get_order_list(spectrograph, order_start, order_end)
     if mask_path is None:
-        mask_path = paired_line_mask_path_for_template(template, mask_style=mask_style)
+        mask_path = paired_line_mask_path_for_template(template, variant=mask_variant)
     pars = {
         "algorithm": "line_mask",
-        "mask_path": str(mask_path),
+        "mask": str(mask_path),
         "ccf_input_velocity": inj_m_s,
         "do_fibers": [str(fiber)],
         "do_orders": orders,

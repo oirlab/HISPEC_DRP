@@ -5,10 +5,11 @@ import logging
 import math
 from concurrent.futures import ThreadPoolExecutor
 
-import astropy.units as u
 import numpy as np
 
-from ....utils.line_mask_utils import MaskLines, restrict_mask_to_chunk
+from ....utils.line_mask_utils import restrict_mask_to_chunk
+from ....utils.physical_constants import C_M_S
+from ..line_masks import LineMask
 from .ccf_common import (
     V_MAX_DEFAULT_M_S,
     V_MIN_DEFAULT_M_S,
@@ -551,7 +552,7 @@ def rv_per_chunks_line_mask_spline(
     spec: np.ndarray,
     spec_err: np.ndarray,
     dq_bad_mask: np.ndarray,
-    mask_lines: MaskLines,
+    mask_lines: LineMask,
     *,
     chunk_width_vel: float | str,
     v_min_m_s: float = V_MIN_DEFAULT_M_S,
@@ -565,6 +566,7 @@ def rv_per_chunks_line_mask_spline(
     gaussian_seed_mean_m_s: float | None = None,
     metrics_fit_half_width_m_s: float | None = None,
     line_set_velocity_m_s: float | None = None,
+    line_width_m_s: float = 0.0,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
@@ -584,7 +586,9 @@ def rv_per_chunks_line_mask_spline(
 
     Chunking matches :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`,
     including the meaning of ``chunk_width_vel`` (``"LBL"``, ``"order"`` or a width in km/s).
-    Tophat mask lines are integrated over their edges by :func:`compute_ccf_spline`.
+    Every mask line gets the full width ``line_width_m_s`` (m/s) about its center. Delta lines
+    (width 0) are read at their shifted center, and tophat lines are integrated over their
+    edges by :func:`compute_ccf_spline`.
     Stored CCF rows follow :data:`~hispecdrp.primitives.utils.ccf.ccf_utils.LINE_MASK_CCF_STORED_NEGATED_FROM_RAW`.
 
     The spline CCF freezes its line set at ``line_set_velocity_m_s`` when finite;
@@ -753,7 +757,7 @@ def rv_per_chunks_line_mask_spline(
             v_max_m_s=v_r_hi,
             zb=zb,
         )
-        if mask_c.line_lambda_um.size == 0:
+        if len(mask_c) == 0:
             continue
 
         n_good = int(np.sum(in_chunk))
@@ -762,14 +766,14 @@ def rv_per_chunks_line_mask_spline(
             s_c,
             e_c,
             spec_dq,
-            mask_c.line_lambda_um.astype(np.float64),
-            mask_c.weight.astype(np.float64),
+            mask_c.centers,
+            mask_c.weights,
             vel_grid=v_grid,
             zb=float(zb),
             use_variance=True,
             line_set_velocity=v_line_set,
-            line_lefts=mask_c.line_left_edge.to_value(u.um).astype(np.float64),
-            line_rights=mask_c.line_right_edge.to_value(u.um).astype(np.float64),
+            line_lefts=mask_c.centers * (1.0 - 0.5 * line_width_m_s / C_M_S),
+            line_rights=mask_c.centers * (1.0 + 0.5 * line_width_m_s / C_M_S),
         )
         if not np.any(np.isfinite(ccf_raw)):
             continue

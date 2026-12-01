@@ -59,7 +59,7 @@ browser behavior (see in-file constants and call sites).
 Notes
 -----
 Plotly layout code is **HISPEC DRP–original**. For mask file format and upstream
-line lists, see ``hispecdrp/data/masks/README.md`` and spirou-ccf/KPF references
+line lists, see ``hispecdrp/data/ccf_masks/README.md`` and spirou-ccf/KPF references
 in :mod:`~hispecdrp.primitives.utils.ccf.ccf_utils`.
 
 References
@@ -84,11 +84,11 @@ import numpy as np
 import plotly.graph_objects as go
 import plotly.io as pio
 from plotly.subplots import make_subplots
-from astropy import units as u
 
 from ....datamodels.dqflags import DQ_FLAGS
-from ....utils.line_mask_utils import restrict_mask_to_chunk, stellar_rv_ccf_mask_lines
+from ....utils.line_mask_utils import restrict_mask_to_chunk
 from ....utils.physical_constants import C_M_S
+from ...utils.line_masks import LineMask, filter_blended_lines
 from ..rv_combine_utils import (
     combine_rv_estimates_median_mad_weighted,
     combine_rvs_median_mad,
@@ -1437,6 +1437,7 @@ def collect_mask_overlay_payload_for_primitive(
     primitive,
     *,
     input_model,
+    mask_lines: LineMask,
     fiber: str,
     order_vec: list,
     chunk_rv_m_s: np.ndarray | None = None,
@@ -1466,17 +1467,13 @@ def collect_mask_overlay_payload_for_primitive(
     chunk center wavelength when ``chunk_wavelength_um`` aligns with the run.
     """
     vm, vx, _vs = _preview_ccf_velocity_range_m_s(primitive, input_model)
-    try:
-        mask_lines, _src = stellar_rv_ccf_mask_lines(
-            mask_path=getattr(primitive, "mask_path", None),
-            mask_wavelength=getattr(primitive, "mask_wavelength", None),
-            mask_weight=getattr(primitive, "mask_weight", None),
-        )
-    except (ValueError, OSError, IOError) as exc:
-        logger.warning(
-            "Stellar RV preview: mask overlay payload — cannot load mask: %s", exc
-        )
-        return None
+    # The same lines the CCF used.
+    mask_lines = filter_blended_lines(
+        mask_lines,
+        min_separation=1000.0 * float(primitive.mask_blend_separation),
+        max_blend_ratio=float(primitive.mask_max_blend_ratio),
+        min_depth=float(primitive.mask_min_depth),
+    )
 
     wave = getattr(input_model, f"WAVE_FIB{fiber}", None)
     spec = getattr(input_model, f"SPEC_FIB{fiber}", None)
@@ -1497,9 +1494,13 @@ def collect_mask_overlay_payload_for_primitive(
     v_in = primitive.get_ccf_input_velocity(input_model)
     zb_prim = primitive.get_zb(input_model)
     use_line_window = wbl and v_in is not None and math.isfinite(float(v_in))
+    # The full width in m/s that the CCF gives every mask line.
+    line_width_m_s = 0.0 if primitive.mask_line_width == "delta" else float(primitive.mask_line_width)
 
     entries: list[dict] = []
     for oi, order in enumerate(order_vec):
+        # The lines of this order, which for an optimized mask are its rows of this order and fiber.
+        order_lines = mask_lines.get_order_lines(order, fiber)
         w_row = np.asarray(wave[oi], dtype=np.float64)
         s_row = np.asarray(spec[oi], dtype=np.float64)
         if err is not None:
@@ -1527,7 +1528,7 @@ def collect_mask_overlay_payload_for_primitive(
         if use_line_window:
             wl_lo_a, wl_hi_a, wl_ctr_a = build_line_mask_chunk_wavelength_intervals_line_by_line(
                 w_row,
-                mask_lines,
+                order_lines,
                 v_center_m_s=float(v_in),
                 zb=zb_prim,
                 min_good_pixels=min_good,
@@ -1628,19 +1629,19 @@ def collect_mask_overlay_payload_for_primitive(
             )
 
             mask_o = restrict_mask_to_chunk(
-                mask_lines,
+                order_lines,
                 w_lo_m,
                 w_hi_m,
                 v_min_m_s=vm,
                 v_max_m_s=vx,
                 zb=zb_prim,
             )
-            if mask_o.line_lambda_um.size > 0:
-                # Use full segment widths when present (tophat finite edges). For delta masks,
-                # left/right edges coincide with the center and the overlay expands them only by minDx.
-                mstart = np.asarray(mask_o.line_left_edge.to_value(u.um), dtype=np.float64)
-                mend = np.asarray(mask_o.line_right_edge.to_value(u.um), dtype=np.float64)
-                mw_raw = np.asarray(mask_o.weight, dtype=np.float64)
+            if len(mask_o) > 0:
+                # The edges of the lines as the CCF uses them. For delta lines the edges coincide
+                # with the center, and the overlay expands them only by minDx.
+                mstart = mask_o.centers * (1.0 - 0.5 * line_width_m_s / C_M_S)
+                mend = mask_o.centers * (1.0 + 0.5 * line_width_m_s / C_M_S)
+                mw_raw = mask_o.weights
                 mw = mw_raw.copy()
             else:
                 mstart = np.array([], dtype=np.float64)
