@@ -10,11 +10,11 @@ from hispecdrp.utils.line_mask_utils import CCFOPT_SINGLE_LINE_STELLAR_RV_KW
 
 
 def test_stellar_rv_kwargs_for_e2e_sim_defaults():
-    mask = "/tmp/fake.mas"
+    mask = "/tmp/fake.mask.fits"
     kw = stellar_rv_kwargs_for_e2e_sim(1.0, mask, fibers=[2])
     ccfopt = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
     assert kw["algorithm"] == "line_mask"
-    assert kw["mask_path"] == mask
+    assert kw["mask"] == mask
     assert kw["ccf_input_velocity"] == 1000.0
     assert kw["do_fibers"] == ["2"]
     assert kw["chunk_width_vel"] == "LBL"

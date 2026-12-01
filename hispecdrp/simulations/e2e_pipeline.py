@@ -2440,7 +2440,7 @@ def stellar_rv_kwargs_for_e2e_sim(
     inj_m_s = float(bulk_rv_km_s) * 1000.0
     pars: dict[str, Any] = {
         "algorithm": "line_mask",
-        "mask_path": str(mask_path),
+        "mask": str(mask_path),
         "ccf_input_velocity": inj_m_s,
         "do_fibers": [str(int(f)) for f in fibers],
         "chunk_width_vel": kw["chunk_width_vel"],
@@ -2514,7 +2514,7 @@ def build_e2e_ccfopt_mask_from_blaze_l2(
     masks_directory: str | None = None,
 ) -> str:
     """
-    Build a static ``*.ccfopt.delta.mas`` mask on an E2E blaze L2 at inject RV = 0.
+    Build a static ``*.ccfopt.mask.fits`` mask on an E2E blaze L2 at inject RV = 0.
 
     Re-zeros seed line centers from a line-by-line ``RVCCF`` table on the blaze
     spectrum (same path as :func:`hispecdrp.simulations.simulate_spectra.build_ccfopt_mask`
@@ -2527,7 +2527,7 @@ def build_e2e_ccfopt_mask_from_blaze_l2(
         paired_line_mask_path_for_template,
     )
 
-    seed_mask = paired_line_mask_path_for_template(template_filename, mask_style="delta")
+    seed_mask = paired_line_mask_path_for_template(template_filename)
     templates_dir = Path(e2e_support.templates_data_dir())
     template_path = templates_dir / Path(template_filename).name
     if not template_path.is_file():
@@ -4664,7 +4664,7 @@ def e2e_rv_closure_config(
     """
     Configure infinite-S/N E2E RV with SP (or sheared_sp) extract and optional LSF mask.
 
-    When ``use_lsf_mask`` is True and a packaged ``*.lsf.ccfopt.delta.mas`` exists for
+    When ``use_lsf_mask`` is True and a packaged ``*.lsf.ccfopt.mask.fits`` exists for
     the template, prefer it; otherwise keep the E2E / packaged ccfopt mask.
 
     Track closure with :func:`summarize_per_line_rv_mad` on the Stage-2 product.
@@ -4679,7 +4679,7 @@ def e2e_rv_closure_config(
         stem = Path(cfg.template_filename).stem
         try:
             base = Path(paired_line_mask_path_for_template(cfg.template_filename))
-            lsf_cand = base.with_name(f"{stem}.lsf.ccfopt.delta.mas")
+            lsf_cand = base.with_name(f"{stem}.lsf.ccfopt.mask.fits")
             if lsf_cand.is_file():
                 mask_path = str(lsf_cand)
         except FileNotFoundError:

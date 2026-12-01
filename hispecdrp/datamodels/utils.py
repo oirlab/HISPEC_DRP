@@ -413,6 +413,7 @@ def _set_target_meta(model: 'DataModel', gaia_id : int | str | None = None) -> '
         model.meta.set_default('target_gaia_rapm', gaia_data['pmra'])
         model.meta.set_default('target_gaia_decpm', gaia_data['pmdec'])
         model.meta.set_default('target_gaia_teff', gaia_data['teff_gspphot'])
+        model.meta.set_default('target_gaia_logg', gaia_data['logg_gspphot'])
         model.meta.set_default('target_gaia_rvsys', gaia_data['radial_velocity'])
         model.meta.set_default('target_gaia_vbroad', gaia_data['vbroad'])
 

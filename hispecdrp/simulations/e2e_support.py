@@ -348,7 +348,7 @@ def get_default_stage2_primitives(*, max_cores: int | None = None) -> dict:
     ):
         out["barycorr"]["max_cores"] = max_cores
     if "stellar_rv" in out:
-        out["stellar_rv"]["mask_path"] = packaged_default_line_mask_path()
+        out["stellar_rv"]["mask"] = packaged_default_line_mask_path()
     return out
 
 
@@ -452,7 +452,7 @@ def run_stage2_simulation(
     if fiberflat_model is not None:
         primitives.setdefault("blaze_corr", {})["fiberflat"] = fiberflat_model
     if stellar_rv_mask_path is not None and "stellar_rv" in primitives:
-        primitives["stellar_rv"]["mask_path"] = stellar_rv_mask_path
+        primitives["stellar_rv"]["mask"] = stellar_rv_mask_path
     if (
         stellar_rv_ccf_input_velocity_m_s is not None
         and np.isfinite(float(stellar_rv_ccf_input_velocity_m_s))

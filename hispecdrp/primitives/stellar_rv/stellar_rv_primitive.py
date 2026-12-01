@@ -48,6 +48,7 @@ from ..utils.ccf.ccf_utils import (
     process_orders_rvs_numba_parallel,
 )
 from ...utils.spectral_template_utils import resolve_stellar_template_to_log_micron
+from ..utils.line_masks import LineMask, make_line_mask_from_template
 
 __all__ = [
     "StellarRVCCFPrimitive",
@@ -105,8 +106,9 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
     **Algorithms**
 
-    * ``line_mask`` (default) — mask-shifted CCF using a **line mask** (SPIROU ``.mas`` or
-      two-column center+weight tables; see :mod:`~hispecdrp.utils.line_mask_utils`). Each line
+    * ``line_mask`` (default) — mask-shifted CCF using a **line mask**
+      (:class:`~hispecdrp.primitives.utils.line_masks.LineMask`, by default the PHOENIX mask for
+      the target's Gaia Teff and logg). Each line
       is a delta function or a tophat of ``mask_line_width``, and the spectrum is interpolated
       onto it as ``mask_interp`` says (default Lanczos-3).
     * ``template`` — weighted CCF in :math:`\\ln\\lambda` against a stellar
@@ -143,21 +145,16 @@ class StellarRVCCFPrimitive(BasePrimitive):
         ``template_flux`` when you do not load from ``template_path``.
     template_flux : array-like or None
         **Default:** ``None``. Template flux samples matching ``template_wavelength`` (same length).
-    mask_path : str or None
-        **Default:** ``None``. Path to a SPIROU ``.mas`` or KPF-style two-column mask file for
-        ``line_mask`` (delta-line model). ``None`` resolves to the packaged lte049
-        **ccfopt** delta mask (see
-        :func:`~hispecdrp.utils.line_mask_utils.packaged_default_line_mask_path`) via
-        :func:`~hispecdrp.utils.line_mask_utils.resolve_mask_path` when you are **not**
-        passing ``mask_wavelength`` / ``mask_weight``.
-    mask_wavelength : array-like or None
-        **Default:** ``None``. In-memory mask rest wavelengths (µm) for ``line_mask``. Must be
-        paired with ``mask_weight``; when both are set, ``mask_path`` is not required for loading.
-    mask_weight : array-like or None
-        **Default:** ``None``. Weights matching ``mask_wavelength`` (same length).
+    mask : str, LineMask or None
+        **Default:** ``None``. The line mask for ``line_mask``: the path of a ``.mask.fits`` file
+        or a :class:`~hispecdrp.primitives.utils.line_masks.LineMask`. A mask made from a custom
+        line list in memory is ``LineMask(centers, weights)``. ``None`` uses the intrinsic PHOENIX
+        mask for the target's Gaia Teff and logg, from :meth:`get_target_line_mask`. For an
+        optimized mask, each order uses the mask rows of that order and fiber, moved by their
+        wavelength bias.
     mask_line_width : str or float
-        **Default:** ``"delta"``. **Mask algorithm only:** the width given to every mask line,
-        in place of any widths stored in the mask. ``"delta"`` (or ``0``) makes each line a delta
+        **Default:** ``"delta"``. **Mask algorithm only:** the width given to every mask line.
+        ``"delta"`` (or ``0``) makes each line a delta
         function, read at its Doppler-shifted center. A number is the full width in m/s of a
         tophat centered on each line, over which the interpolated spectrum is averaged.
     mask_interp : str
@@ -170,6 +167,20 @@ class StellarRVCCFPrimitive(BasePrimitive):
         spline (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`), and RVs
         come from :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`. A tophat
         line takes the exact mean of the spline over it, from the integral of the spline.
+    mask_blend_separation : float
+        **Default:** ``0.0``. **Mask algorithm only:** the distance in km/s within which another
+        mask line can blend a line. A line is rejected when a line within this distance is deeper
+        than ``mask_max_blend_ratio`` times its own depth (its weight), with
+        :func:`~hispecdrp.primitives.utils.line_masks.filter_blended_lines`. ``0`` turns the
+        blend test off. Masks from :mod:`~hispecdrp.primitives.utils.line_masks` keep every
+        line, blended or not, so set this, ``mask_max_blend_ratio`` and ``mask_min_depth`` for them.
+    mask_max_blend_ratio : float
+        **Default:** ``0.1``. **Mask algorithm only:** the largest depth of a neighbor within
+        ``mask_blend_separation``, as a fraction of a line's depth, for which the line is kept.
+    mask_min_depth : float
+        **Default:** ``0.0``. **Mask algorithm only:** the smallest weight of a mask line that is
+        used. It is applied after the blend test, so a line too shallow to be used still rejects
+        its neighbors.
     chunk_width_vel : str or float
         **Default:** ``"LBL"``. How each order is cut into **chunks** that each give one RV.
         ``"LBL"`` (line by line) gives every mask line its own chunk: the line's Voronoi cell in
@@ -273,12 +284,12 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "template_wavelength": None,
         "template_flux": None,
         # --- Mask line list & mask-only analysis (line_mask): mask_* ---
-        # None → hispecdrp/data/masks packaged default (ccfopt) via resolve_mask_path.
-        "mask_path": None,
-        "mask_wavelength": None,
-        "mask_weight": None,
+        "mask": None,  # path or LineMask; None -> PHOENIX mask for the Gaia Teff and logg
         "mask_line_width": "delta",  # "delta" or a tophat full width in m/s
         "mask_interp": "lanczos",  # "lanczos" (Lanczos-3), "linear" or "spline"
+        "mask_blend_separation": 0.0,  # km/s; 0 -> no blend test
+        "mask_max_blend_ratio": 0.1,
+        "mask_min_depth": 0.0,  # 0 -> no depth cut
         # --- Shared chunking & chunk RV aggregation (both algorithms) ---
         "chunk_width_vel": "LBL",  # "LBL" (one chunk per line), "order", or a width in km/s
         "rv_outlier_sigma": 3.0,
@@ -375,12 +386,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             self._stellar_template_wave_um = None
             self._stellar_template_flux = None
             logger.info("Stellar RV: line_mask mode — empty template arrays (line-mask CCF only)")
-            _mw = getattr(self, "mask_wavelength", None)
-            _mwt = getattr(self, "mask_weight", None)
-            if (_mw is None) ^ (_mwt is None):
-                raise ValueError(
-                    "mask_wavelength and mask_weight must both be set when supplying an in-memory mask"
-                )
             if self.mask_interp not in ("lanczos", "linear", "spline"):
                 raise ValueError(
                     f"mask_interp must be 'lanczos', 'linear' or 'spline', got {self.mask_interp!r}."
@@ -466,6 +471,51 @@ class StellarRVCCFPrimitive(BasePrimitive):
         if self.chunk_width_vel == "LBL" and algo not in STELLAR_RV_LINE_MASK_ALGORITHMS:
             return "order"
         return self.chunk_width_vel
+
+    def get_line_mask(self, model) -> LineMask:
+        """
+        Returns the line mask that the ``line_mask`` algorithm uses for ``model``.
+
+        It is the ``mask`` parameter when that is set, either a
+        :class:`~hispecdrp.primitives.utils.line_masks.LineMask` or a ``.mask.fits`` file that is
+        loaded. Otherwise it is the PHOENIX mask for the target from :meth:`get_target_line_mask`.
+        """
+        if isinstance(self.mask, LineMask):
+            return self.mask
+        if self.mask is not None:
+            return LineMask.load(self.mask)
+        return self.get_target_line_mask(model)
+
+    @staticmethod
+    def get_target_line_mask(model) -> LineMask:
+        """
+        Returns the intrinsic PHOENIX line mask nearest to the target's Gaia Teff and logg.
+
+        The Teff is ``model.meta.target_gaia_teff`` and the logg is ``model.meta.target_gaia_logg``,
+        both from Gaia DR3 GSP-Phot. A missing logg falls back to 4.5, with a warning. The
+        metallicity is solar, because GSP-Phot metallicities are biased for individual stars. The
+        mask comes from
+        :func:`~hispecdrp.primitives.utils.line_masks.make_line_mask_from_template`, which uses
+        the nearest PHOENIX grid model and caches the mask next to its download.
+
+        Raises
+        ------
+        ValueError
+            If the target has no Gaia Teff.
+        """
+        teff = model.meta.target_gaia_teff
+        if teff is None or not np.isfinite(float(teff)):
+            raise ValueError(
+                "The target has no Gaia Teff (meta.target_gaia_teff), so no PHOENIX line mask can be "
+                "picked. Pass a mask to StellarRVCCFPrimitive with mask=."
+            )
+        logg = model.meta.target_gaia_logg
+        if logg is None or not np.isfinite(float(logg)):
+            logger.warning("Stellar RV: the target has no Gaia logg; using logg = 4.5 for the PHOENIX line mask.")
+            logg = 4.5
+        params = {"teff": float(teff), "logg": float(logg), "metallicity": 0.0, "alpha": 0.0}
+        logger.info("Stellar RV: using the PHOENIX line mask for %s", params)
+        return make_line_mask_from_template(params)
 
     def get_ccf_input_velocity(self, model) -> float | None:
         """
@@ -754,6 +804,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
             self.vel_step,
         )
         h_center = self.get_ccf_input_velocity(input_model)
+        line_mask = self.get_line_mask(input_model)
         logger.info(
             "Stellar RV: dispatching line_mask fiber=%s spectrograph=%s "
             "n_do_orders=%d want_preview=%s ccf_v_m_s=[%.2f, %.2f] step=%.4f refined=%s",
@@ -780,9 +831,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
             do_orders=do_orders,
             order_vec=order_vec,
             chunk_width_vel=self.get_chunk_width_vel(),
-            mask_path=getattr(self, "mask_path", None),
-            mask_wavelength=getattr(self, "mask_wavelength", None),
-            mask_weight=getattr(self, "mask_weight", None),
+            mask_lines=line_mask,
             v_min_m_s=vm,
             v_max_m_s=vx,
             v_step_m_s=vs,
@@ -796,6 +845,9 @@ class StellarRVCCFPrimitive(BasePrimitive):
             mask_ccf_pixel_interp_order=(1 if self.mask_interp == "linear" else 3),
             mask_ccf_method=("spline" if self.mask_interp == "spline" else "tophat"),
             line_width_m_s=(0.0 if self.mask_line_width == "delta" else float(self.mask_line_width)),
+            mask_blend_separation_m_s=1000.0 * float(self.mask_blend_separation),
+            mask_max_blend_ratio=float(self.mask_max_blend_ratio),
+            mask_min_depth=float(self.mask_min_depth),
         )
 
         # Fiber-level aggregation belongs to stellar_rv (not ccf_utils) so that stellar_rv depends
@@ -822,6 +874,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
             payload = collect_mask_overlay_payload_for_primitive(
                 self,
                 input_model=input_model,
+                mask_lines=line_mask,
                 fiber=fiber,
                 order_vec=order_vec,
                 chunk_rv_m_s=all_rvs,

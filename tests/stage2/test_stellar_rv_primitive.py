@@ -28,7 +28,7 @@ Faster CI / local iteration (skips tests marked ``slow``: BT-Settl parallel line
 
 **Parallel BT-Settl BSPEC chunk test** — ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask``
 always uses spectrum ``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5`` and mask
-``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.delta.mas``. It runs the same science setup via
+``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.mask.fits``. It runs the same science setup via
 ``process_orders_rvs_numba_parallel`` (requests ``max_cores=6``;
 actual Numba threads are clamped to the wheel/CPU limit, e.g. GitHub Actions) and prints a timing summary.
 By default it uses **one** echelle order (**139** via ``HISPEC_DRP_BSPEC_BTSETTL_ORDER`` when unset).
@@ -182,8 +182,8 @@ from hispecdrp.primitives.utils.ccf.ccf_utils import (
     process_orders_rvs_numba_parallel,
     rv_per_chunks_line_mask,
 )
+from hispecdrp.primitives.utils.line_masks import LineMask
 from hispecdrp.utils.line_mask_utils import (
-    MaskLines,
     package_data_masks_dir,
     packaged_default_line_mask_path,
 )
@@ -223,42 +223,24 @@ _BTSETTL_WL_RANGE_UM = (0.95, 1.4)
 _DEFAULT_BSPEC_BTSETTL_CCF_LINE_MASK_ORDER = 139
 # lte049 + polynomial L2 (same construction as line-mask smoke scripts)
 _BTSETTL_LTE049_POLY_COEFS = np.array([0.0001, -0.001, 0.01, 0.05, 1.0])
-# Fixed lte049 BT-Settl template + paired depth-weighted **delta** mask.
-# Keep this on the classic ``*.delta.mas`` product (not ``ccfopt`` / packaged default):
+# Fixed lte049 BT-Settl template + paired depth-weighted mask.
+# Keep this on the classic depth-weighted product (not ``ccfopt`` / packaged default):
 # these unit tests calibrate chunk counts and RV recovery on that mask.
 LTE049_BTSETTL_SPEC_H5 = "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5"
-LTE049_BTSETTL_MASK_MAS = "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.delta.mas"
+LTE049_BTSETTL_MASK = "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.mask.fits"
+# The full width in m/s of every line in the old packaged BT-Settl tophat masks, for the tophat tests.
+LTE049_BTSETTL_TOPHAT_LINE_WIDTH = 4217.089419845329
 
 def _lte049_btsettl_spec_h5_path() -> str:
     return get_spectral_template_path(LTE049_BTSETTL_SPEC_H5, base_dir=TEMPLATE_DIR)
 
 
 def _lte049_btsettl_paired_mask_path() -> str:
-    """Packaged lte049 template-derived **delta** line mask (``line_mask`` tests)."""
-    path = package_data_masks_dir() / LTE049_BTSETTL_MASK_MAS
+    """Packaged lte049 template-derived line mask (``line_mask`` tests)."""
+    path = package_data_masks_dir() / LTE049_BTSETTL_MASK
     if not path.is_file():
-        raise FileNotFoundError(f"Missing packaged BT-Settl delta mask: {path}")
+        raise FileNotFoundError(f"Missing packaged BT-Settl mask: {path}")
     return str(path)
-
-
-def _lte049_btsettl_paired_mask_path_tophat() -> str:
-    """Packaged lte049 template-derived **tophat** (finite-width segment) mask for ``line_mask`` tests."""
-    d = package_data_masks_dir()
-    for name in (
-        "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.tophat.mas",
-        "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.kpf.mas",
-    ):
-        p = d / name
-        if p.is_file():
-            return str(p)
-    from tests.utils import repo_root
-    return os.path.join(
-        str(repo_root()),
-        "hispecdrp",
-        "data",
-        "masks",
-        "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.tophat.mas",
-    )
 
 
 # --- Test-only performance knobs (same assertions / tolerances; coarser grids are fine for loose RV tests) ---
@@ -1149,7 +1131,7 @@ def _run_lte049_k2all_line_mask_previews(
     line_mask_preview_out_dir: str | None = None,
 ) -> tuple[list[tuple[str, float, str, bool]], tuple[str, str] | None]:
     """
-    BSPEC L2 + ``line_mask`` with a packaged ``.mas`` mask (previews / mask-overlay HTML).
+    BSPEC L2 + ``line_mask`` with a packaged ``.mask.fits`` mask (previews / mask-overlay HTML).
 
     By default this loads lte049 and builds an L2 via :func:`_build_bspec_l2_btsettl_doppler_poly`
     (Doppler-shifted BT-Settl × polynomial in observed µm). That model is **not** identical to the
@@ -1159,7 +1141,7 @@ def _run_lte049_k2all_line_mask_previews(
     and the printed recovery report refer to the **same** spectra.
 
     ``mask_path`` defaults to the packaged lte049 **delta** mask (serial BT-Settl preview).
-    Pass :data:`LTE049_BTSETTL_MASK_MAS` for the parallel test (same paired template mask).
+    Pass :data:`LTE049_BTSETTL_MASK` for the parallel test (same paired template mask).
 
     ``chunk_width_vel`` defaults to :data:`CHUNK_WIDTH_VEL` (``"order"``). Pass the same value as the
     main parallel test’s line-mask chunk width so preview RVs and RVCCF tables match the
@@ -1317,7 +1299,7 @@ def _run_lte049_k2all_line_mask_previews(
             out = StellarRVCCFPrimitive.call(
                 model,
                 algorithm="line_mask",
-                mask_path=mask_path,
+                mask=mask_path,
                 do_fibers=["1"],
                 do_orders=do_orders,
                 vel_step=v_step_c,
@@ -1342,7 +1324,7 @@ def _run_lte049_k2all_line_mask_previews(
                 out = StellarRVCCFPrimitive.call(
                     model,
                     algorithm="line_mask",
-                    mask_path=mask_path,
+                    mask=mask_path,
                     do_fibers=["1"],
                     do_orders=do_orders,
                     vel_step=v_step_c,
@@ -1665,7 +1647,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     Optional ``HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER`` sets
     ``StellarRVCCFPrimitive.mask_ccf_pixel_interp_order`` (and the line-mask chunk benchmark).
 
-    Mask-line CCF uses :data:`LTE049_BTSETTL_MASK_MAS` (template-derived **delta** mask paired with the
+    Mask-line CCF uses :data:`LTE049_BTSETTL_MASK` (template-derived mask paired with the
     same lte049 spectrum), not a separate wide third-party catalog. When
     ``ccf_input_velocity`` is unset, the mask-line CCF runs an auto-center scout on the
     broad uniform grid, then refines on a centered window (``v_half_window`` at
@@ -1845,7 +1827,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
         algorithm="line_mask",
-        mask_path=mas_lte049,
+        mask=mas_lte049,
         do_fibers=["1"],
         do_orders=orders,
         chunk_width_vel=chunk_width_vel_eff,
@@ -1918,7 +1900,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     oi0 = bench_orders[0][0]
     span0 = float(np.ptp(wave_2d[oi0]))
     bench_chunk_width_vel = C_KM_S * span0 / float(np.nanmean(wave_2d[oi0])) / 16.0
-    mask_lines = MaskLines.load(mas_lte049)
+    mask_lines = LineMask.load(mas_lte049)
     bench_times: dict[int, float] = {}
     bench_chunks: dict[int, int] = {}
     eff_threads: dict[int, int] = {}
@@ -2027,20 +2009,15 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     tmp_path, lte049_btsettl_session_cache
 ):
     """
-    Same as :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`, but uses the
-    template-derived **tophat finite-width** mask (``*.tophat.mas``) instead of the delta mask.
+    Same as :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`, but gives
+    every mask line the tophat width :data:`LTE049_BTSETTL_TOPHAT_LINE_WIDTH` instead of a delta.
 
     The intended behavior difference is in the mask CCF build: for tophat segments, the CCF and
     ``ccf_err`` at each trial velocity should reflect the **mean across the full mask
     segment width**, rather than sampling only at a single interpolated wavelength.
     """
     timing_rows: list[tuple[str, float, str, bool]] = []
-    mas_lte049 = _lte049_btsettl_paired_mask_path_tophat()
-    if not os.path.isfile(mas_lte049):
-        pytest.skip(
-            "Tophat mask file not found (required for this test): "
-            f"{mas_lte049}"
-        )
+    mas_lte049 = _lte049_btsettl_paired_mask_path()
     input_rv_m_s = INPUT_RV_KM_S * 1000.0
     v_step = _TEST_TEMPLATE_CCF_V_STEP_M_S
     n_pix = _TEST_ECHELLE_N_PIX
@@ -2117,13 +2094,12 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
         algorithm="line_mask",
-        mask_path=mas_lte049,
+        mask=mas_lte049,
         do_fibers=["1"],
         do_orders=orders,
         chunk_width_vel=chunk_width_vel_eff,
         mask_interp="linear" if _pio == 1 else "lanczos",
-        # The full width of every line in the packaged BT-Settl tophat masks.
-        mask_line_width=4217.089419845329,
+        mask_line_width=LTE049_BTSETTL_TOPHAT_LINE_WIDTH,
         rv_outlier_sigma=4.0,
         max_cores=6,
         vel_step=float(v_step),
@@ -2168,7 +2144,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
     oi0 = bench_orders[0][0]
     span0 = float(np.ptp(wave_2d[oi0]))
     bench_chunk_width_vel = C_KM_S * span0 / float(np.nanmean(wave_2d[oi0])) / 16.0
-    mask_lines = MaskLines.load(mas_lte049)
+    mask_lines = LineMask.load(mas_lte049)
     bench_times: dict[int, float] = {}
     bench_chunks: dict[int, int] = {}
     eff_threads: dict[int, int] = {}
@@ -2191,6 +2167,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
                 max_cores=req_cores,
                 return_ccf=False,
                 mask_ccf_pixel_interp_order=_mask_ccf_pixel_interp_order_from_env(),
+                line_width_m_s=LTE049_BTSETTL_TOPHAT_LINE_WIDTH,
             )
             n_chunks_total += int(len(rvs_b))
         bench_times[req_cores] = time.perf_counter() - t0
@@ -2274,7 +2251,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     tmp_path, lte049_btsettl_session_cache
 ):
     """
-    Same lte049 BSPEC echelle stack and paired ``.mas`` mask as
+    Same lte049 BSPEC echelle stack and paired ``.mask.fits`` mask as
     :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`, but ``line_mask`` uses
     ``chunk_width_vel="LBL"`` with ``ccf_input_velocity`` equal to the injected RV. Chunks are
     non-overlapping wavelength intervals between midpoints of consecutive mask-line positions in
@@ -2382,7 +2359,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     rvccf_l2.wave_fib1 = wave_2d
     rvccf_l2.spec_dq_fib1 = dq_2d
 
-    mask_lines = MaskLines.load(mas_lte049)
+    mask_lines = LineMask.load(mas_lte049)
     for oi, order in enumerate(orders):
         wlo, whi, _ctr = build_line_mask_chunk_wavelength_intervals_line_by_line(
             wave_2d[oi],
@@ -2406,7 +2383,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     out_rvccf, prim_rvccf = StellarRVCCFPrimitive.call(
         rvccf_l2,
         algorithm="line_mask",
-        mask_path=mas_lte049,
+        mask=mas_lte049,
         do_fibers=["1"],
         do_orders=orders,
         chunk_width_vel=chunk_width_vel_eff,
@@ -2659,7 +2636,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
     chunk_width_vel_eff = "LBL"
     do_not_use = int(datamodels.DQ_FLAGS["DO_NOT_USE"])
     do_not_use_u = np.uint32(do_not_use)
-    mask_lines = MaskLines.load(mas_lte049)
+    mask_lines = LineMask.load(mas_lte049)
 
     recovered = np.empty(injected_m_s.size, dtype=np.float64)
     recovered_err = np.empty(injected_m_s.size, dtype=np.float64)
@@ -2721,7 +2698,7 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
         out = StellarRVCCFPrimitive.call(
             rvccf_l2,
             algorithm="line_mask",
-            mask_path=mas_lte049,
+            mask=mas_lte049,
             do_fibers=["1"],
             do_orders=orders,
             chunk_width_vel=chunk_width_vel_eff,
@@ -2881,7 +2858,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
         out = StellarRVCCFPrimitive.call(
             rvccf_l2,
             algorithm="line_mask",
-            mask_path=mas_lte049,
+            mask=mas_lte049,
             do_fibers=["1"],
             do_orders=orders,
             chunk_width_vel="order",
@@ -3258,3 +3235,29 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
         injected_rv_m_s=input_rv_m_s,
         outlier_sigma=float(getattr(prim_tpl, "rv_outlier_sigma", 4.0)),
     )
+
+
+def test_get_line_mask_uses_mask_or_gaia_parameters(monkeypatch, tmp_path):
+    """The line mask is the mask parameter when it is set, and otherwise the PHOENIX mask for the target's Gaia Teff and logg at solar metallicity."""
+    from hispecdrp.primitives.stellar_rv import stellar_rv_primitive
+
+    phoenix_params = []
+
+    def make_line_mask_from_template(params):
+        phoenix_params.append(params)
+        return LineMask([1.2], [0.5])
+
+    monkeypatch.setattr(stellar_rv_primitive, "make_line_mask_from_template", make_line_mask_from_template)
+    model = datamodels.L2Model(meta={"target_gaia_teff": 3812.0, "target_gaia_logg": 4.62})
+
+    line_mask = StellarRVCCFPrimitive(model, do_fibers=["1"]).get_line_mask(model)
+    assert phoenix_params == [{"teff": 3812.0, "logg": 4.62, "metallicity": 0.0, "alpha": 0.0}]
+    np.testing.assert_array_equal(line_mask.centers, [1.2])
+
+    path = tmp_path / "custom.mask.fits"
+    LineMask([1.1], [0.3]).save(path)
+    line_mask = StellarRVCCFPrimitive(model, do_fibers=["1"], mask=str(path)).get_line_mask(model)
+    np.testing.assert_array_equal(line_mask.centers, [1.1])
+
+    with pytest.raises(ValueError):
+        StellarRVCCFPrimitive.get_target_line_mask(datamodels.L2Model())

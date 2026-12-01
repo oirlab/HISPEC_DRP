@@ -233,6 +233,14 @@ properties:
     merge_rule: first
     source: ICS
 
+  target_gaia_logg:
+    title: "Gaia DR3 surface gravity"
+    fits_keyword: GAIALOGG
+    type: number
+    unit: log(cm/s^2)
+    merge_rule: first
+    source: ICS
+
   target_gaia_rvsys:
     title: "Gaia DR3 radial velocity"
     fits_keyword: GAIARVSY

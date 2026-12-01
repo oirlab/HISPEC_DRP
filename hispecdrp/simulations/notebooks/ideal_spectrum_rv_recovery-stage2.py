@@ -68,7 +68,7 @@ with quiet_pipeline_logging():
         inj = float(bulk) * 1000.0
         out = StellarRVCCFPrimitive.call(
             l2,
-            mask_path=str(MASK_PATH),
+            mask=str(MASK_PATH),
             ccf_input_velocity=inj,
             #rv_outlier_sigma=5.0,
             #chunk_width_vel="order",
