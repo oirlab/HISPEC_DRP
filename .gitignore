@@ -159,6 +159,8 @@ hispecdrp/_version.py
 *.fits
 # Packaged sim-HDF line-ZP WAVE (required for pipeline_example / Stage-1 sims).
 !hispecdrp/data/wavesol/*.sim_hdf_wavesol.line_zp.fits
+# Packaged stellar line masks.
+!hispecdrp/data/ccf_masks/*.mask.fits
 
 test_data/
 

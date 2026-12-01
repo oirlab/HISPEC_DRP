@@ -8,7 +8,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-from hispecdrp.utils.line_mask_utils import MaskLines, fit_half_width_linear_from_mas
+from hispecdrp.utils.line_mask_utils import fit_half_width_linear_from_mas
 
 
 def main() -> None:
@@ -23,9 +23,10 @@ def main() -> None:
 
     fig, ax = plt.subplots(figsize=(8, 5))
     for path in files:
-        ml = MaskLines.load(str(path))
-        centers_nm = ml.line_center.to_value("nm")
-        half_nm = 0.5 * ml.line_width.to_value("nm")
+        # The old three-column .mas files hold the segment start and end in nm.
+        start_nm, end_nm = np.loadtxt(path, comments="#", usecols=(0, 1), unpack=True)
+        centers_nm = 0.5 * (start_nm + end_nm)
+        half_nm = 0.5 * (end_nm - start_nm)
         ax.scatter(centers_nm, half_nm, s=1, alpha=0.25, label=path.name)
         try:
             slope, intercept = fit_half_width_linear_from_mas(str(path))

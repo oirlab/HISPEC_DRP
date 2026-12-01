@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Regenerate LSF-matched CCF-opt delta masks (``*.lsf.ccfopt.delta.mas``).
+Regenerate LSF-matched CCF-opt line masks (``*.lsf.ccfopt.mask.fits``).
 
 Paints an injected-RV=0 L2 with :func:`make_l2_lsf_matched`, then runs the
 same line-by-line ccfopt builder as :func:`make_ccfopt_mask`.
@@ -9,12 +9,12 @@ This path needs the ZEMAX / pyechelle HDF model (same as Stage-1 sim). It is
 slower than ``regenerate_ccfopt_masks.py`` (template-only). Prefer a narrow
 order range for smoke checks::
 
-    python hispecdrp/data/masks/regenerate_lsf_ccfopt_masks.py \\
+    python hispecdrp/data/ccf_masks/regenerate_lsf_ccfopt_masks.py \\
         --template lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5 \\
         --fiber 2 --order-start 110 --order-end 111
 
 Full-band packaged products (all BSPEC orders) are expensive; run on a
-workstation and commit the resulting ``*.lsf.ccfopt.delta.mas``.
+workstation and commit the resulting ``*.lsf.ccfopt.mask.fits``.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def main() -> None:
         "--output-dir",
         type=Path,
         default=_HERE.parent,
-        help="Directory for seed + LSF ccfopt masks (default: packaged masks/)",
+        help="Directory for seed + LSF ccfopt masks (default: packaged ccf_masks/)",
     )
     args = p.parse_args()
 

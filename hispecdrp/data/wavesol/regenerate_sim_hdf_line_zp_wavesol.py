@@ -15,7 +15,7 @@ Run from the repository root::
     python hispecdrp/data/wavesol/regenerate_sim_hdf_line_zp_wavesol.py \\
         --rate-map test_data/e2e_rv0_hdf_trace_linezp/rate_map.fits \\
         --spectrum test_data/e2e_rv0_hdf_trace_linezp/*_spec-blaze_correct.fits \\
-        --mask hispecdrp/data/masks/lte049*.ccfopt.delta.mas \\
+        --mask hispecdrp/data/ccf_masks/lte049*.ccfopt.mask.fits \\
         --ccf-refine --spectrograph BSPEC --known-rv-m-s 0
 """
 
@@ -257,7 +257,7 @@ def _ccf_refine(
             "blaze_corr": {"run": False},
             "barycorr": {"run": False},
             "stellar_rv": {
-                "mask_path": str(mask_path),
+                "mask": str(mask_path),
                 "ccf_input_velocity": float(known_rv_m_s),
                 "vel_bc": 0.0,
                 "chunk_width_vel": "order",

@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ccf-v-step-m-s", type=float, default=25.0)
     p.add_argument(
         "--mask",
-        default="hispecdrp/data/masks/lte049*.ccfopt.delta.mas",
+        default="hispecdrp/data/ccf_masks/lte049*.ccfopt.mask.fits",
         help="Line mask glob for CCF refine",
     )
     p.add_argument(
