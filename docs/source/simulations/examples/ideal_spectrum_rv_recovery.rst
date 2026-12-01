@@ -2,7 +2,7 @@ Ideal-Spectrum RV Recovery
 ==========================
 
 Recover an injected RV from the rest-frame **BT-Settl lte040** (4000 K)
-template using the packaged full-band ``*.ccfopt.delta.mas`` mask (~887 lines)
+template using the packaged full-band ``*.ccfopt.mask.fits`` mask (~887 lines)
 and :func:`~hispecdrp.simulations.simulate_spectra.recover_stellar_rv`. The same
 -50...+50 km/s grid (1 km/s, 101 samples) is run on three independent paths.
 Run the preamble and section 1 first, then any of sections 2–4. Each path
@@ -18,9 +18,9 @@ with ``ddof=0``).
    simulated ramp and Stage 0. Slowest.
 
 Pipeline logs are suppressed during each sweep. For an LSF-matched closed loop,
-set ``APPLY_LSF = True`` and pass a full-band ``*.lsf.ccfopt.delta.mas`` from
+set ``APPLY_LSF = True`` and pass a full-band ``*.lsf.ccfopt.mask.fits`` from
 :func:`~hispecdrp.simulations.simulate_spectra.ensure_lsf_ccfopt_mask`. The packaged
-``lte040...lsf.ccfopt.delta.mas`` is a two-order smoke file and is not used
+``lte040...lsf.ccfopt.mask.fits`` is a two-order smoke file and is not used
 here.
 
 .. raw:: html
@@ -54,7 +54,7 @@ Imports and output directory
 1. Configure template and mask
 ------------------------------
 
-Packaged lte040 template, native ``*.ccfopt.delta.mas`` mask, and the -50...+50
+Packaged lte040 template, native ``*.ccfopt.mask.fits`` mask, and the -50...+50
 km/s grid. ``run_injected_rv_grid`` prints the recovery table and residual plot
 used by sections 2–4.
 
@@ -64,25 +64,23 @@ used by sections 2–4.
 
    from hispecdrp.simulations.plotting import plot_ideal_spectrum_rv_recovery
    from hispecdrp.driver.logging import quiet_pipeline_logging
-   from hispecdrp.utils.line_mask_utils import (
-       paired_line_mask_path_for_template,
-       read_mask_generation_meta,
-   )
+   from hispecdrp.primitives.utils.line_masks import LineMask
+   from hispecdrp.utils.line_mask_utils import paired_line_mask_path_for_template
 
    FIBER = 1
    BULK_RV_KM_S = np.arange(-50.0, 51.0, 1.0)
    TEMPLATE = "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5"
    APPLY_LSF = False
-   MASK_PATH = paired_line_mask_path_for_template(TEMPLATE, mask_style="ccfopt.delta")
+   MASK_PATH = paired_line_mask_path_for_template(TEMPLATE, variant="ccfopt")
    HDR = (
        f"{'bulk_km/s':>10}  {'injected_m/s':>14}  {'recovered_m/s':>16}  "
        f"{'rv_err_m/s':>12}  {'bias_m/s':>12}  {'bias_mm/s':>10}"
    )
-   meta = read_mask_generation_meta(MASK_PATH) or {}
+   mask = LineMask.load(MASK_PATH)
    print(f"mask: {MASK_PATH}")
    print(
-       f"n_lines={meta.get('n_lines')}  n_seed={meta.get('n_seed_lines')}  "
-       f"n_drop={meta.get('n_dropped_lines')}"
+       f"n_lines={len(mask)}  n_seed={mask.metadata.get('n_seed_lines')}  "
+       f"n_drop={mask.metadata.get('n_dropped_lines')}"
    )
    print(
        f"n_bulk={len(BULK_RV_KM_S)}  "

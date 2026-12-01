@@ -6,7 +6,7 @@ template: build a simulated BSPEC ramp, reduce it through Stage 0–2, and
 inspect the stellar-RV product using line-by-line ``line_mask`` with the
 packaged **BT-Settl lte040** template.
 
-The packaged ``*.ccfopt.delta.mas`` mask paired with lte040 is calibrated on
+The packaged ``*.ccfopt.mask.fits`` mask paired with lte040 is calibrated on
 **ideal** noiseless L2 (see :doc:`examples/ideal_spectrum_rv_recovery`).  For
 full ZEMAX→ramp→extraction E2E, build a mask on a blaze L2 at inject RV = 0
 and reuse a shared Stage-1 calibration bundle (same pattern as
@@ -104,7 +104,7 @@ injections reuse the cached bundle under ``OUT/_shared_stage1``.
    SHARED_DIR = os.path.join(OUT, "_shared_stage1")
    MASK_DIR = os.path.join(OUT, "masks")
    os.makedirs(MASK_DIR, exist_ok=True)
-   MASK_PATH = os.path.join(MASK_DIR, "lte040.e2e.ccfopt.delta.mas")
+   MASK_PATH = os.path.join(MASK_DIR, "lte040.e2e.ccfopt.mask.fits")
 
    CAL_RV_KM_S = 0.0
    cal_dir = os.path.join(OUT, "calibration_inj0")

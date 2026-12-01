@@ -14,7 +14,7 @@ dispatched by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.Stel
    locations, optionally with finite widths), producing a mask statistic as a function of trial
    velocity and fitting its peak to estimate RV.
 
-For line-mask **file formats**, :class:`~hispecdrp.utils.line_mask_utils.MaskLines` conventions, and
+For line-mask **file formats**, the :class:`~hispecdrp.primitives.utils.line_masks.LineMask` class, and
 template-to-mask **generation**, see :doc:`line_mask`.
 
 For **shared CCF machinery** (template and mask-line paths, peak fitting, and deriving RV from a CCF

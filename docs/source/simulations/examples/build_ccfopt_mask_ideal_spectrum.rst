@@ -17,8 +17,8 @@ For an arbitrary stellar template (here **BT-Settl lte040**, 4000 K):
    ``λ' = λ × (1 + RV/c)`` and set weights ∝ ``|Gaussian contrast|``
    (``build_ccfopt_line_mask_from_l2_line_by_line_rv``).
 
-Output: ``<template_stem>.lsf.ccfopt.delta.mas``. The packaged
-``lte040...lsf.ccfopt.delta.mas`` is a two-order smoke product; this example
+Output: ``<template_stem>.lsf.ccfopt.mask.fits``. The packaged
+``lte040...lsf.ccfopt.mask.fits`` is a two-order smoke product; this example
 rebuilds a **full-band** LSF mask (needs the pyechelle HDF model).
 
 .. raw:: html
@@ -66,7 +66,7 @@ range). Equivalent helper: :func:`~hispecdrp.simulations.simulate_spectra.make_c
 
    from hispecdrp.driver.logging import quiet_pipeline_logging
    from hispecdrp.simulations.simulate_spectra import make_ccfopt_mask
-   from hispecdrp.utils.line_mask_utils import read_mask_generation_meta
+   from hispecdrp.primitives.utils.line_masks import LineMask
 
    # This suppresses logging from the pipeline so the output is cleaner
    with quiet_pipeline_logging():
@@ -77,12 +77,13 @@ range). Equivalent helper: :func:`~hispecdrp.simulations.simulate_spectra.make_c
            apply_lsf=True,
        )
 
-   meta = read_mask_generation_meta(ccfopt_path) or {}
+   mask = LineMask.load(ccfopt_path)
+   meta = mask.metadata
    print(f"seed mask: {seed_path}")
    print(f"ccfopt mask: {ccfopt_path}")
    print(
        f"generator={meta.get('generator')}  n_seed={meta.get('n_seed_lines')}  "
-       f"n_drop={meta.get('n_dropped_lines')}  n_lines={meta.get('n_lines')}"
+       f"n_drop={meta.get('n_dropped_lines')}  n_lines={len(mask)}"
    )
 
 3. Closed-loop check at injected RV = 0
@@ -92,7 +93,7 @@ Run :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` on the LSF-matched L2 a
 ccfopt mask. The ``RVCCF`` table has more rows than mask lines because echelle
 orders can measure the same line more than once; aggregate RV should still be
 near zero. The :doc:`ideal_spectrum_rv_recovery` example uses the packaged
-native ``*.ccfopt.delta.mas`` with ``make_l2(..., apply_lsf=False)``. Use this
+native ``*.ccfopt.mask.fits`` with ``make_l2(..., apply_lsf=False)``. Use this
 LSF mask with ``apply_lsf=True`` for a like-to-like LSF closed loop.
 
 .. code-block:: python
@@ -102,7 +103,7 @@ LSF mask with ``apply_lsf=True`` for a like-to-like LSF closed loop.
    with quiet_pipeline_logging():
        out = StellarRVCCFPrimitive.call(
            l2_inj0,
-           mask_path=str(ccfopt_path),
+           mask=str(ccfopt_path),
            ccf_input_velocity=0.0,
        )
 
