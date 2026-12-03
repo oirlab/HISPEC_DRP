@@ -241,6 +241,7 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
             np.array([100], dtype=np.int32),
             None,
             supp,
+            np.array([1.0], dtype=np.float64),
         )
 
     monkeypatch.setattr(

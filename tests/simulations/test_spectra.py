@@ -29,7 +29,7 @@ def test_apply_ccfopt_defaults_for_line_by_line():
     )
 
     vh, vs = apply_ccfopt_defaults_for_line_by_line(
-        v_half_window=15000.0,
+        vel_half_window=15000.0,
         vel_step=25.0,
     )
     kw = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
@@ -37,7 +37,7 @@ def test_apply_ccfopt_defaults_for_line_by_line():
     assert vs == kw["v_step_m_s"]
 
     vh2, vs2 = apply_ccfopt_defaults_for_line_by_line(
-        v_half_window=12000.0,
+        vel_half_window=12000.0,
         vel_step=5.0,
     )
     assert vh2 == 12000.0

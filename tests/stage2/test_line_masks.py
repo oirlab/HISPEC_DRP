@@ -8,45 +8,57 @@ from hispecdrp.primitives.utils.line_masks import (
     LineMask,
     correct_line_mask_rvbias,
     filter_blended_lines,
-    find_lines,
+    find_stellar_lines,
     plot_line_mask,
 )
 
 C = scipy.constants.c
 
 
-def test_find_lines():
-    """Every line bottom is found at its center and depth, including shallow lines and both lines of a blend."""
+def test_find_stellar_lines():
+    """Every line is found at its center and depth, including shallow lines, both lines of a blend, and a line on another line's wing that has no bottom of its own, and the bottom that wing line makes asymmetric gets a large asymmetry."""
     wave = np.exp(np.arange(np.log(1.0), np.log(1.01), 100.0 / C))
     continuum = 1.0 + 0.5 * (wave - 1.0)
     sigma = 1.5e3 / C
-    expected_centers = np.array([1.002, 1.004, 1.006, 1.006 * (1 + 10.0e3 / C)])
-    expected_depths = np.array([0.5, 0.05, 0.4, 0.3])
     profile = np.ones_like(wave)
-    for center, depth in zip(expected_centers, expected_depths):
+    for center, depth in zip([1.002, 1.004, 1.006, 1.006 * (1 + 10.0e3 / C), 1.008], [0.5, 0.05, 0.4, 0.3, 0.5]):
         profile -= depth * np.exp(-0.5 * (np.log(wave / center) / sigma) ** 2)
+    # A narrower line 3 km/s up the red wing of the 1.008 line, which only makes a shoulder.
+    wing_line = 1.008 * (1 + 3.0e3 / C)
+    profile -= 0.1 * np.exp(-0.5 * (np.log(wave / wing_line) / (1.0e3 / C)) ** 2)
 
-    centers, depths = find_lines(wave, continuum * profile)
+    centers, depths, asymmetry = find_stellar_lines(wave, continuum * profile)
 
-    assert len(centers) == 4
-    # The blended pair pulls its two bottoms slightly toward each other.
-    np.testing.assert_allclose(C * (centers - expected_centers) / expected_centers, 0.0, atol=50.0)
-    np.testing.assert_allclose(depths, expected_depths, atol=0.01)
+    assert len(centers) == 6
+    # The blended pair pulls its two bottoms slightly toward each other. The 1.008 bottom sits a
+    # little off its own center, toward the wing line.
+    expected_bottoms = np.array([1.002, 1.004, 1.006, 1.006 * (1 + 10.0e3 / C)])
+    np.testing.assert_allclose(C * (centers[:4] - expected_bottoms) / expected_bottoms, 0.0, atol=50.0)
+    np.testing.assert_allclose(depths[:4], [0.5, 0.05, 0.4, 0.3], atol=0.01)
+    # The wing line is found near its center, and its depth includes the wing it sits on.
+    np.testing.assert_allclose(C * (centers[5] - wing_line) / wing_line, 0.0, atol=300.0)
+    assert 0.1 < depths[5] < 0.2
+    # The wing line makes the two sides of the 1.008 bottom differ, and a wing line has asymmetry 1.
+    np.testing.assert_array_less(asymmetry[:4], 0.05)
+    assert asymmetry[4] > 0.1
+    assert asymmetry[5] == 1.0
 
 
 def test_filter_blended_lines():
-    """A line is rejected when a neighbor, even one too shallow to be used, is deeper than 10% of it, or when it is too shallow, and the rows of one line in several orders are one line."""
+    """A line is rejected when a neighbor, even one too shallow or too asymmetric to be used, is deeper than 10% of it, or when it is too shallow or too asymmetric, and the rows of one line in several orders are one line."""
     line_mask = LineMask(
-        [1.002, 1.002, 1.006, 1.006 * (1 + 7.0e3 / C), 1.008],
-        [0.5, 0.5, 0.4, 0.08, 0.05],
-        rv_bias=np.zeros(5),
-        wave_bias=np.zeros(5),
-        orders=[120, 121, 121, 121, 121],
-        fibers=np.ones(5),
+        [1.002, 1.002, 1.006, 1.006 * (1 + 7.0e3 / C), 1.008, 1.009],
+        [0.5, 0.5, 0.4, 0.08, 0.05, 0.4],
+        rv_bias=np.zeros(6),
+        wave_bias=np.zeros(6),
+        orders=[120, 121, 121, 121, 121, 121],
+        fibers=np.ones(6),
+        asymmetry=[0.0, 0.0, 0.05, 1.0, 0.0, 0.3],
     )
 
-    kept = filter_blended_lines(line_mask, min_separation=10.0e3, max_blend_ratio=0.1, min_depth=0.1)
+    kept = filter_blended_lines(line_mask, min_separation=10.0e3, max_blend_ratio=0.1, min_depth=0.1, max_asymmetry=0.1)
 
+    # 1.006 is blended by an asymmetric neighbor, and the isolated, deep 1.009 is too asymmetric.
     np.testing.assert_array_equal(kept.centers, [1.002, 1.002])
     np.testing.assert_array_equal(kept.orders, [120, 121])
 
@@ -60,9 +72,10 @@ def test_plot_line_mask():
     for center, depth in zip([1.002, 1.004, 1.006, 1.006 * (1 + 10.0e3 / C)], [0.5, 0.05, 0.4, 0.3]):
         profile -= depth * np.exp(-0.5 * (np.log(wave / center) / sigma) ** 2)
     flux = continuum * profile
-    line_mask = LineMask(*find_lines(wave, flux))
+    centers, depths, asymmetry = find_stellar_lines(wave, flux)
+    line_mask = LineMask(centers, depths, asymmetry=asymmetry)
 
-    fig = plot_line_mask(line_mask, wave, flux, mask_blend_separation=10.0, mask_max_blend_ratio=0.1, mask_min_depth=0.1)
+    fig = plot_line_mask(line_mask, wave, flux, mask_blend_separation=10.0, mask_max_blend_ratio=0.1, mask_min_depth=0.1, mask_max_asymmetry=0.1)
 
     template, _, kept_bottoms, _, rejected_bottoms = fig.data
     np.testing.assert_allclose(np.max(template.y), 1.0, atol=1e-6)
@@ -82,6 +95,7 @@ def test_line_mask_save_load_and_index(tmp_path):
         orders=[120, 121, 121],
         fibers=[1, 1, 1],
         metadata={"min_separation_m_s": 10.0e3},
+        asymmetry=[0.0, 0.02, 0.5],
     )
     path = tmp_path / "test.mask.fits"
     line_mask.save(path)
@@ -91,11 +105,12 @@ def test_line_mask_save_load_and_index(tmp_path):
     assert loaded.optimized
     assert loaded.metadata == {"min_separation_m_s": 10.0e3}
     np.testing.assert_array_equal(loaded.wave_bias, line_mask.wave_bias)
-    assert loaded[1] == {"center": 1.0, "weight": 0.2, "rv_bias": 40.0, "wave_bias": 40.0 / C, "order": 121, "fiber": 1}
+    assert loaded[1] == {"center": 1.0, "weight": 0.2, "asymmetry": 0.02, "rv_bias": 40.0, "wave_bias": 40.0 / C, "order": 121, "fiber": 1}
     order_lines = loaded.get_order_lines(121, "1")
     assert not order_lines.optimized
     np.testing.assert_array_equal(order_lines.centers, [1.0 + 40.0 / C, 1.1 - 1.1 * 5.0 / C])
     np.testing.assert_array_equal(order_lines.weights, [0.2, 0.3])
+    np.testing.assert_array_equal(order_lines.asymmetry, [0.02, 0.5])
 
 
 def test_correct_line_mask_rvbias():

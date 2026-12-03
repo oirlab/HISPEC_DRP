@@ -480,8 +480,8 @@ def _downsample_ccf_for_plot(
 def _preview_ccf_velocity_range_m_s(primitive, model) -> tuple[float, float, float]:
     """Velocity extent for CCF preview axes (m/s).
 
-    Matches stellar-RV defaults: ``±v_half_window`` about the center velocity of ``model``
-    when known, otherwise ``±v_half_window`` about 0 — **not** the ±500 km/s scout
+    Matches stellar-RV defaults: ``±vel_half_window`` about the center velocity of ``model``
+    when known, otherwise ``±vel_half_window`` about 0 — **not** the ±500 km/s scout
     grid and **not** a per-fiber scout-centered refined window (those can sit
     hundreds of km/s from zero when auto-center fails).
     """
@@ -490,7 +490,7 @@ def _preview_ccf_velocity_range_m_s(primitive, model) -> tuple[float, float, flo
         primitive.vel_max,
         primitive.vel_step,
     )
-    half = float(getattr(primitive, "v_half_window", 20000.0))
+    half = float(getattr(primitive, "vel_half_window", 20000.0))
     vc = primitive.get_ccf_input_velocity(model)
     if vc is None or not np.isfinite(float(vc)):
         return -half, +half, float(bvs)
@@ -1473,6 +1473,7 @@ def collect_mask_overlay_payload_for_primitive(
         min_separation=1000.0 * float(primitive.mask_blend_separation),
         max_blend_ratio=float(primitive.mask_max_blend_ratio),
         min_depth=float(primitive.mask_min_depth),
+        max_asymmetry=float(primitive.mask_max_asymmetry),
     )
 
     wave = getattr(input_model, f"WAVE_FIB{fiber}", None)
@@ -1495,7 +1496,7 @@ def collect_mask_overlay_payload_for_primitive(
     zb_prim = primitive.get_zb(input_model)
     use_line_window = wbl and v_in is not None and math.isfinite(float(v_in))
     # The full width in m/s that the CCF gives every mask line.
-    line_width_m_s = 0.0 if primitive.mask_line_width == "delta" else float(primitive.mask_line_width)
+    line_width_m_s = 0.0 if primitive.mask_line_width == "delta" else 1000.0 * float(primitive.mask_line_width)
 
     entries: list[dict] = []
     for oi, order in enumerate(order_vec):
@@ -2990,7 +2991,7 @@ def create_stellar_rv_preview(primitive) -> None:
                             sb_lines.append(f"Std (inliers) = {std_c:.2f} m/s")
                 else:
                     sb_lines.append("RMS vs ⟨RV⟩ = —")
-                osig = float(primitive.rv_outlier_sigma)
+                osig = np.inf if primitive.rv_outlier_sigma is None else float(primitive.rv_outlier_sigma)
                 _, _, mad_gate = combine_rvs_median_mad(rv_all, rv_err_all, osig)
                 _, _, inl_c, sig_iv, scatter_se = combine_rv_estimates_median_mad_weighted(
                     rv_all, rv_err_all, osig

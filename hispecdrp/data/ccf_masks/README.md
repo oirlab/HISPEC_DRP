@@ -15,9 +15,10 @@ A line mask is a FITS file ending in `.mask.fits`, read and written with
   `CENTER + WAVEBIAS` in that order and fiber.
 
 Masks store no line widths. The line-mask CCF of `StellarRVCCFPrimitive` gives every line the
-width set by its `mask_line_width` parameter. It also rejects blended and shallow lines itself,
-with its `mask_blend_separation`, `mask_max_blend_ratio` and `mask_min_depth` parameters, because
-whether a line is blended depends on how broad the lines are in the observed spectrum.
+width set by its `mask_line_width` parameter. It also rejects blended, shallow and asymmetric lines
+itself, with its `mask_blend_separation`, `mask_max_blend_ratio`, `mask_min_depth` and
+`mask_max_asymmetry` parameters, because whether a line is blended depends on how broad the lines
+are in the observed spectrum.
 
 The PHOENIX masks (intrinsic and rvbias-corrected) are built on demand next to the PHOENIX
 download by :mod:`hispecdrp.primitives.utils.line_masks`; they are not packaged here. The

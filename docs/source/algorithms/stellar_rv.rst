@@ -58,8 +58,8 @@ Units and conventions
 - **Wavelengths**: wavelength arrays and chunk centers are in **micron** (µm).
 
 - **Chunks**: ``chunk_width_vel`` sets how each order is cut into chunks that each give one RV.
-  ``"LBL"`` (the default) gives each mask line its own chunk, ``"order"`` makes each echelle order
-  one chunk, and a number is the largest chunk width in **km/s**.
+  ``"LBL"`` (the default) or ``0`` gives each mask line its own chunk, ``"order"`` makes each
+  echelle order one chunk, and any other number is the largest chunk width in **km/s**.
 
 - **Center and barycentric velocities**: ``ccf_input_velocity`` (m/s) falls back to the Gaia RV in
   ``meta.target_gaia_rvsys`` when unset, and ``vel_bc`` (m/s) falls back to
@@ -98,10 +98,13 @@ The stellar RV primitive writes two main product tables per fiber:
    - optional CCF supplement columns (velocity axis metadata and CCF arrays) when enabled
 
 ``RVCCFAVG_FIB*``
-   Aggregate RV and uncertainty for the fiber. The RV combination uses robust outlier rejection
-   (median/MAD) followed by an inverse-variance weighted mean; the reported uncertainty is
-   :math:`\\max(\\sigma_{\\mathrm{IVW}},\\,\\mathrm{MAD}/\\sqrt{N})`. In the infinite-S/N
-   limit this converges to the empirical ``MAD/√N`` floor.
+   Aggregate RV and uncertainty for the fiber. For the line-mask CCF, the RV is the mean of the
+   line RVs weighted by their mask weights, which are the same at every RV and signal-to-noise
+   (the RV errors are not used as weights), after the optional MAD rejection set by
+   ``rv_outlier_sigma``. The reported uncertainty is the larger of the propagated error of that
+   weighted mean and ``MAD/√N``. The template CCF combines its chunks with MAD rejection and an
+   inverse-variance weighted mean, with the uncertainty
+   :math:`\\max(\\sigma_{\\mathrm{IVW}},\\,\\mathrm{MAD}/\\sqrt{N})`.
 
 For details of the combination logic, see
 :func:`~hispecdrp.primitives.stellar_rv.rv_combine_utils.combine_rv_estimates_median_mad_weighted`.
@@ -136,7 +139,7 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
    :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive._run_algorithm_line_mask`
    resolves velocity grid defaults (``vel_min``, ``vel_max``, ``vel_step``), the center velocity
    (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_ccf_input_velocity`)
-   and window (``v_half_window``), and the barycentric velocity
+   and window (``vel_half_window``), and the barycentric velocity
    (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_vel_bc`),
    then calls the fiber driver:
 
@@ -146,7 +149,7 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
 
    The fiber driver constructs a **uniform** velocity grid:
 
-   - center velocity ``± v_half_window`` at ``vel_step`` when a center is known.
+   - center velocity ``± vel_half_window`` at ``vel_step`` when a center is known.
 
    When neither ``ccf_input_velocity`` nor the Gaia RV is known, an **auto-center scout** runs one
    pass on the broad uniform grid (``vel_min`` to ``vel_max``) to estimate the peak, then rebuilds a
@@ -161,6 +164,9 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
    - line-by-line Voronoi chunks for ``"LBL"``, cut down to a 15 km/s band about each line, which need
      a center velocity
      (see :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_line_mask_chunk_wavelength_intervals_line_by_line`).
+     A line whose band doesn't fit inside the order's good pixels, leaving out the
+     ``ORDER_EDGE_PIXELS`` (8) pixels at each end of the order, is dropped: the blaze calibration
+     rolls off over the first and last few pixels, so the blaze-corrected flux there is too high.
 
    The per-order worker calls:
 
@@ -194,12 +200,13 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
 
 #. **Fiber-level aggregation**
 
-   Chunk-level estimates are robustly combined into a fiber RV using:
-
-   - :func:`~hispecdrp.primitives.stellar_rv.rv_combine_utils.combine_rv_estimates_median_mad_weighted`
-
-   with fallback to per-chunk MAD rejection + inverse-variance mean when needed. The rejection
-   threshold is ``rv_outlier_sigma``; the obsolete ``chunk_rv_max_abs_m_s`` and
+   For the line-mask CCF, the line RVs are combined into a fiber RV as the mean weighted by each
+   line's mask weight (the summed weight of the mask lines in a chunk), so a line has the same
+   weight at every RV and signal-to-noise, and the median is never substituted for the mean. The
+   template CCF combines its chunks with
+   :func:`~hispecdrp.primitives.stellar_rv.rv_combine_utils.combine_rv_estimates_median_mad_weighted`
+   (inverse-variance weights). In both, the MAD rejection threshold is ``rv_outlier_sigma``, and
+   ``None`` or ``np.inf`` turns the rejection off; the obsolete ``chunk_rv_max_abs_m_s`` and
    ``chunk_rv_prior_half_width_m_s`` gates are no longer applied.
 
 #. **Previews and RVCCF supplement**
@@ -257,16 +264,10 @@ Useful command-line / environment overrides used by these tests include:
    see :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`). When unset, those optional
    preview legs are skipped.
 
-``HISPEC_DRP_MASK_CCF_PIXEL_INTERP_ORDER=<int>``
-   Override the mask CCF interpolation order used by the tests (and reflected in the overlay
-   debug spectrum interpolation trace label).
-
-
 ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
    Which BSPEC echelle orders the BT-Settl BSPEC tests use. **Default** when unset is ``139``
-   (single order). Set to ``all`` to use every BSPEC order from ``HISPECConfig`` (same as the former
-   ``HISPEC_DRP_BSPEC_BTSETTL_ALL_ORDERS=1``). Otherwise a comma-separated list of integer echelle
-   orders (e.g. ``139,140``).
+   (single order). Set to ``all`` to use every BSPEC order from ``HISPECConfig``. Otherwise a
+   comma-separated list of integer echelle orders (e.g. ``139,140``).
 
 ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<float or order>``
    Override the chunk width (km/s, or ``order``) used in the BT-Settl BSPEC tests.

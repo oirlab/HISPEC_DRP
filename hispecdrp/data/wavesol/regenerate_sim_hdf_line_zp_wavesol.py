@@ -261,7 +261,7 @@ def _ccf_refine(
                 "ccf_input_velocity": float(known_rv_m_s),
                 "vel_bc": 0.0,
                 "chunk_width_vel": "order",
-                "v_half_window": 15000.0,
+                "vel_half_window": 15000.0,
                 "vel_step": float(v_step_m_s),
                 "ccf_min_good_pixels": 5,
                 "do_fibers": [int(fiber)],

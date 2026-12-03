@@ -24,7 +24,7 @@ Masks store no line widths. The line-mask CCF gives every line the width set by 
    Each line is a **zero-width** line at its rest wavelength. In the mask CCF, each line
    contributes via interpolation of the spectrum onto the Doppler-shifted line center.
 
-``mask_line_width=<width in m/s>``
+``mask_line_width=<width in km/s>``
    Each line is a **finite-width segment** of that full width, centered on the line. In the mask
    CCF, each segment contributes by evaluating the spectrum across the full shifted segment width
    (i.e. a segment-average statistic per trial velocity), rather than a single-point sample. The
@@ -66,8 +66,20 @@ PHOENIX masks (``line_masks``)
 to the PHOENIX download:
 
 - The **intrinsic** mask (:func:`~hispecdrp.primitives.utils.line_masks.make_line_mask_from_template`)
-  holds every line bottom found in the PHOENIX spectrum at its native resolution, blended or not,
-  weighted by depth. Only bottoms shallower than 0.001, which are numerical noise, are left out.
+  holds every line that :func:`~hispecdrp.primitives.utils.line_masks.find_stellar_lines` finds in
+  the PHOENIX spectrum at its native resolution, blended or not, weighted by depth. The lines are
+  found on a cubic spline of the spectrum: the line bottoms (minima), and the lines on another
+  line's wing, which only make a shoulder. An isolated line curves the spectrum upward only around
+  its bottom, so a stretch of upward curvature between two inflection points with no minimum in it
+  is a line on a wing. Such a line is centered where the curvature is largest, and its depth
+  includes the wing it sits on, so the blend test rejects the line whose wing it is on. Bottoms
+  shallower than 0.001, and wing lines whose curvature is that of a Gaussian line shallower than
+  0.001 with a 1 km/s sigma, are numerical noise and are left out. A single line is symmetric
+  about its bottom, so each bottom gets an asymmetry (``ASYMMETRY`` column) from its left and right
+  slopes at the same distance from it: the largest absolute value of
+  (|slope left| - |slope right|) / (|slope left| + |slope right|) at 0.25 to 2 km/s in 0.25 km/s
+  steps, from 0 for a symmetric line to 1. A bottom with a large asymmetry is several lines blended
+  into one minimum. Wing lines get an asymmetry of 1.
 - The **rvbias-corrected** mask
   (:func:`~hispecdrp.primitives.utils.line_masks.make_rvbias_corrected_line_mask`) is an optimized
   mask. Each unblended line of the intrinsic mask is measured alone in each order of fiber 1 on a
@@ -76,14 +88,18 @@ to the PHOENIX download:
   of each line and order as its bias. The mask is measured and corrected twice.
 
 Whether a line is blended depends on how broad the lines are in the observed spectrum, so the CCF
-rejects blended and shallow lines, not the mask.
+rejects blended, shallow and asymmetric lines, not the mask.
 :func:`~hispecdrp.primitives.utils.line_masks.filter_blended_lines` rejects a line when another
 mask line within ``mask_blend_separation`` (km/s) is deeper than ``mask_max_blend_ratio`` times its
-depth, and then drops the lines shallower than ``mask_min_depth``. These are parameters of
+depth, and then drops the lines shallower than ``mask_min_depth`` and those with an asymmetry above
+``mask_max_asymmetry``. All lines count as neighbors in the blend test. These are parameters of
 :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`. By default
-they reject nothing, because the bundled BT-Settl masks have weights normalized to sum to 1 rather
-than depths. The rvbias-corrected masks are measured with a 10 km/s separation, a ratio of 0.1 and
-a minimum depth of 0.1.
+the blend test and depth cut reject nothing, because the bundled BT-Settl masks have weights
+normalized to sum to 1 rather than depths. The asymmetry cut is 0.1 by default; masks without
+asymmetries, such as the BT-Settl masks, give every line 0. ``make_rvbias_corrected_line_mask``
+takes the same four parameters to measure the lines of the rvbias-corrected mask, by default a
+10 km/s separation, a ratio of 0.1, a minimum depth of 0.1 and a maximum asymmetry of 0.1, and a
+CCF that uses the mask should be given the same values.
 
 :func:`~hispecdrp.primitives.utils.line_masks.plot_line_mask` plots a mask over its template,
 divided by its continuum, as an interactive Plotly figure. It draws each line as a stick down to
@@ -106,6 +122,7 @@ rejects it:
        mask_blend_separation=10.0,
        mask_max_blend_ratio=0.1,
        mask_min_depth=0.1,
+       mask_max_asymmetry=0.1,
    )
    fig.write_html("line_mask.html")
 
@@ -145,8 +162,10 @@ Unit tests
 - ``test_line_mask_save_load_and_index`` saves and loads an optimized mask, indexes one row, and
   checks the lines the CCF uses in one order.
 - ``test_correct_line_mask_rvbias`` checks both passes of the rvbias correction.
-- ``test_find_lines`` checks the line finder on a synthetic spectrum.
-- ``test_filter_blended_lines`` checks the blend test and depth cut the CCF applies.
+- ``test_find_stellar_lines`` checks the line finder on a synthetic spectrum, including a line on
+  another line's wing that has no minimum of its own, and the asymmetry of the bottom it makes
+  asymmetric.
+- ``test_filter_blended_lines`` checks the blend test, depth cut and asymmetry cut the CCF applies.
 - ``test_plot_line_mask`` checks that the plot normalizes the template and splits the kept and
   rejected lines.
 

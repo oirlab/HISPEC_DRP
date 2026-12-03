@@ -26,6 +26,7 @@ from .ccf_utils import (
     _nan_stderr_of_mean_axis0,
     _smooth_uniform5_numba,
     LBL_BAND_WIDTH_VEL,
+    ORDER_EDGE_PIXELS,
     build_line_mask_chunk_wavelength_intervals_line_by_line,
     get_order_chunk_count,
     line_mask_chunk_restrict_velocity_range_m_s,
@@ -649,6 +650,12 @@ def rv_per_chunks_line_mask_spline(
         return _empty(v_grid)
 
     span_um = float(w_max - w_min)
+    # The wavelength range of the order's good pixels, leaving out ORDER_EDGE_PIXELS at each end. A
+    # line whose window doesn't fit inside it runs off the detector and is dropped.
+    usable = good_pix.copy()
+    usable[:ORDER_EDGE_PIXELS] = False
+    usable[-ORDER_EDGE_PIXELS:] = False
+    w_good_min, w_good_max = float(np.min(w[usable])), float(np.max(w[usable]))
     use_line_chunks = chunk_width_vel == "LBL"
     _w_edge_eps = max(1e-15, abs(float(w_max)) * 1e-12)
     if use_line_chunks:
@@ -717,9 +724,11 @@ def rv_per_chunks_line_mask_spline(
             band_lo, band_hi = mask_line_window_spectrum_band_um(
                 float(wl_center),
                 LBL_BAND_WIDTH_VEL,
-                w_min,
-                w_max,
+                -np.inf,
+                np.inf,
             )
+            if band_lo < w_good_min or band_hi > w_good_max:
+                continue
             in_band = (w >= band_lo) & (w <= band_hi) & np.isfinite(s) & np.isfinite(e) & (~d)
             in_chunk = in_voronoi & in_band
             if int(np.sum(in_chunk)) < int(min_good_pixels):

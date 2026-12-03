@@ -137,23 +137,23 @@ CCFOPT_SINGLE_LINE_STELLAR_RV_KW: dict[str, Any] = {
 
 def apply_ccfopt_defaults_for_line_by_line(
     *,
-    v_half_window: float,
+    vel_half_window: float,
     vel_step: float,
 ) -> tuple[float, float]:
     """
     Returns the velocity half-window and step for line-by-line CCF, with ccfopt values in place of the primitive defaults.
 
     With ``chunk_width_vel="LBL"``, the line-mask CCF of ``StellarRVCCFPrimitive`` should use
-    the velocity grid of :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`. A ``v_half_window`` still at
+    the velocity grid of :data:`CCFOPT_SINGLE_LINE_STELLAR_RV_KW`. A ``vel_half_window`` still at
     its default of 15000 m/s, or a ``vel_step`` still at 25 m/s, is replaced with the ccfopt
-    value; values the caller changed are kept. The result is ``(v_half_window, vel_step)``.
+    value; values the caller changed are kept. The result is ``(vel_half_window, vel_step)``.
     """
     kw = CCFOPT_SINGLE_LINE_STELLAR_RV_KW
     if float(vel_step) == 25.0:
         vel_step = float(kw["v_step_m_s"])
-    if float(v_half_window) == 15000.0:
-        v_half_window = float(kw["v_half_window_m_s"])
-    return float(v_half_window), float(vel_step)
+    if float(vel_half_window) == 15000.0:
+        vel_half_window = float(kw["v_half_window_m_s"])
+    return float(vel_half_window), float(vel_step)
 
 
 #: Defaults for ideal-spectrum paint + line-mask RV (alias for notebooks/tests).
@@ -1627,7 +1627,7 @@ def build_ccfopt_line_mask_from_l2_line_by_line_rv(
         do_fibers=[fiber_s],
         do_orders=do_orders,
         chunk_width_vel=chunk_width_vel,
-        v_half_window=float(v_half_window_m_s),
+        vel_half_window=float(v_half_window_m_s),
         vel_step=float(v_step_m_s),
         mask_interp="linear" if int(mask_ccf_pixel_interp_order) == 1 else "lanczos",
         vel_bc=float(zb) * C_M_S,
@@ -1760,7 +1760,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
                 float(lam0),
             )
         lam0_f = float(lam0)
-        _wl, rvs, errs, _ords, _prev, supp = run_ccf_line_mask_for_fiber(
+        _wl, rvs, errs, _ords, _prev, supp, _weights = run_ccf_line_mask_for_fiber(
             input_model=input_model,
             fiber=fiber_s,
             do_orders=do_orders,
@@ -1842,7 +1842,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             and float(max_rv_err_m_s) > 0.0
         )
         if need_rezero or need_err_gate:
-            _wl2, rvs2, errs2, _o2, _p2, _s2 = run_ccf_line_mask_for_fiber(
+            _wl2, rvs2, errs2, _o2, _p2, _s2, _w2 = run_ccf_line_mask_for_fiber(
                 input_model=input_model,
                 fiber=fiber_s,
                 do_orders=do_orders,
@@ -1924,7 +1924,7 @@ def build_ccfopt_line_mask_from_l2_single_line_ccf(
             rezero_verify_abs_rv_m_s,
             max_rv_err_m_s,
         )
-        wl_f, rvs_f, errs_f, _o_f, _p_f, _s_f = run_ccf_line_mask_for_fiber(
+        wl_f, rvs_f, errs_f, _o_f, _p_f, _s_f, _w_f = run_ccf_line_mask_for_fiber(
             input_model=input_model,
             fiber=fiber_s,
             do_orders=do_orders,

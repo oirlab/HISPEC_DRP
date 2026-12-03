@@ -16,8 +16,8 @@ __all__ = [
     "_velocity_grid_from_window",
     "ccf_oversample_nsp",
     "effective_ccf_v_step_for_fit",
+    "get_spec_err_from_uncal",
     "resolve_ccf_broad_grid_m_s",
-    "science_centroid_spec_err",
 ]
 
 # Default coarse CCF velocity grid (m/s) for broad scans and StellarRV fallbacks.
@@ -70,23 +70,20 @@ def ccf_oversample_nsp(pix_size_m_s: float | None, v_step_m_s: float) -> float:
     return max(float(pix_size_m_s) / vs, 1.0)
 
 
-def science_centroid_spec_err(
+def get_spec_err_from_uncal(
     spec: np.ndarray,
     spec_err: np.ndarray,
     spec_uncal: np.ndarray | None = None,
     spec_uncal_err: np.ndarray | None = None,
 ) -> np.ndarray:
     """
-    Per-pixel σ for centroiding blaze-corrected (or native) flux.
+    Returns the per-pixel error of a spectrum for measuring line positions, taken from the relative error of its uncalibrated spectrum.
 
-    A multiplicative fiberflat / blaze error is almost entirely amplitude, not
-    line centroid. When L1 ``spec_uncal`` / ``spec_uncal_err`` are present,
-    map the **science-extract** relative error onto ``spec``:
-
-    ``σ = |spec| · |spec_uncal_err / spec_uncal|``
-
-    (equivalent to ``σ_uncal / blaze``). Fall back to ``spec_err`` where those
-    arrays are missing or invalid.
+    The error of a multiplicative calibration such as the fiberflat changes the flux scale, not
+    the line positions, so it is left out. Where the uncalibrated spectrum and its error are
+    given and valid, the error is the relative error of the uncalibrated spectrum applied to the
+    calibrated flux, ``|spec| · |spec_uncal_err / spec_uncal|``, which is the uncalibrated error
+    divided by the blaze. Elsewhere it is ``spec_err``.
     """
     flux = np.asarray(spec, dtype=np.float64)
     out = np.array(spec_err, dtype=np.float64, copy=True)

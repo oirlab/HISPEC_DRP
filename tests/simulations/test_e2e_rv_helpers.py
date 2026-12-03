@@ -18,7 +18,7 @@ def test_stellar_rv_kwargs_for_e2e_sim_defaults():
     assert kw["ccf_input_velocity"] == 1000.0
     assert kw["do_fibers"] == ["2"]
     assert kw["chunk_width_vel"] == "LBL"
-    assert kw["v_half_window"] == float(ccfopt["v_half_window_m_s"])
+    assert kw["vel_half_window"] == float(ccfopt["v_half_window_m_s"])
     assert kw["vel_step"] == float(ccfopt["v_step_m_s"])
     assert kw["vel_bc"] == 0.0
 

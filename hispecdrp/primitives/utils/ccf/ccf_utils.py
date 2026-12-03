@@ -60,8 +60,8 @@ from .ccf_common import (
     _ccf_rv_err_numeric_floor,
     _make_velocity_grid,
     effective_ccf_v_step_for_fit,
+    get_spec_err_from_uncal,
     resolve_ccf_broad_grid_m_s,
-    science_centroid_spec_err,
 )
 
 
@@ -78,6 +78,10 @@ STELLAR_RV_LINE_MASK_ALGORITHMS: frozenset[str] = frozenset({"line_mask"})
 # Width (km/s) of the band of spectrum centered on each mask line when ``chunk_width_vel="LBL"``.
 # Each line's chunk is its Voronoi cell between neighboring lines, cut down to this band.
 LBL_BAND_WIDTH_VEL = 15.0
+# Number of pixels at each end of an echelle order that the line-by-line CCF treats as off the
+# detector: a line whose band reaches into them is dropped. The blaze calibration rolls off over
+# the first 5 and last 3 pixels of each order, which leaves the blaze-corrected flux there too high.
+ORDER_EDGE_PIXELS = 8
 
 # Line-mask CCF (``line_mask``): stored RVCCF / preview CCF rows are negated relative to the
 # raw weighted mask statistic when ``flip_rows`` is 1 (always for the current Numba path) so
@@ -5158,6 +5162,12 @@ def rv_per_chunks_line_mask(
         return _empty(v_grid)
 
     span_um = float(w_max - w_min)
+    # The wavelength range of the order's good pixels, leaving out ORDER_EDGE_PIXELS at each end. A
+    # line whose window doesn't fit inside it runs off the detector and is dropped.
+    usable = good_pix.copy()
+    usable[:ORDER_EDGE_PIXELS] = False
+    usable[-ORDER_EDGE_PIXELS:] = False
+    w_good_min, w_good_max = float(np.min(w[usable])), float(np.max(w[usable]))
     use_line_chunks = chunk_width_vel == "LBL"
     # Wavelength tolerance for treating a chunk's upper bound as the echelle-row edge (inclusive).
     _w_edge_eps = max(1e-15, abs(float(w_max)) * 1e-12)
@@ -5242,9 +5252,11 @@ def rv_per_chunks_line_mask(
             band_lo, band_hi = mask_line_window_spectrum_band_um(
                 float(wl_center),
                 LBL_BAND_WIDTH_VEL,
-                w_min,
-                w_max,
+                -np.inf,
+                np.inf,
             )
+            if band_lo < w_good_min or band_hi > w_good_max:
+                continue
             in_band = (w >= band_lo) & (w <= band_hi) & np.isfinite(s) & np.isfinite(e) & (~d)
             in_chunk = in_voronoi & in_band
             if int(np.sum(in_chunk)) < int(min_good_pixels):
@@ -5610,6 +5622,7 @@ def run_ccf_line_mask_for_fiber(
     mask_blend_separation_m_s: float = 0.0,
     mask_max_blend_ratio: float = 0.1,
     mask_min_depth: float = 0.0,
+    mask_max_asymmetry: float = np.inf,
 ) -> tuple[
     np.ndarray,
     np.ndarray,
@@ -5689,12 +5702,13 @@ def run_ccf_line_mask_for_fiber(
     line_width_m_s : float, optional
         The full width in m/s of every mask line. ``0`` (the default) makes every line a delta
         function.
-    mask_blend_separation_m_s, mask_max_blend_ratio, mask_min_depth : float, optional
-        The blend test and depth cut applied to the mask right after it is loaded, with
-        :func:`~hispecdrp.primitives.utils.line_masks.filter_blended_lines`: a line is rejected
+    mask_blend_separation_m_s, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry : float, optional
+        The blend test, depth cut and asymmetry cut applied to the mask right after it is loaded,
+        with :func:`~hispecdrp.primitives.utils.line_masks.filter_blended_lines`: a line is rejected
         when a line within ``mask_blend_separation_m_s`` is deeper than ``mask_max_blend_ratio``
-        times its weight, or when its weight is below ``mask_min_depth``. With the defaults, a
-        separation and minimum depth of 0, no line is rejected.
+        times its weight, when its weight is below ``mask_min_depth``, or when its asymmetry is
+        above ``mask_max_asymmetry``. With the defaults, a separation and minimum depth of 0 and an
+        infinite maximum asymmetry, no line is rejected.
 
     Returns
     -------
@@ -5712,6 +5726,9 @@ def run_ccf_line_mask_for_fiber(
     rvccf_chunk_supplement : astropy.table.Table
         Columns ``CHUNK_ID``, ``N_GOOD``, ``V_MIN``, ``V_MAX``, ``V_STEP``, ``N_VEL``, ``CCF``
         merged into ``RVCCF_FIB*`` via :func:`assemble_rvccf_fib_table`.
+    all_line_weights : np.ndarray
+        The weight of each chunk: the summed mask weight of the lines inside it. For line-by-line
+        chunks it is the weight of the chunk's line, the same at every RV and signal-to-noise.
 
     Notes
     -----
@@ -5800,7 +5817,7 @@ def run_ccf_line_mask_for_fiber(
     spec_uncal_err = (
         getattr(input_model, uncal_err_attr, None) if hasattr(input_model, uncal_err_attr) else None
     )
-    err = science_centroid_spec_err(spec, err, spec_uncal, spec_uncal_err)
+    err = get_spec_err_from_uncal(spec, err, spec_uncal, spec_uncal_err)
 
     # Filter the mask before building the velocity grid so line-window mode can tighten broad ``v``.
     n_loaded = len(mask_lines)
@@ -5809,9 +5826,10 @@ def run_ccf_line_mask_for_fiber(
         min_separation=mask_blend_separation_m_s,
         max_blend_ratio=mask_max_blend_ratio,
         min_depth=mask_min_depth,
+        max_asymmetry=mask_max_asymmetry,
     )
     if len(mask_lines) == 0:
-        raise ValueError("The mask has no lines left after the blend test and depth cut.")
+        raise ValueError("The mask has no lines left after the blend test, depth cut and asymmetry cut.")
     logger.info(
         "CCF line_mask: mask n_rows=%d optimized=%s, %d rows left after the blend test and depth cut",
         n_loaded,
@@ -5897,6 +5915,7 @@ def run_ccf_line_mask_for_fiber(
     all_rv_errs: list[float] = []
     all_wavelengths: list[float] = []
     all_orders: list[int] = []
+    all_line_weights: list[float] = []
 
     # Per-chunk RVs and RVCCF table CCF rows use ``ccf_2d`` from Lanczos mask CCF.
     want_preview_effective = bool(want_preview)
@@ -6298,6 +6317,13 @@ def run_ccf_line_mask_for_fiber(
         all_rv_errs.extend(order_chunk_errs)
         all_wavelengths.extend(order_chunk_wl)
         all_orders.extend([int(order)] * n_chunks_order)
+        # The weight of a chunk is the summed mask weight of the lines inside it, at the CCF center
+        # velocity, so a line has the same weight at every RV and signal-to-noise. A line-by-line
+        # chunk holds one line.
+        v_lines = float(ccf_center_m_s) if ccf_center_m_s is not None and math.isfinite(float(ccf_center_m_s)) else 0.0
+        lines_obs = doppler_shift_from_barycenter(order_lines.centers, v_lines, float(zb))
+        for lo, hi in zip(_wl_lo_o, _wl_hi_o):
+            all_line_weights.append(float(np.sum(order_lines.weights[(lines_obs >= lo) & (lines_obs <= hi)])))
 
         # Preview slots: one CCF curve per line-mask chunk (dropdown in stellar RV preview).
         # When several chunks share an echelle order (line-window Voronoi bins), each chunk
@@ -6401,6 +6427,7 @@ def run_ccf_line_mask_for_fiber(
     all_orders_arr = np.asarray(all_orders, dtype=np.int64)
     if len(all_orders_arr) != len(all_wavelengths_arr):
         all_orders_arr = np.full(len(all_wavelengths_arr), -1, dtype=np.int64)
+    all_line_weights_arr = np.asarray(all_line_weights, dtype=np.float64)
     # Fiber-level RV aggregation (median/MAD + IV mean) is performed by the stellar RV primitive
     # so that ccf_utils remains a dependency of stellar_rv (and does not import from it).
 
@@ -6487,5 +6514,6 @@ def run_ccf_line_mask_for_fiber(
         all_orders_arr,
         preview_detail,
         rvccf_tbl,
+        all_line_weights_arr,
     )
 

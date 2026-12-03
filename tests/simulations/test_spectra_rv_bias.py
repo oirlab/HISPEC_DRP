@@ -99,7 +99,7 @@ def _recover_bias_m_s(bulk_km_s: float, config: IdealRvRecoveryConfig) -> float:
     }
     if config is BASELINE_NOTEBOOK:
         rv_kw["ccfopt_line_by_line_defaults"] = False
-        rv_kw["v_half_window"] = 15000.0
+        rv_kw["vel_half_window"] = 15000.0
         rv_kw["vel_step"] = 25.0
     # else: the primitive applies the ccfopt velocity grid
 

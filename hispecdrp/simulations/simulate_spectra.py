@@ -519,7 +519,7 @@ def stellar_rv_kwargs_for_ideal_spectrum(
         "do_fibers": [str(fiber)],
         "do_orders": orders,
         "chunk_width_vel": kw["chunk_width_vel"],
-        "v_half_window": float(kw["v_half_window_m_s"]),
+        "vel_half_window": float(kw["v_half_window_m_s"]),
         "vel_step": float(kw["v_step_m_s"]),
         "mask_interp": "linear" if int(kw["mask_ccf_pixel_interp_order"]) == 1 else "lanczos",
         "vel_bc": 0.0,

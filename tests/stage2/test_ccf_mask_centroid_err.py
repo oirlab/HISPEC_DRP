@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from hispecdrp.primitives.utils.ccf.ccf_common import science_centroid_spec_err
+from hispecdrp.primitives.utils.ccf.ccf_common import get_spec_err_from_uncal
 from hispecdrp.primitives.utils.ccf.ccf_utils import (
     median_pixel_dv_m_s,
     rv_per_chunks_line_mask,
@@ -51,30 +51,30 @@ def _line_mask_rv(*, spec_err: float, v_step_m_s: float, depth: float = 0.40):
     return float(rvs[i]), float(errs[i]), median_pixel_dv_m_s(wave)
 
 
-def test_science_centroid_spec_err_ignores_zero_uncal_without_warning():
+def test_get_spec_err_from_uncal_ignores_zero_uncal_without_warning():
     spec = np.array([2.0, 0.0, 4.0])
     spec_err = np.array([0.2, 0.3, 0.4])
     uncal = np.array([1.0, 0.0, 2.0])
     uncal_err = np.array([0.01, 0.0, 0.02])
     with np.errstate(divide="raise", invalid="raise"):
-        phot = science_centroid_spec_err(spec, spec_err, uncal, uncal_err)
+        phot = get_spec_err_from_uncal(spec, spec_err, uncal, uncal_err)
     np.testing.assert_allclose(phot, [0.02, 0.3, 0.04], rtol=1e-12)
 
 
-def test_science_centroid_spec_err_drops_blaze_floor():
+def test_get_spec_err_from_uncal_drops_blaze_floor():
     spec_uncal = np.full(8, 100.0)
     spec_uncal_err = np.full(8, 1.0)
     blaze = 0.5
     spec = spec_uncal / blaze
     # Post-blaze SPEC_ERR includes a 50% fiberflat term.
     spec_err = np.abs(spec) * np.sqrt((0.01) ** 2 + (0.50) ** 2)
-    phot = science_centroid_spec_err(spec, spec_err, spec_uncal, spec_uncal_err)
+    phot = get_spec_err_from_uncal(spec, spec_err, spec_uncal, spec_uncal_err)
     np.testing.assert_allclose(phot, np.abs(spec) * 0.01, rtol=1e-10)
     assert np.all(phot < 0.2 * spec_err)
 
 
 def test_mask_ccf_rv_err_scales_with_flux_noise():
-    """Per-line σ_μ must track interpolated science noise, not sit at the LSF width."""
+    """Per-line σ_μ must track the interpolated noise of the spectrum, not sit at the LSF width."""
     _rv_lo, err_lo, pix_dv = _line_mask_rv(spec_err=0.05, v_step_m_s=100.0)
     _rv_hi, err_hi, _ = _line_mask_rv(spec_err=0.005, v_step_m_s=100.0)
     assert err_lo < pix_dv
