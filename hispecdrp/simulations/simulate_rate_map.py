@@ -1,4 +1,5 @@
 from hispecdrp.utils import download_gdrive_file
+from hispecdrp.utils.cache import get_cache_dir
 from hispecdrp import datamodels
 from hispecdrp.datamodels import hispec_config
 
@@ -45,7 +46,6 @@ import astropy.units as u
 import astropy.constants as const
 from astropy.units import Quantity
 from astropy.io import fits
-import astropy.utils.data
 
 __all__ = [
     "DEFAULT_RATE_MAP_FILENAME",
@@ -74,7 +74,7 @@ class SimulateRateMap:
     Attributes
     ----------
     hdf_file_directory : str
-        Directory where HDF files that contain trace and psf data are stored. Defaults to astropy cache.
+        Directory where HDF files that contain trace and psf data are stored. Defaults to ``test_data/`` in the HISPEC DRP cache.
     bspec_hdf_model : str
         Name of the Blue (yJ) spectrograph HDF model file.
     rspec_hdf_model : str
@@ -100,13 +100,7 @@ class SimulateRateMap:
     """
 
     def __init__(self) -> None:
-        self.hdf_file_directory = os.getenv('HISPECDRP_TEST_DATA_DIR')
-        if self.hdf_file_directory is None:
-            self.hdf_file_directory = os.path.join(
-                str(astropy.utils.data._get_download_cache_loc()),
-                'HISPECDRP_TEST_DATA'
-            )
-        self.hdf_file_directory += os.sep
+        self.hdf_file_directory = str(get_cache_dir() / 'test_data') + os.sep
 
         self.bspec_hdf_model: str = default_bspec_hdf
         self.rspec_hdf_model: str = default_rspec_hdf

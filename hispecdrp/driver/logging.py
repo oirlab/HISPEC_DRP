@@ -12,6 +12,7 @@ import os
 import sys
 
 from .config import get_config_dir, load_config_file
+from ..utils.cache import get_cache_dir
 
 _QUEUE: mp.queues.Queue | None = None
 _LISTENER: QueueListener | None = None
@@ -157,7 +158,7 @@ class LogConfig:
         self.enable_file = enable_file
 
         if log_dir is None and self.enable_file:
-            log_dir = os.getenv("HISPECDRP_LOG_DIR", os.path.join(os.getcwd(), "logs"))
+            log_dir = os.getenv("HISPECDRP_LOG_DIR", str(get_cache_dir() / "logs"))
 
         self.filename_prefix = filename_prefix
         self.log_dir = log_dir

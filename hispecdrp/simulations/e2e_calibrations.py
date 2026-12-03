@@ -35,6 +35,7 @@ from ..calibrations import (
     WavelengthSolutionSelector,
 )
 from ..driver.config import load_config_file
+from ..utils.cache import get_calibration_cache_dir
 from . import e2e_support
 from .simulate_up_the_ramp import create_simulated_calibration_models
 
@@ -353,9 +354,7 @@ def _open_calibration_path(key: str, path: str) -> datamodels.CalibrationModel:
 
 def _local_master_search_dirs(output_dir: str) -> list[str]:
     dirs = [e2e_support.calibration_dir(output_dir)]
-    cache_root = (os.environ.get("KOA_CALIBRATION_CACHE") or "").strip()
-    if cache_root:
-        dirs.append(os.path.join(cache_root, "calibrations", "hispec"))
+    dirs.append(os.path.join(get_calibration_cache_dir(), "calibrations", "hispec"))
     seen: set[str] = set()
     out: list[str] = []
     for d in dirs:

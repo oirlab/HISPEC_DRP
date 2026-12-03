@@ -3,6 +3,7 @@ import glob
 from koa_middleware import CalibrationStore, CalibrationSelector
 import os
 from .. import datamodels
+from ..utils.cache import get_calibration_cache_dir
 from koa_middleware.utils import generate_koa_filehandle, is_valid_uuid, get_env_var_bool
 
 from typing import TYPE_CHECKING, Sequence
@@ -21,12 +22,8 @@ __all__ = ['HISPECCalibrationStore']
 
 
 def _default_connect_remote() -> bool:
-    """Remote KOA unless ``HISPEC_KOA_CONNECT_REMOTE`` / ``KOA_CONNECT_REMOTE`` is false."""
-    if "HISPEC_KOA_CONNECT_REMOTE" in os.environ:
-        return get_env_var_bool("HISPEC_KOA_CONNECT_REMOTE", default=True)
-    if "KOA_CONNECT_REMOTE" in os.environ:
-        return get_env_var_bool("KOA_CONNECT_REMOTE", default=True)
-    return True
+    """Returns True (connect to remote KOA) unless ``HISPECDRP_KOA_CONNECT_REMOTE`` is false."""
+    return get_env_var_bool("HISPECDRP_KOA_CONNECT_REMOTE", default=True)
 
 
 def _is_recoverable_remote_init_error(exc: BaseException) -> bool:
@@ -55,6 +52,7 @@ class HISPECCalibrationStore(CalibrationStore):
         self, *args,
         instrument_name : str | None = None,
         connect_remote : bool | None = None,
+        cache_dir : str | None = None,
         **kwargs
     ):
         if instrument_name is None:
@@ -64,6 +62,8 @@ class HISPECCalibrationStore(CalibrationStore):
             )
         if connect_remote is None:
             connect_remote = _default_connect_remote()
+        if cache_dir is None:
+            cache_dir = get_calibration_cache_dir()
 
         if connect_remote:
             try:
@@ -71,6 +71,7 @@ class HISPECCalibrationStore(CalibrationStore):
                     *args,
                     instrument_name=instrument_name,
                     connect_remote=True,
+                    cache_dir=cache_dir,
                     **kwargs
                 )
                 return
@@ -87,6 +88,7 @@ class HISPECCalibrationStore(CalibrationStore):
             *args,
             instrument_name=instrument_name,
             connect_remote=False,
+            cache_dir=cache_dir,
             **kwargs
         )
 

@@ -11,11 +11,6 @@ import numpy as np
 import hispecdrp.primitives.ramp_fitting.fitramp_Brandt as fitramp
 import hispecdrp.primitives.ramp_fitting.fitramp_cython_Brandt as fitramp_cython
 
-import os
-os.environ['OPENBLAS_NUM_THREADS'] = '1'
-os.environ['MKL_NUM_THREADS'] = '1'
-os.environ['NUMEXPR_NUM_THREADS'] = '1'
-
 
 def gen_likelihood_map(diffs_lin, diffs_quad, covar, sigs, gains, alphas,
                        countratesidentical=False, asig=0,

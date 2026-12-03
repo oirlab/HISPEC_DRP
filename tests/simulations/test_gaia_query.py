@@ -124,21 +124,21 @@ def test_gaia_to_2mass_fallback_path():
 # --- Gaia backend selection + TAP→VizieR fallback (offline; no network) -----------
 
 def test_gaia_backend_env_override(monkeypatch):
-    monkeypatch.delenv("HISPEC_DRP_GAIA_BACKEND", raising=False)
+    monkeypatch.delenv("HISPECDRP_GAIA_BACKEND", raising=False)
     assert gaia_query.gaia_backend() == "auto"
 
-    monkeypatch.setenv("HISPEC_DRP_GAIA_BACKEND", "TAP")
+    monkeypatch.setenv("HISPECDRP_GAIA_BACKEND", "TAP")
     assert gaia_query.gaia_backend() == "tap"
 
-    monkeypatch.setenv("HISPEC_DRP_GAIA_BACKEND", "vizier")
+    monkeypatch.setenv("HISPECDRP_GAIA_BACKEND", "vizier")
     assert gaia_query.gaia_backend() == "vizier"
 
-    monkeypatch.setenv("HISPEC_DRP_GAIA_BACKEND", "not-a-backend")
+    monkeypatch.setenv("HISPECDRP_GAIA_BACKEND", "not-a-backend")
     assert gaia_query.gaia_backend() == "auto"
 
 
 def test_query_gaia_dr3_falls_back_to_vizier_when_tap_fails(monkeypatch):
-    monkeypatch.setenv("HISPEC_DRP_GAIA_BACKEND", "auto")
+    monkeypatch.setenv("HISPECDRP_GAIA_BACKEND", "auto")
     monkeypatch.setattr(
         gaia_query,
         "_query_gaia_dr3_tap",
@@ -165,7 +165,7 @@ def test_query_gaia_dr3_falls_back_to_vizier_when_tap_fails(monkeypatch):
 
 
 def test_query_gaia_dr3_uses_tap_when_available(monkeypatch):
-    monkeypatch.setenv("HISPEC_DRP_GAIA_BACKEND", "auto")
+    monkeypatch.setenv("HISPECDRP_GAIA_BACKEND", "auto")
     tap_row = Table(
         {
             "source_id": [1827242816201846144],
@@ -195,7 +195,7 @@ def test_query_gaia_dr3_uses_tap_when_available(monkeypatch):
 
 
 def test_query_gaia_dr3_vizier_only_skips_tap(monkeypatch):
-    monkeypatch.setenv("HISPEC_DRP_GAIA_BACKEND", "vizier")
+    monkeypatch.setenv("HISPECDRP_GAIA_BACKEND", "vizier")
     called = {"tap": False}
     vizier_row = Table(
         {
@@ -268,7 +268,7 @@ def _servers_tried(attempts):
 def test_query_vizier_falls_through_failing_mirrors(monkeypatch):
     mirrors = ["bad1.example", "bad2.example", "good.example", "unused.example"]
     monkeypatch.setattr(gaia_query, "VIZIER_MIRRORS", mirrors)
-    monkeypatch.delenv("HISPEC_DRP_VIZIER_MIRRORS", raising=False)
+    monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
     attempts = []
     monkeypatch.setattr(
         gaia_query, "_vizier_class",
@@ -286,7 +286,7 @@ def test_query_vizier_falls_through_failing_mirrors(monkeypatch):
 
 def test_query_vizier_retries_full_mirror_list(monkeypatch):
     monkeypatch.setattr(gaia_query, "VIZIER_MIRRORS", ["a.example", "b.example"])
-    monkeypatch.delenv("HISPEC_DRP_VIZIER_MIRRORS", raising=False)
+    monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
     attempts = []
     monkeypatch.setattr(
         gaia_query, "_vizier_class", lambda: _fake_vizier_class(attempts, set())
@@ -302,7 +302,7 @@ def test_query_vizier_retries_full_mirror_list(monkeypatch):
 
 def test_query_vizier_clears_cache_before_querying(monkeypatch):
     monkeypatch.setattr(gaia_query, "VIZIER_MIRRORS", ["a.example"])
-    monkeypatch.delenv("HISPEC_DRP_VIZIER_MIRRORS", raising=False)
+    monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
     attempts = []
     monkeypatch.setattr(
         gaia_query, "_vizier_class",
@@ -316,8 +316,8 @@ def test_query_vizier_clears_cache_before_querying(monkeypatch):
 
 def test_query_vizier_applies_timeout(monkeypatch):
     monkeypatch.setattr(gaia_query, "VIZIER_MIRRORS", ["a.example"])
-    monkeypatch.delenv("HISPEC_DRP_VIZIER_MIRRORS", raising=False)
-    monkeypatch.setenv("HISPEC_DRP_VIZIER_TIMEOUT", "7.5")
+    monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
+    monkeypatch.setenv("HISPECDRP_VIZIER_TIMEOUT", "7.5")
     attempts = []
     monkeypatch.setattr(
         gaia_query, "_vizier_class",
@@ -330,23 +330,23 @@ def test_query_vizier_applies_timeout(monkeypatch):
 
 
 def test_vizier_mirrors_env_override(monkeypatch):
-    monkeypatch.setenv("HISPEC_DRP_VIZIER_MIRRORS", "local.mirror, other.mirror ")
+    monkeypatch.setenv("HISPECDRP_VIZIER_MIRRORS", "local.mirror, other.mirror ")
     assert gaia_query.vizier_mirrors() == ["local.mirror", "other.mirror"]
 
-    monkeypatch.setenv("HISPEC_DRP_VIZIER_MIRRORS", "   ")
+    monkeypatch.setenv("HISPECDRP_VIZIER_MIRRORS", "   ")
     assert gaia_query.vizier_mirrors() == list(gaia_query.VIZIER_MIRRORS)
 
 
 def test_vizier_timeout_env_override(monkeypatch):
-    monkeypatch.delenv("HISPEC_DRP_VIZIER_TIMEOUT", raising=False)
+    monkeypatch.delenv("HISPECDRP_VIZIER_TIMEOUT", raising=False)
     assert gaia_query.vizier_timeout() == gaia_query.VIZIER_TIMEOUT_DEFAULT
 
-    monkeypatch.setenv("HISPEC_DRP_VIZIER_TIMEOUT", "12")
+    monkeypatch.setenv("HISPECDRP_VIZIER_TIMEOUT", "12")
     assert gaia_query.vizier_timeout() == 12.0
 
     # Invalid / non-positive values fall back to the default rather than disabling it.
     for bad in ("not-a-number", "-5", "0"):
-        monkeypatch.setenv("HISPEC_DRP_VIZIER_TIMEOUT", bad)
+        monkeypatch.setenv("HISPECDRP_VIZIER_TIMEOUT", bad)
         assert gaia_query.vizier_timeout() == gaia_query.VIZIER_TIMEOUT_DEFAULT
 
 

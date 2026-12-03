@@ -30,6 +30,7 @@ from .utils import (
 
 from .meta_data import MetaModel, merge_meta, get_meta_schema
 from ..utils import convert_endianness
+from ..utils.cache import get_calibration_cache_dir
 from .extensions import RECEIPT, CALIBRATIONS, DATA_ANCESTORS
 from .utils import _set_datetime_meta, _set_koa_meta, _set_target_meta
 
@@ -1542,7 +1543,10 @@ class DataModel:
         """
         row = self.get_calibration_from_role(cal_role)
         cal_id = row['ID']
-        with CalibrationStore(instrument_name=self.meta.instrument_name) as store:
+        with CalibrationStore(
+            instrument_name=self.meta.instrument_name,
+            cache_dir=get_calibration_cache_dir(),
+        ) as store:
             return store.get_calibration(calibration=cal_id)
 
     def get_calibration_from_role(self, cal_role : str) -> dict:
@@ -1848,9 +1852,8 @@ class CalibrationModel(DataModel):
         # Determine master_cal
         master_cal = getattr(self.meta, "master_cal")
 
-        skip_version = get_env_var_bool('KOA_SKIP_CALIBRATION_VERSION', default=False)
-        cache_defined = isinstance(os.getenv('KOA_CALIBRATION_CACHE'), str)
-        if not skip_version and cache_defined and auto_version is not False:
+        skip_version = get_env_var_bool('HISPECDRP_SKIP_CALIBRATION_VERSION', default=False)
+        if not skip_version and auto_version is not False:
             if self.meta.cal_version is None and auto_version:
                 self.generate_calibration_version(origin=origin)
 

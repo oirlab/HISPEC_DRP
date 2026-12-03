@@ -142,7 +142,7 @@ def _configure_environment() -> None:
         "KOA_CALIBRATION_CACHE:",
         os.environ.get("KOA_CALIBRATION_CACHE") or "(unset -- will fall back to a default, likely-empty cache)",
     )
-    os.environ["HISPEC_KOA_CONNECT_REMOTE"] = "0"  # never touch the network
+    os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "0"  # never touch the network
 
 
 def _resolve_target() -> None:

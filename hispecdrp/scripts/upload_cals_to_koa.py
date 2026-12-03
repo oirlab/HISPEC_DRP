@@ -7,7 +7,7 @@ HISPECCalibrationStore (so they are copied into the cache and added to the local
 SQLite DB), then uses the store's sync_records_to_remote() to upload local-only
 entries to the Keck Observatory Archive (KOA) via koa_middleware.
 
-Requires KOA_CALIBRATION_CACHE to be set (or it will use the default cache).
+Uses the KOA_CALIBRATION_CACHE directory, or $HISPECDRP_CACHE/calibrations/ when it is unset.
 Requires remote authentication for upload (see KOA Middleware docs).
 
 Usage:
@@ -25,24 +25,6 @@ from hispecdrp.calibrations import HISPECCalibrationStore
 from hispecdrp.driver.logging import LogConfig, ROOT_LOGGER
 
 logger = logging.getLogger(__name__)
-
-
-def _ensure_cache_env() -> None:
-    """Set KOA_CALIBRATION_CACHE to a default if not already set."""
-    if os.environ.get("KOA_CALIBRATION_CACHE"):
-        return
-    try:
-        from astropy.utils.data import get_cache_dir
-        cache_root = get_cache_dir()
-    except Exception:
-        cache_root = os.path.expanduser("~/.cache")
-    default_cache = os.path.join(cache_root, "hispecdrp_calibration_cache")
-    os.environ["KOA_CALIBRATION_CACHE"] = default_cache + os.sep
-    os.makedirs(default_cache, exist_ok=True)
-    logger.info(
-        "KOA_CALIBRATION_CACHE not set; using default: %s",
-        os.environ["KOA_CALIBRATION_CACHE"],
-    )
 
 
 def run(
@@ -86,8 +68,6 @@ def run(
         for fp in fits_files:
             logger.info("  %s", os.path.basename(fp))
         return
-
-    _ensure_cache_env()
 
     with HISPECCalibrationStore(
         instrument_name=instrument_name,

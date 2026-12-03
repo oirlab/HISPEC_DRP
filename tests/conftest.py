@@ -38,8 +38,8 @@ def pytest_addoption(parser):
         default=None,
         help=(
             "Directory for the shared simulated cal DB (built for tests marked cal_db). It is kept after the "
-            "run and reused while complete. Default: $HISPECDRP_TEST_CAL_DB_DIR if set, else "
-            "<astropy cache dir>/hispecdrp/test_cal_db."
+            "run and reused while complete. Default: test_cal_db/ in the HISPEC DRP cache "
+            "($HISPECDRP_CACHE, default <astropy cache dir>/hispecdrp)."
         ),
     )
     parser.addoption(
@@ -54,7 +54,7 @@ def pytest_addoption(parser):
         default=False,
         help=(
             "BSPEC BT-Settl line-mask tests: use every echelle order from HISPECConfig "
-            "(sets HISPEC_DRP_BSPEC_BTSETTL_ORDER=all). Same as exporting that env var."
+            "(sets HISPECDRP_BSPEC_BTSETTL_ORDER=all). Same as exporting that env var."
         ),
     )
     parser.addoption(
@@ -64,7 +64,7 @@ def pytest_addoption(parser):
         metavar="KM_S",
         help=(
             "BSPEC BT-Settl test_fit_ccf_tophat_style_btsettl_bspec_all_chunks_parallel: set "
-            "chunk_width_vel in km/s or 'order' (sets HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL). "
+            "chunk_width_vel in km/s or 'order' (sets HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL). "
             "Default 'order' when unset."
         ),
     )
@@ -75,7 +75,7 @@ def pytest_addoption(parser):
         help=(
             "BSPEC BT-Settl test_fit_ccf_tophat_style_btsettl_bspec_all_chunks_parallel: skip strict "
             "template-CCF recovery, RVCCFAVG, and chunk-benchmark timing asserts "
-            "(sets HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1). Use with non-default "
+            "(sets HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1). Use with non-default "
             "--bspec-chunk-width-vel or when you need previews despite loose RV agreement."
         ),
     )
@@ -87,21 +87,19 @@ def pytest_configure(config):
         "cal_db: test needs the shared simulated cal DB; it is built before the test if missing.",
     )
     if config.getoption("--bspec-all-orders", default=False):
-        os.environ["HISPEC_DRP_BSPEC_BTSETTL_ORDER"] = "all"
+        os.environ["HISPECDRP_BSPEC_BTSETTL_ORDER"] = "all"
     chunk_width_vel = config.getoption("--bspec-chunk-width-vel", default=None)
     if chunk_width_vel is not None:
-        os.environ["HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL"] = str(chunk_width_vel).strip()
+        os.environ["HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL"] = str(chunk_width_vel).strip()
     if config.getoption("--bspec-relax-parallel-asserts", default=False):
-        os.environ["HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS"] = "1"
+        os.environ["HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS"] = "1"
 
 
 def _cal_db_root(config) -> str:
     root = config.getoption("--cal-db-dir")
     if root is None:
-        root = os.environ.get("HISPECDRP_TEST_CAL_DB_DIR")
-    if root is None:
-        from astropy.config import get_cache_dir_path
-        root = str(get_cache_dir_path() / "hispecdrp" / "test_cal_db")
+        from hispecdrp.utils.cache import get_cache_dir
+        root = str(get_cache_dir() / "test_cal_db")
     return os.path.abspath(os.path.expanduser(root))
 
 
@@ -117,7 +115,7 @@ def pytest_sessionstart(session):
     root = _cal_db_root(session.config)
     os.makedirs(root, exist_ok=True)
     os.environ["KOA_CALIBRATION_CACHE"] = os.path.join(root, CAL_DB_CACHE) + os.sep
-    os.environ["HISPEC_KOA_CONNECT_REMOTE"] = "false"
+    os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "false"
 
 
 _CAL_DB_READY = False

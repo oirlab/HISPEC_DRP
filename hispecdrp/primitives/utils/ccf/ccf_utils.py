@@ -3262,10 +3262,10 @@ def _ccf_preview_finalize_n_workers(n_slots: int) -> int:
     """
     Worker count for parallel Gaussian + refine in :func:`finalize_ccf_preview_dict`.
 
-    Set ``HISPEC_DRP_CCF_PREVIEW_SLOT_THREADS`` to a positive int to cap workers; ``1`` forces
+    Set ``HISPECDRP_CCF_PREVIEW_SLOT_THREADS`` to a positive int to cap workers; ``1`` forces
     sequential (legacy behavior). Unset or invalid: ``min(n_slots, cpu_count)``.
     """
-    raw = os.environ.get("HISPEC_DRP_CCF_PREVIEW_SLOT_THREADS", "").strip()
+    raw = os.environ.get("HISPECDRP_CCF_PREVIEW_SLOT_THREADS", "").strip()
     if raw:
         try:
             n = int(raw)

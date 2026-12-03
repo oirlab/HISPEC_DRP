@@ -11,7 +11,7 @@ local calibration store.
 
 The calibration cache and local database path is taken from the
 KOA_CALIBRATION_CACHE environment variable. If unset, it defaults to
-<astropy cache>/hispecdrp_calibration_cache/.
+$HISPECDRP_CACHE/calibrations/ (see hispecdrp.utils.cache).
 
 See docs/source/installation.rst and
 https://oirlab.github.io/KOA_Middleware/installation.html for setup and
@@ -111,34 +111,6 @@ def _print_local_store_summary(store: HISPECCalibrationStore) -> None:
         logger.info("  [%d] %s  type=%s  %s", i, name, cal_type, meta_str)
 
 
-def _ensure_cache_env() -> None:
-    """
-    Set KOA_CALIBRATION_CACHE to a default if not already set.
-
-    If the environment variable is unset, sets it to a directory under the
-    astropy cache (or ~/.cache if that is unavailable) and creates the
-    directory. Logs the chosen path when the default is used.
-
-    Returns
-    -------
-    None
-    """
-    if os.environ.get("KOA_CALIBRATION_CACHE"):
-        return
-    try:
-        from astropy.utils.data import get_cache_dir
-        cache_root = get_cache_dir()
-    except Exception:
-        cache_root = os.path.expanduser("~/.cache")
-    default_cache = os.path.join(cache_root, "hispecdrp_calibration_cache")
-    os.environ["KOA_CALIBRATION_CACHE"] = default_cache + os.sep
-    os.makedirs(default_cache, exist_ok=True)
-    logger.info(
-        "KOA_CALIBRATION_CACHE not set; using default: %s",
-        os.environ["KOA_CALIBRATION_CACHE"],
-    )
-
-
 def get_master_calibrations(
     meta: dict | None = None,
     *,
@@ -196,7 +168,6 @@ def get_master_calibrations(
     ValueError
         If a required calibration has no candidate in the store.
     """
-    _ensure_cache_env()
     logger.info(
         "Fetching master calibrations (instrument_era=%s, spectrograph=%s, sync_first=%s).",
         instrument_era if meta is None else meta.get("instrument_era"),
@@ -315,8 +286,6 @@ def run(
     -------
     None
     """
-    _ensure_cache_env()
-
     with HISPECCalibrationStore(
         instrument_name=instrument_name,
         connect_remote=connect_remote,

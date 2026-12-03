@@ -23,6 +23,7 @@ from ..pipelines.stage0 import stage0_pipeline as _stage0_pipeline
 from ..pipelines.stage1 import stage1_pipeline as _stage1_pipeline
 from ..pipelines.stage2 import stage2_pipeline as _stage2_pipeline
 from ..utils.line_mask_utils import packaged_default_line_mask_path
+from ..utils.cache import get_calibration_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -700,7 +701,7 @@ def build_calibration_dataset_summary(
     for key in missing_products:
         validation_warnings.append(f"Expected calibration {key!r} was not resolved.")
 
-    koa_cache = (os.environ.get("KOA_CALIBRATION_CACHE") or "").strip() or None
+    koa_cache = get_calibration_cache_dir()
 
     return CalibrationDatasetSummary(
         output_dir=os.path.abspath(output_dir),

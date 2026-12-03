@@ -21,8 +21,8 @@ enable_stdout: true
 enable_file: false
 
 # Directory where log files are written (only used when enable_file: true).
-# Defaults to ./logs/ relative to the current working directory when unset.
-# Can be overridden by HISPECDRP_LOG_DIR.
+# Defaults to HISPECDRP_LOG_DIR, or to logs/ in the HISPEC DRP cache
+# ($HISPECDRP_CACHE, default <astropy cache>/hispecdrp) when that is unset.
 log_dir: null
 
 # Prefix for log filenames:

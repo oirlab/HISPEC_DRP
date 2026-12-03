@@ -35,8 +35,8 @@ There are **three** preview surfaces:
    weighted line-to-line dispersion of ``F*SN``; see ``_calc_mask_ccf_chunks_numba``), interpolated onto
    the interactive CCF curve.
    Payload arrays are **downsampled** before embedding; limits come from env
-   ``HISPEC_DRP_MASK_OVERLAY_SPECTRUM_MAX_POINTS`` / ``HISPEC_DRP_MASK_OVERLAY_CCF_MAX_POINTS``
-   (template crop length: ``HISPEC_DRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``).
+   ``HISPECDRP_MASK_OVERLAY_SPECTRUM_MAX_POINTS`` / ``HISPECDRP_MASK_OVERLAY_CCF_MAX_POINTS``
+   (template crop length: ``HISPECDRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``).
    **Lagrange pixel-interpolation** curve on the mask spectrum panel (same stencil as
    ``rv_per_chunks_line_mask`` / ``mask_ccf_pixel_interp_order``) is **always** embedded in mask
    overlay debug HTML. The dense λ grid size is derived from the displayed spectrum point count:
@@ -53,7 +53,7 @@ flags into the writers below; :func:`write_mask_overlay_debug_pages` /
 (mask vs. template overlay);
 :func:`collect_mask_overlay_payload_for_primitive` and related helpers assemble mask/spectrum
 payloads from ``ccf_utils`` and the L2 model. Environment variables
-``HISPEC_DRP_MASK_OVERLAY_*`` and ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS`` adjust downsampling and
+``HISPECDRP_MASK_OVERLAY_*`` and ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS`` adjust downsampling and
 browser behavior (see in-file constants and call sites).
 
 Notes
@@ -120,7 +120,7 @@ _DEFAULT_KALEIDO_PNG_TIMEOUT_S = 90.0
 
 
 def _preview_kaleido_png_max_ccf_traces() -> int:
-    raw = os.environ.get("HISPEC_DRP_PREVIEW_PNG_MAX_CCF_TRACES")
+    raw = os.environ.get("HISPECDRP_PREVIEW_PNG_MAX_CCF_TRACES")
     if raw is None or str(raw).strip() == "":
         return _DEFAULT_KALEIDO_PNG_MAX_CCF_TRACES
     try:
@@ -130,7 +130,7 @@ def _preview_kaleido_png_max_ccf_traces() -> int:
 
 
 def _preview_kaleido_png_timeout_s() -> float:
-    raw = os.environ.get("HISPEC_DRP_PREVIEW_PNG_TIMEOUT_S")
+    raw = os.environ.get("HISPECDRP_PREVIEW_PNG_TIMEOUT_S")
     if raw is None or str(raw).strip() == "":
         return _DEFAULT_KALEIDO_PNG_TIMEOUT_S
     try:
@@ -428,11 +428,11 @@ def _mask_overlay_spec_interp_curve(
 def _mask_overlay_downsample_limits() -> tuple[int, int]:
     """Max points per order for embedded spectrum (wave, spec) and CCF σ(v) in overlay HTML."""
     spec_lim = _env_positive_int(
-        "HISPEC_DRP_MASK_OVERLAY_SPECTRUM_MAX_POINTS",
+        "HISPECDRP_MASK_OVERLAY_SPECTRUM_MAX_POINTS",
         MASK_OVERLAY_SPECTRUM_MAX_POINTS_DEFAULT,
     )
     ccf_lim = _env_positive_int(
-        "HISPEC_DRP_MASK_OVERLAY_CCF_MAX_POINTS",
+        "HISPECDRP_MASK_OVERLAY_CCF_MAX_POINTS",
         MASK_OVERLAY_CCF_MAX_POINTS_DEFAULT,
     )
     return spec_lim, ccf_lim
@@ -441,7 +441,7 @@ def _mask_overlay_downsample_limits() -> tuple[int, int]:
 def _template_overlay_max_template_points_from_env() -> int:
     """Max rest-frame template samples per order embedded in template-overlay debug HTML."""
     return _env_positive_int(
-        "HISPEC_DRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS",
+        "HISPECDRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS",
         TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS_DEFAULT,
         floor=256,
     )
@@ -505,7 +505,7 @@ def _preview_ccf_velocity_range_m_s(primitive, model) -> tuple[float, float, flo
 def _preview_max_plot_slots() -> int:
     """How many CCF slots (mean + orders) to embed in the Plotly HTML preview."""
     return _env_positive_int(
-        "HISPEC_DRP_PREVIEW_CCF_MAX_PLOT_SLOTS",
+        "HISPECDRP_PREVIEW_CCF_MAX_PLOT_SLOTS",
         PREVIEW_CCF_MAX_PLOT_SLOTS,
         floor=1,
     )
@@ -1326,7 +1326,7 @@ def _preview_should_write_png(primitive) -> bool:
     PNG via Kaleido is often several seconds for large multi-panel figures; HTML
     is usually much faster.
 
-    When env ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS`` is set (typical interactive /
+    When env ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS`` is set (typical interactive /
     test preview runs), PNG export is disabled and only HTML is written when
     ``save_preview`` is True.
 
@@ -1337,7 +1337,7 @@ def _preview_should_write_png(primitive) -> bool:
         return False
     if not getattr(primitive, "preview_write_png", True):
         return False
-    if _env_flag("HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS"):
+    if _env_flag("HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS"):
         return False
     return True
 
@@ -1908,7 +1908,7 @@ def collect_template_overlay_payload_for_primitive(
     from the pipeline preview (still **per echelle order** in the preview dict, shared by all
     chunks on that order). ``tpl_wave_um`` / ``tpl_flux`` are the template in **vacuum rest**
     microns over each chunk span (plus margin). Template crop length is capped by env
-    ``HISPEC_DRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``.
+    ``HISPECDRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``.
     """
     if getattr(primitive, "algorithm", None) != "template":
         return None
@@ -2547,7 +2547,7 @@ def _preview_export_combined_html(
         if _preview_should_write_png(primitive) and n_ccf_traces > max_ccf_traces:
             logger.info(
                 "Stellar RV preview: skipping Kaleido PNG "
-                "(ccf traces=%d > HISPEC_DRP_PREVIEW_PNG_MAX_CCF_TRACES=%d; HTML-only)",
+                "(ccf traces=%d > HISPECDRP_PREVIEW_PNG_MAX_CCF_TRACES=%d; HTML-only)",
                 n_ccf_traces,
                 max_ccf_traces,
             )
@@ -2596,8 +2596,8 @@ def _preview_export_combined_html(
         else:
             if not getattr(primitive, "preview_write_png", True):
                 skip_reason = "preview_write_png=False (HTML-only preview)"
-            elif _env_flag("HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS"):
-                skip_reason = "HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS (HTML-only preview)"
+            elif _env_flag("HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS"):
+                skip_reason = "HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS (HTML-only preview)"
             else:
                 skip_reason = "disabled"
             logger.info(

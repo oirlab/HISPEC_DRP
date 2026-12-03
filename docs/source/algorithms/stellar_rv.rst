@@ -236,8 +236,8 @@ Additional notes (primitive behavior and details)
   only, embedded arrays (spectrum / CCF / template traces) are downsampled before being written into
   the page to keep file sizes reasonable. This affects **what is plotted in the browser**, not the
   underlying pipeline arrays or RVCCF products. Limits are controlled by the environment variables
-  ``HISPEC_DRP_MASK_OVERLAY_SPECTRUM_MAX_POINTS``,
-  ``HISPEC_DRP_MASK_OVERLAY_CCF_MAX_POINTS``, and ``HISPEC_DRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``
+  ``HISPECDRP_MASK_OVERLAY_SPECTRUM_MAX_POINTS``,
+  ``HISPECDRP_MASK_OVERLAY_CCF_MAX_POINTS``, and ``HISPECDRP_TEMPLATE_OVERLAY_MAX_TEMPLATE_POINTS``
   (see :mod:`~hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`).
 
 - **Dense interpolated spectrum trace in overlay debug HTML**: the overlay debug page always
@@ -255,7 +255,7 @@ The main integration tests for stellar RV live in ``tests/stage2/test_stellar_rv
 
 Useful command-line / environment overrides used by these tests include:
 
-``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``
+``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``
    Single switch for optional stellar-RV previews in ``tests/stage2/test_stellar_rv_primitive.py``: after BT-Settl BSPEC
    integration tests, write and open preview HTML (mask-overlay + unified Plotly for ``line_mask``,
    and unified Plotly + template-overlay HTML for ``template`` when that optional leg runs).
@@ -264,15 +264,15 @@ Useful command-line / environment overrides used by these tests include:
    see :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`). When unset, those optional
    preview legs are skipped.
 
-``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
+``HISPECDRP_BSPEC_BTSETTL_ORDER``
    Which BSPEC echelle orders the BT-Settl BSPEC tests use. **Default** when unset is ``139``
    (single order). Set to ``all`` to use every BSPEC order from ``HISPECConfig``. Otherwise a
    comma-separated list of integer echelle orders (e.g. ``139,140``).
 
-``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<float or order>``
+``HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<float or order>``
    Override the chunk width (km/s, or ``order``) used in the BT-Settl BSPEC tests.
 
-``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1``
+``HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1``
    Relax strict RV recovery / benchmark assertions for exploratory runs (previews still run).
 
 

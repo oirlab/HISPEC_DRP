@@ -1,9 +1,9 @@
 import os
 import gdown
-import astropy.utils.data
 
 __all__ = ['download_gdrive_file']
 
+from .cache import get_cache_dir
 from .testing_data import GDRIVE_FILES
 
 def get_id_from_path(filepath: str) -> str:
@@ -28,12 +28,7 @@ def download_gdrive_file(
     
     file_id = get_id_from_path(filepath)
     if output_dir is None:
-        output_dir = os.getenv('HISPECDRP_TEST_DATA_DIR')
-        if output_dir is None:
-            output_dir = os.path.join(
-                str(astropy.utils.data._get_download_cache_loc()),
-                'HISPECDRP_TEST_DATA'
-            )
+        output_dir = str(get_cache_dir() / 'test_data')
     
     download_url = f"https://drive.google.com/uc?id={file_id}"
 

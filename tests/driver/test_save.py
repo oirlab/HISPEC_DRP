@@ -13,7 +13,7 @@ def test_save_result_primitive(tmp_path, datadir):
     
     shape = (100, 100)
 
-    os.environ['KOA_SKIP_CALIBRATION_VERSION'] = '1'
+    os.environ['HISPECDRP_SKIP_CALIBRATION_VERSION'] = '1'
     
     # Create input science model
     input_model = datamodels.L0Model()

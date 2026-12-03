@@ -51,7 +51,7 @@ VIZIER_TIMEOUT_DEFAULT = 3.0
 VIZIER_MAX_ROUNDS_DEFAULT = 4
 
 # Gaia DR3 catalog backend: ESA TAP first (``astroquery.gaia``), then VizieR.
-# Override with ``HISPEC_DRP_GAIA_BACKEND`` = ``tap`` | ``vizier`` | ``auto``.
+# Override with ``HISPECDRP_GAIA_BACKEND`` = ``tap`` | ``vizier`` | ``auto``.
 GAIA_BACKEND_DEFAULT = "auto"
 GAIA_TAP_TABLE = "gaiadr3.gaia_source"
 # DR3 renamed the 2MASS cross-match (EDR3+); the old ``tmass_best_neighbour`` is gone.
@@ -69,11 +69,11 @@ TWOMASS_PSC_VIZIER_ID = "II/246"
 def vizier_mirrors() -> list[str]:
     """Return the VizieR servers to try, in order.
 
-    ``HISPEC_DRP_VIZIER_MIRRORS`` (comma-separated hostnames) overrides the built-in
+    ``HISPECDRP_VIZIER_MIRRORS`` (comma-separated hostnames) overrides the built-in
     list, which lets a site with a local VizieR/Gaia DR3 mirror (e.g. Keck's offline
     DR3) redirect every query in the DRP without code changes.
     """
-    raw = os.environ.get("HISPEC_DRP_VIZIER_MIRRORS", "").strip()
+    raw = os.environ.get("HISPECDRP_VIZIER_MIRRORS", "").strip()
     if not raw:
         return list(VIZIER_MIRRORS)
     servers = [s.strip() for s in raw.split(",") if s.strip()]
@@ -81,8 +81,8 @@ def vizier_mirrors() -> list[str]:
 
 
 def vizier_timeout() -> float:
-    """Per-request VizieR timeout in seconds (``HISPEC_DRP_VIZIER_TIMEOUT`` overrides)."""
-    raw = os.environ.get("HISPEC_DRP_VIZIER_TIMEOUT", "").strip()
+    """Per-request VizieR timeout in seconds (``HISPECDRP_VIZIER_TIMEOUT`` overrides)."""
+    raw = os.environ.get("HISPECDRP_VIZIER_TIMEOUT", "").strip()
     if raw:
         try:
             val = float(raw)
@@ -90,7 +90,7 @@ def vizier_timeout() -> float:
                 return val
         except ValueError:
             logger.warning(
-                "Ignoring invalid HISPEC_DRP_VIZIER_TIMEOUT=%r; using %.0fs",
+                "Ignoring invalid HISPECDRP_VIZIER_TIMEOUT=%r; using %.0fs",
                 raw, VIZIER_TIMEOUT_DEFAULT,
             )
     return VIZIER_TIMEOUT_DEFAULT
@@ -99,15 +99,15 @@ def vizier_timeout() -> float:
 def gaia_backend() -> str:
     """Return the Gaia catalog backend: ``tap``, ``vizier``, or ``auto``.
 
-    ``HISPEC_DRP_GAIA_BACKEND`` overrides the default (``auto`` = ESA TAP, then
+    ``HISPECDRP_GAIA_BACKEND`` overrides the default (``auto`` = ESA TAP, then
     VizieR on failure). Unknown values fall back to ``auto``.
     """
-    raw = os.environ.get("HISPEC_DRP_GAIA_BACKEND", "").strip().lower()
+    raw = os.environ.get("HISPECDRP_GAIA_BACKEND", "").strip().lower()
     if raw in {"tap", "vizier", "auto"}:
         return raw
     if raw:
         logger.warning(
-            "Ignoring invalid HISPEC_DRP_GAIA_BACKEND=%r; using %r",
+            "Ignoring invalid HISPECDRP_GAIA_BACKEND=%r; using %r",
             raw,
             GAIA_BACKEND_DEFAULT,
         )
@@ -511,7 +511,7 @@ def _query_gaia_dr3(
     """Query Gaia DR3: ESA TAP by default, with VizieR fallback.
 
     Backend selection is controlled by :func:`gaia_backend` /
-    ``HISPEC_DRP_GAIA_BACKEND``:
+    ``HISPECDRP_GAIA_BACKEND``:
 
     * ``auto`` (default) — try TAP, then VizieR on TAP failure or empty result
       when the failure looks like a service/network problem (not "no match").

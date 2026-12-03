@@ -15,6 +15,7 @@ from ..datamodels.utils import migrate_receipt_table
 from ..driver.logging import logging_context
 from ..calibrations.utils import get_calibration_selector_type
 from ..calibrations import HISPECCalibrationStore
+from ..utils.cache import get_calibration_cache_dir
 from ..driver import ConfigFile, ConfigStore, ConfigSelector, get_config_filepath
 from ..processing_component import ProcessingComponent
 
@@ -498,8 +499,8 @@ class BasePrimitive(ProcessingComponent):
 
                 if os.path.isfile(cal_value):
                     cal_model = datamodels.open(cal_value)
-                elif os.path.isfile(os.path.join(os.environ['KOA_CALIBRATION_CACHE'], cal_value)):
-                    cal_filepath = os.path.join(os.environ['KOA_CALIBRATION_CACHE'], cal_value)
+                elif os.path.isfile(os.path.join(get_calibration_cache_dir(), cal_value)):
+                    cal_filepath = os.path.join(get_calibration_cache_dir(), cal_value)
                     cal_model = datamodels.open(cal_filepath)
 
             elif isinstance(cal_value, datamodels.CalibrationModel):

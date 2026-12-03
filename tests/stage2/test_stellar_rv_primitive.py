@@ -14,7 +14,7 @@ Faster CI / local iteration (skips tests marked ``slow``: BT-Settl parallel line
 
 **Optional previews (env or ``SHOW_BSPEC_BTSETTL_PREVIEWS`` module override):**
 
-- ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` — enables **HTML-only** Plotly/stellar-RV preview behavior
+- ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` — enables **HTML-only** Plotly/stellar-RV preview behavior
   in :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview` (skips Kaleido PNG when
   ``save_preview`` is set). In ``test_stellar_rv_primitive_recovers_rv_per_chunk``, opens the unified preview when
   set. After ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`` or
@@ -31,16 +31,16 @@ always uses spectrum ``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.h5`` and mask
 ``lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.mask.fits``. It runs the same science setup via
 ``process_orders_rvs_numba_parallel`` (requests ``max_cores=6``;
 actual Numba threads are clamped to the wheel/CPU limit, e.g. GitHub Actions) and prints a timing summary.
-By default it uses **one** echelle order (**139** via ``HISPEC_DRP_BSPEC_BTSETTL_ORDER`` when unset).
-Set ``HISPEC_DRP_BSPEC_BTSETTL_ORDER=all`` or pass pytest ``--bspec-all-orders`` (sets that env value) to
+By default it uses **one** echelle order (**139** via ``HISPECDRP_BSPEC_BTSETTL_ORDER`` when unset).
+Set ``HISPECDRP_BSPEC_BTSETTL_ORDER=all`` or pass pytest ``--bspec-all-orders`` (sets that env value) to
 run on **all** BSPEC echelle orders from ``HISPECConfig``. Use a comma-separated list (e.g.
 ``139,140``) for multiple specific orders.
 
 For ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`` only, override chunk width with
-``--bspec-chunk-width-vel <km/s>`` or ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<km/s>`` (default
+``--bspec-chunk-width-vel <km/s>`` or ``HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL=<km/s>`` (default
 ``"order"``, same as :data:`CHUNK_WIDTH_VEL`). Small widths imply **many chunks**; tight ``RVCCFAVG`` vs
 injected checks are tuned for the default. For exploratory runs and **previews** when agreement is poor, set
-``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``.
+``HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``.
 
 Simulated ``spec_err`` is proportional to ``|flux|`` by default (``rel_floor`` × amplitude, default
 ``1e-3``), then multiplied by a center-to-edge throughput taper so σ is smallest in the order center
@@ -48,7 +48,7 @@ and larger toward both ends (see ``_bspec_simulated_flux_err``).
 
 **One-liner — line-mask parallel test + both previews (mask overlay + unified CCF/RV HTML), from repo root**::
 
-  HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
+  HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
 
 The ``-s`` flag is required to see **printed** diagnostics (pytest otherwise captures stdout). For this
 test, the injected vs recovered RV table is emitted **last**, after the wall-time summary, so scroll to
@@ -56,10 +56,10 @@ the bottom of the run to read it.
 
 **Same, but all BSPEC echelle orders** (longer runtime)::
 
-  HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s --bspec-all-orders
+  HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s --bspec-all-orders
 
   # Equivalent:
-  HISPEC_DRP_BSPEC_BTSETTL_ORDER=all HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
+  HISPECDRP_BSPEC_BTSETTL_ORDER=all HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
 
 **Line-mask line-by-line chunking (``chunk_width_vel="LBL"``)** —
 ``test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel`` uses the same lte049
@@ -76,26 +76,26 @@ The post-run recovery table prints **every chunk row** from ``RVCCF`` (ascending
 then descending chunk-center λ), including a **SEG k/n** column aligned with mask-overlay HTML
 ``Echelle <order> · segment k/n``, not the IV-collapsed per-order summary used by
 ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask``.
-Previews match the parallel test when ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``::
+Previews match the parallel test when ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``::
 
-  HISPEC_DRP_BSPEC_BTSETTL_ORDER=all HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel -s
+  HISPECDRP_BSPEC_BTSETTL_ORDER=all HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel -s
 
 Mask-overlay spectrum panel: **Lagrange pixel-interpolation** trace (same stencil as
 ``rv_per_chunks_line_mask`` / ``mask_ccf_pixel_interp_order``) is always embedded. The dense λ
 grid size is derived from the displayed spectrum point count:
 ``n_dense = 2 * mask_ccf_pixel_interp_order * N_specpoints`` (clamped to ``[24, 8192]``).
-Example (single echelle order 139, the default when ``HISPEC_DRP_BSPEC_BTSETTL_ORDER`` is unset)::
+Example (single echelle order 139, the default when ``HISPECDRP_BSPEC_BTSETTL_ORDER`` is unset)::
 
-  HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 \\
+  HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 \\
   pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel -s
 
 **Line-window line-mask test — per-segment RV vs CCF (JSON + NPZ, no Plotly/mask-overlay HTML)**::
 
-  HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel -s
+  HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel -s
 
-Same schema as ``HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF`` (``lte049_line_mask_ccf_rv_debug.json`` + ``.npz``): one
+Same schema as ``HISPECDRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF`` (``lte049_line_mask_ccf_rv_debug.json`` + ``.npz``): one
 slot per line-window segment with ``v_m_s`` and ``ccf`` arrays. With this env var, outputs are written under
-``examples/data/`` (repository root next to ``tests/``); the test prints ``HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF_JSON=``
+``examples/data/`` (repository root next to ``tests/``); the test prints ``HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF_JSON=``
 and ``…_NPZ=`` at the end.
 
 **Injected-RV scan (11 × 10 m/s around −110 km/s)** — ``test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan``
@@ -108,37 +108,37 @@ copy to ``examples/output/``::
 
   pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan -s
 
-  HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan -s
+  HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv_scan -s
 
 **Parallel BT-Settl BSPEC template-CCF test** — ``test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel``
 
 Same synthetic lte049 echelle stack and ``process_orders_rvs_numba_parallel`` phase as the line-mask
 parallel test, then ``StellarRVCCFPrimitive`` with ``algorithm="template"`` (rest-frame
-``template_wavelength`` / ``template_flux`` from the session cache). Same ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
+``template_wavelength`` / ``template_flux`` from the session cache). Same ``HISPECDRP_BSPEC_BTSETTL_ORDER``
 selection as the line-mask tests. Optional unified preview + template-overlay HTML when
-``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``::
+``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1``::
 
-  HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel -s
+  HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel -s
 
-  HISPEC_DRP_BSPEC_BTSETTL_ORDER=all HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel -s
+  HISPECDRP_BSPEC_BTSETTL_ORDER=all HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel -s
 
 **One-liner — same test, JSON + NPZ CCF debug dump only** (no mask-overlay / Plotly HTML; patched no-op preview)::
 
-  HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
+  HISPECDRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1 pytest tests/stage2/test_stellar_rv_primitive.py::test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask -s
 
-``HISPEC_DRP_SAVE_CCF_PLOTS=1`` sets ``save_preview`` and ``output_dir`` for the echelle test so the
+``HISPECDRP_SAVE_CCF_PLOTS=1`` sets ``save_preview`` and ``output_dir`` for the echelle test so the
 primitive writes the unified preview HTML under ``tests/output/stellar_rv_plots/`` (no extra figures).
 
-``HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1`` — during ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask``,
+``HISPECDRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1`` — during ``test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask``,
 after the lte049 ``line_mask`` preview path (or a lightweight variant if previews are off), write JSON + NPZ
 debug dumps of per-order/mean ``v`` (m/s), ``ccf``, ``ccf_err`` (if present), and ``gaussian_fit`` (Gaussian RV / err /
-params). Prints ``HISPEC_DRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=`` with the JSON path (the JSON references the NPZ).
+params). Prints ``HISPECDRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=`` with the JSON path (the JSON references the NPZ).
 
 **Post-process CCF JSON (optional)** — ``examples/line_mask_ccf_postprocess_uncertainty.py`` re-runs the high-pass
 σ estimate and ``fit_ccf_rv`` on serialized debug files (e.g. different Savitzky–Golay settings or archived runs). Line-mask
 order-mean ``ccf_err`` in the pipeline is already produced by
 :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.estimate_ccf_uncertainty_highpass_residual` inside
-:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.run_ccf_line_mask_for_fiber`. Prints ``HISPEC_DRP_MASK_CCF_POSTPROCESS_JSON=``::
+:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.run_ccf_line_mask_for_fiber`. Prints ``HISPECDRP_MASK_CCF_POSTPROCESS_JSON=``::
 
   PYTHONPATH=. python examples/line_mask_ccf_postprocess_uncertainty.py /path/to/lte049_line_mask_ccf_rv_debug.json
 
@@ -183,7 +183,7 @@ from hispecdrp.utils.line_mask_utils import (
 from hispecdrp.utils.spectral_template_utils import get_spectral_template_path, load_btsettl_spectrum
 
 TEMPLATE_DIR = os.path.join(os.path.dirname(hispecdrp.__file__), "data", "templates")
-# ``examples/data`` (for ``HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF`` line-window dumps).
+# ``examples/data`` (for ``HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF`` line-window dumps).
 _EXAMPLES_DATA_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "examples",
@@ -211,7 +211,7 @@ _BTSETTL_LINE_WINDOW_N1_V_STEP_COARSE = 3.473801843213507
 _BTSETTL_LINE_WINDOW_N1_MASK_CCF_PIXEL_INTERP_ORDER = 3
 _BTSETTL_WL_RANGE_UM = (0.95, 1.4)
 
-# Mask-line ``line_mask`` BT-Settl tests: default echelle order when ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
+# Mask-line ``line_mask`` BT-Settl tests: default echelle order when ``HISPECDRP_BSPEC_BTSETTL_ORDER``
 # is unset (see :func:`_bspec_btsettl_orders_from_env`).
 _DEFAULT_BSPEC_BTSETTL_CCF_LINE_MASK_ORDER = 139
 # lte049 + polynomial L2 (same construction as line-mask smoke scripts)
@@ -246,7 +246,7 @@ _TEST_TEMPLATE_CCF_V_STEP_M_S = 50.0
 
 # ---------------------------------------------------------------------------
 # Optional preview toggles: set to True/False here to override environment, or
-# leave as None to use only HISPEC_DRP_* env vars documented in the module doc.
+# leave as None to use only HISPECDRP_* env vars documented in the module doc.
 # ---------------------------------------------------------------------------
 SHOW_BSPEC_BTSETTL_PREVIEWS: bool | None = None
 SERIALIZE_BSPEC_BTSETTL_MASK_CCF: bool | None = None
@@ -262,34 +262,34 @@ def _want_bspec_btsettl_previews() -> bool:
     """BT-Settl BSPEC optional previews (mask line + template legs) and HTML-only Plotly in preview module."""
     if SHOW_BSPEC_BTSETTL_PREVIEWS is not None:
         return SHOW_BSPEC_BTSETTL_PREVIEWS
-    return _truthy_env("HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS")
+    return _truthy_env("HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS")
 
 
 def _want_bspec_btsettl_serialize_mask_ccf() -> bool:
     """Serialize line-mask CCF preview arrays (``v``, ``ccf``, ``ccf_err``, ``gaussian_fit``) to JSON+NPZ."""
     if SERIALIZE_BSPEC_BTSETTL_MASK_CCF is not None:
         return SERIALIZE_BSPEC_BTSETTL_MASK_CCF
-    return _truthy_env("HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF")
+    return _truthy_env("HISPECDRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF")
 
 
 def _want_bspec_btsettl_line_window_serialize_rv_ccf() -> bool:
     """Same dump as :func:`_want_bspec_btsettl_serialize_mask_ccf` for the line-window ``n_lines=1`` test only."""
     if SERIALIZE_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF is not None:
         return SERIALIZE_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF
-    return _truthy_env("HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF")
+    return _truthy_env("HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF")
 
 
 def _btsettl_parallel_line_mask_chunk_width_vel() -> float | str:
     """
     Returns the ``chunk_width_vel`` for :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`.
 
-    It reads ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL`` (set by ``pytest --bspec-chunk-width-vel <km/s>``
+    It reads ``HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL`` (set by ``pytest --bspec-chunk-width-vel <km/s>``
     via ``conftest.py`` or exported manually). When that is unset it returns :data:`CHUNK_WIDTH_VEL`
     (``"order"``). A value that is not ``"order"`` or a positive number raises ``ValueError``.
     """
     import math
 
-    raw = os.environ.get("HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL", "").strip()
+    raw = os.environ.get("HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL", "").strip()
     if not raw:
         return CHUNK_WIDTH_VEL
     if raw == "order":
@@ -298,12 +298,12 @@ def _btsettl_parallel_line_mask_chunk_width_vel() -> float | str:
         v = float(raw)
     except ValueError as exc:
         raise ValueError(
-            "HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL must be 'order' or a float (km/s); "
+            "HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL must be 'order' or a float (km/s); "
             f"got {raw!r}"
         ) from exc
     if not math.isfinite(v) or v <= 0.0:
         raise ValueError(
-            "HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL must be finite and > 0 (km/s); "
+            "HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL must be finite and > 0 (km/s); "
             f"got {raw!r}"
         )
     return float(v)
@@ -314,16 +314,16 @@ def _btsettl_parallel_line_mask_relax_assertions() -> bool:
     Skip strict template-CCF, ``RVCCFAVG``, and chunk-benchmark asserts in
     :func:`test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask`.
 
-    Set ``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``.
+    Set ``HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``.
     """
     if RELAX_BSPEC_BTSETTL_PARALLEL_ASSERTS is not None:
         return bool(RELAX_BSPEC_BTSETTL_PARALLEL_ASSERTS)
-    return _truthy_env("HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS")
+    return _truthy_env("HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS")
 
 
 def _bspec_btsettl_orders_from_env(full: list[int]) -> list[int] | None:
     """
-    Parse ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``.
+    Parse ``HISPECDRP_BSPEC_BTSETTL_ORDER``.
 
     Returns ``None`` when the selection is **all** BSPEC orders (primitive ``do_orders=None``).
     Otherwise a non-empty list of echelle order indices. When the environment variable is unset or
@@ -334,7 +334,7 @@ def _bspec_btsettl_orders_from_env(full: list[int]) -> list[int] | None:
     ValueError
         If ``all`` is combined with numeric orders or an order token is not a valid integer.
     """
-    raw0 = os.environ.get("HISPEC_DRP_BSPEC_BTSETTL_ORDER", "").strip()
+    raw0 = os.environ.get("HISPECDRP_BSPEC_BTSETTL_ORDER", "").strip()
     if not raw0:
         raw = str(_DEFAULT_BSPEC_BTSETTL_CCF_LINE_MASK_ORDER)
     else:
@@ -348,7 +348,7 @@ def _bspec_btsettl_orders_from_env(full: list[int]) -> list[int] | None:
     for p in parts:
         if p.lower() == "all":
             raise ValueError(
-                "HISPEC_DRP_BSPEC_BTSETTL_ORDER: 'all' cannot be combined with numeric orders"
+                "HISPECDRP_BSPEC_BTSETTL_ORDER: 'all' cannot be combined with numeric orders"
             )
         orders.append(int(p))
     return orders
@@ -1015,7 +1015,7 @@ def _serialize_line_mask_ccf_preview_debug(
     if not by_fiber:
         if print_paths:
             print(
-                "HISPEC_DRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=<empty: no _ccf_preview_by_fiber; "
+                "HISPECDRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=<empty: no _ccf_preview_by_fiber; "
                 "use save_preview or mask-overlay debug so line-mask collects CCF preview>",
                 flush=True,
             )
@@ -1082,7 +1082,7 @@ def _serialize_line_mask_ccf_preview_debug(
     ap_json = os.path.abspath(json_path)
     ap_npz = os.path.abspath(npz_path)
     if print_paths:
-        print(f"HISPEC_DRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE={ap_json}", flush=True)
+        print(f"HISPECDRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE={ap_json}", flush=True)
     return (ap_json, ap_npz)
 
 
@@ -1135,7 +1135,7 @@ def _run_lte049_k2all_line_mask_previews(
 
     ``do_orders`` is forwarded to :class:`StellarRVCCFPrimitive` and passed again to
     :meth:`~hispecdrp.primitives.base_primitive.BasePrimitive.apply` as ``do_orders=…`` so the
-    echelle subset matches the test selection (``HISPEC_DRP_BSPEC_BTSETTL_ORDER``: default ``139``,
+    echelle subset matches the test selection (``HISPECDRP_BSPEC_BTSETTL_ORDER``: default ``139``,
     ``all``, or a comma-separated list).
     When the argument is ``None``, uses :func:`_line_mask_preview_do_orders` (same selection as
     line-mask BT-Settl tests).
@@ -1147,12 +1147,12 @@ def _run_lte049_k2all_line_mask_previews(
 
     When ``serialize_only`` is True: ``save_preview=True`` so line-mask collects CCF preview arrays, but
     ``create_stellar_rv_preview`` is patched to a no-op (no unified Plotly HTML); mask-overlay HTML is not
-    written. Used when ``HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1`` without full previews.
+    written. Used when ``HISPECDRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF=1`` without full previews.
 
-    ``also_serialize_rv_ccf`` — when True (e.g. ``HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF``), run the same
-    JSON/NPZ dump as ``HISPEC_DRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF`` without requiring the latter.
+    ``also_serialize_rv_ccf`` — when True (e.g. ``HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF``), run the same
+    JSON/NPZ dump as ``HISPECDRP_BSPEC_BTSETTL_SERIALIZE_MASK_CCF`` without requiring the latter.
 
-    ``defer_mask_ccf_serialize_path_print`` — if True, do not print ``HISPEC_DRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=`` from
+    ``defer_mask_ccf_serialize_path_print`` — if True, do not print ``HISPECDRP_BSPEC_BTSETTL_MASK_CCF_SERIALIZE=`` from
     :func:`_serialize_line_mask_ccf_preview_debug` (caller prints paths later).
 
     ``line_mask_preview_out_dir`` — if set, use this directory as ``StellarRVCCFPrimitive.output_dir`` (and serialize
@@ -1396,7 +1396,7 @@ def _run_lte049_btsettl_template_previews(
     """
     Same BSPEC L2 as the parallel test + ``template`` with unified Plotly preview.
 
-    Expect ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` when HTML-only Plotly behavior is desired
+    Expect ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` when HTML-only Plotly behavior is desired
     (Kaleido PNG policy in :mod:`hispecdrp.primitives.stellar_rv.previews.stellar_rv_preview`).
     Writes ``*_template_overlay_debug_fib*.html`` (spectrum + shifted stellar template + CCF),
     analogous to mask-overlay debug for ``line_mask``.
@@ -1543,7 +1543,7 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk(spectrograph):
         sigma_v_km_s=SIGMA_V_KM_S, orders=orders,
     )
     show = _want_bspec_btsettl_previews()
-    save_plots = _truthy_env("HISPEC_DRP_SAVE_CCF_PLOTS")
+    save_plots = _truthy_env("HISPECDRP_SAVE_CCF_PLOTS")
     plot_out_dir = None
     if save_plots:
         from tests.utils import repo_root
@@ -1588,7 +1588,7 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk(spectrograph):
     assert np.all(np.isfinite(rvs[valid]))
     assert np.all((rv_errs[valid] > 0) & (rv_errs[valid] < 1e6))
 
-    if _truthy_env("HISPEC_DRP_STELLAR_RV_REPORT"):
+    if _truthy_env("HISPECDRP_STELLAR_RV_REPORT"):
         n_in = int(np.sum(tbl["INLIER"][valid])) if "INLIER" in tbl.colnames else int(np.sum(valid))
         print(
             f"STELLAR_RV_REPORT|{spectrograph}|{algorithm}|PASS|"
@@ -1609,13 +1609,13 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
     ``ccf_v_step`` = :data:`_TEST_TEMPLATE_CCF_V_STEP_M_S` (50 m/s; same as ``ccf_common.V_STEP_DEFAULT_M_S``).
     Phase-B Gaussian fits run serially in Python.
 
-    By default only **one** BSPEC echelle order is used (**139**, via ``HISPEC_DRP_BSPEC_BTSETTL_ORDER``
-    when unset). For all echelle orders from ``HISPECConfig``, set ``HISPEC_DRP_BSPEC_BTSETTL_ORDER=all``
+    By default only **one** BSPEC echelle order is used (**139**, via ``HISPECDRP_BSPEC_BTSETTL_ORDER``
+    when unset). For all echelle orders from ``HISPECConfig``, set ``HISPECDRP_BSPEC_BTSETTL_ORDER=all``
     or pass pytest ``--bspec-all-orders``. Use a comma-separated list for multiple orders. Selected
     orders are passed to :class:`~hispecdrp.primitives.StellarRVCCFPrimitive` as ``do_orders`` on construct
     and on ``apply``. Line-mask and template CCF chunking use :func:`_btsettl_parallel_line_mask_chunk_width_vel`
     (default :data:`CHUNK_WIDTH_VEL`, ``"order"``, one chunk per order); override with
-    ``pytest --bspec-chunk-width-vel <km/s>`` or ``HISPEC_DRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL``.
+    ``pytest --bspec-chunk-width-vel <km/s>`` or ``HISPECDRP_BSPEC_BTSETTL_CHUNK_WIDTH_VEL``.
 
     Mask-line CCF uses :data:`LTE049_BTSETTL_MASK` (template-derived mask paired with the
     same lte049 spectrum), not a separate wide third-party catalog. When
@@ -1643,7 +1643,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         under preview / INFO lines).
 
         **Relax strict checks** (e.g. non-default ``chunk_width_vel`` / many chunks): set
-        ``HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``
+        ``HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS=1`` or ``pytest --bspec-relax-parallel-asserts``
         so template-CCF recovery, ``RVCCFAVG`` vs injected, and chunk-benchmark timing asserts are
         skipped when they would fail—previews still run.
         """
@@ -1767,7 +1767,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         )
     elif n_fit_ok < 0.70 * n_attempt or n_in_tol < min_in_tol:
         print(
-            "[HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping template-CCF recovery "
+            "[HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping template-CCF recovery "
             f"checks: fit_ok={n_fit_ok}/{n_attempt}, in_tol={n_in_tol}/{n_attempt} "
             f"(need in_tol>={min_in_tol})",
             flush=True,
@@ -1844,7 +1844,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
         )
     elif _rvccfavg_bias >= _rvccfavg_tol_m_s:
         print(
-            "[HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping RVCCFAVG vs injected: "
+            "[HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping RVCCFAVG vs injected: "
             f"|bias|={_rvccfavg_bias:.2f} m/s (tol {_rvccfavg_tol_m_s:g} m/s); "
             f"RVCCFAVG={rv_ccfavg:.4f}, injected={input_rv_m_s:.4f}",
             flush=True,
@@ -1921,7 +1921,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_delta_mask(
             )
         elif t6 > _parallel_wall_cap:
             print(
-                "[HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping chunk-benchmark wall check: "
+                "[HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping chunk-benchmark wall check: "
                 f"t1={t1:.3f}s, t6={t6:.3f}s (eff={eff_threads[6]}), "
                 f"n_chunks={n_chunk_b}, cap={_parallel_wall_cap:.3f}s",
                 flush=True,
@@ -2160,7 +2160,7 @@ def test_fit_ccf_line_mask_btsettl_bspec_all_chunks_parallel_tophat_mask(
             )
         elif t6 > _parallel_wall_cap:
             print(
-                "[HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping chunk-benchmark wall check: "
+                "[HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping chunk-benchmark wall check: "
                 f"t1={t1:.3f}s, t6={t6:.3f}s (eff={eff_threads[6]}), "
                 f"n_chunks={n_chunk_b}, cap={_parallel_wall_cap:.3f}s",
                 flush=True,
@@ -2240,8 +2240,8 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     sorted by ascending echelle order then **descending** chunk-center wavelength (same segment
     ordering as the mask-overlay HTML).
 
-    Optional previews: set ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` (see module docstring one-liner).
-    Per-segment ``v`` vs ``ccf`` JSON/NPZ: ``HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF=1`` writes
+    Optional previews: set ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` (see module docstring one-liner).
+    Per-segment ``v`` vs ``ccf`` JSON/NPZ: ``HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_SERIALIZE_RV_CCF=1`` writes
     ``lte049_line_mask_ccf_rv_debug.{json,npz}`` under ``examples/data/``; paths are printed at the end of the test.
     """
     timing_rows: list[tuple[str, float, str, bool]] = []
@@ -2462,11 +2462,11 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_parallel(
     if line_window_rv_ccf_serialize_paths is not None:
         jp, zp = line_window_rv_ccf_serialize_paths
         print(
-            f"HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF_JSON={jp}",
+            f"HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF_JSON={jp}",
             flush=True,
         )
         print(
-            f"HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF_NPZ={zp}",
+            f"HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_CCF_NPZ={zp}",
             flush=True,
         )
 
@@ -2575,14 +2575,14 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
 
     Uses the same :data:`_BTSETTL_LINE_WINDOW_N1_*` primitive defaults as the parallel line-window test.
 
-    Plot path is printed (use ``pytest -s``). Set ``HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES=1``
+    Plot path is printed (use ``pytest -s``). Set ``HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES=1``
     to also copy the figure to ``examples/output/``.
     """
     mas_lte049 = _lte049_btsettl_paired_mask_path()
     if not os.path.isfile(mas_lte049):
         pytest.skip(f"Mask file not found (required for this test): {mas_lte049}")
     ref_rv_m_s = float(INPUT_RV_KM_S * 1000.0)
-    if _truthy_env("HISPEC_DRP_FULL_INJECTED_RV_SCAN"):
+    if _truthy_env("HISPECDRP_FULL_INJECTED_RV_SCAN"):
         injected_m_s = ref_rv_m_s + np.arange(-50.0, 51.0, 10.0, dtype=np.float64)
         assert injected_m_s.size == 11
     else:
@@ -2721,15 +2721,15 @@ def test_fit_ccf_tophat_style_btsettl_bspec_line_mask_line_window_n1_injected_rv
         plot_path,
         subtitle=subtitle,
     )
-    print(f"HISPEC_DRP_LINE_WINDOW_INJECTED_RV_SCAN_PLOT={plot_path}", flush=True)
-    if _truthy_env("HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES"):
+    print(f"HISPECDRP_LINE_WINDOW_INJECTED_RV_SCAN_PLOT={plot_path}", flush=True)
+    if _truthy_env("HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES"):
         os.makedirs(_EXAMPLES_OUTPUT_DIR, exist_ok=True)
         ex_path = os.path.join(
             _EXAMPLES_OUTPUT_DIR, "lte049_line_window_injected_rv_scan_rvccfavg.png"
         )
         shutil.copy2(plot_path, ex_path)
         print(
-            "HISPEC_DRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES="
+            "HISPECDRP_BSPEC_BTSETTL_LINE_WINDOW_RV_SCAN_PLOT_EXAMPLES="
             f"{ex_path}",
             flush=True,
         )
@@ -2753,14 +2753,14 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
     vertex ``n=31``, Lagrange order 3). Reads ``RVCCFAVG``, fits ``RV_rec ≈ RV_inj + β₀``, and
     writes a Matplotlib PNG under ``tmp_path``.
 
-    Set ``HISPEC_DRP_BSPEC_BTSETTL_DEFAULT_RV_SCAN_PLOT_EXAMPLES=1`` to also copy the figure to
+    Set ``HISPECDRP_BSPEC_BTSETTL_DEFAULT_RV_SCAN_PLOT_EXAMPLES=1`` to also copy the figure to
     ``examples/output/``.
     """
     mas_lte049 = _lte049_btsettl_paired_mask_path()
     if not os.path.isfile(mas_lte049):
         pytest.skip(f"Mask file not found (required for this test): {mas_lte049}")
     ref_rv_m_s = float(INPUT_RV_KM_S * 1000.0)
-    if _truthy_env("HISPEC_DRP_FULL_INJECTED_RV_SCAN"):
+    if _truthy_env("HISPECDRP_FULL_INJECTED_RV_SCAN"):
         injected_m_s = ref_rv_m_s + np.arange(-50.0, 51.0, 10.0, dtype=np.float64)
         assert injected_m_s.size == 11
     else:
@@ -2887,15 +2887,15 @@ def test_fit_ccf_line_mask_btsettl_bspec_injected_rv_scan_pipeline_defaults(
         plot_path,
         subtitle=subtitle,
     )
-    print(f"HISPEC_DRP_PIPELINE_DEFAULT_INJECTED_RV_SCAN_PLOT={plot_path}", flush=True)
-    if _truthy_env("HISPEC_DRP_BSPEC_BTSETTL_DEFAULT_RV_SCAN_PLOT_EXAMPLES"):
+    print(f"HISPECDRP_PIPELINE_DEFAULT_INJECTED_RV_SCAN_PLOT={plot_path}", flush=True)
+    if _truthy_env("HISPECDRP_BSPEC_BTSETTL_DEFAULT_RV_SCAN_PLOT_EXAMPLES"):
         os.makedirs(_EXAMPLES_OUTPUT_DIR, exist_ok=True)
         ex_path = os.path.join(
             _EXAMPLES_OUTPUT_DIR, "lte049_pipeline_default_injected_rv_scan_rvccfavg.png"
         )
         shutil.copy2(plot_path, ex_path)
         print(
-            "HISPEC_DRP_BSPEC_BTSETTL_DEFAULT_RV_SCAN_PLOT_EXAMPLES="
+            "HISPECDRP_BSPEC_BTSETTL_DEFAULT_RV_SCAN_PLOT_EXAMPLES="
             f"{ex_path}",
             flush=True,
         )
@@ -2916,7 +2916,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
 
     Echelle order selection matches the line-mask test (``_bspec_btsettl_ccf_line_mask_order_ids``).
     No line-mask file is required. Optional unified Plotly preview + template-overlay HTML:
-    ``HISPEC_DRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` (see module docstring).
+    ``HISPECDRP_SHOW_BSPEC_BTSETTL_PREVIEWS=1`` (see module docstring).
 
     Chunk-parallel benchmark uses ``process_orders_rvs_numba_parallel`` on a few orders with
     ``max_cores`` 1 vs 6 (same windowing idea as the line-mask ``rv_per_chunks_line_mask`` benchmark).
@@ -3153,7 +3153,7 @@ def test_fit_ccf_template_style_btsettl_bspec_all_chunks_parallel(
             )
         elif t6 > _tpl_cap:
             print(
-                "[HISPEC_DRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping template chunk-benchmark wall check: "
+                "[HISPECDRP_BSPEC_BTSETTL_RELAX_PARALLEL_ASSERTS] Skipping template chunk-benchmark wall check: "
                 f"t1={t1:.3f}s, t6={t6:.3f}s (eff={eff_threads[6]}), "
                 f"n_chunks={n_chunk_b}, cap={_tpl_cap:.3f}s",
                 flush=True,

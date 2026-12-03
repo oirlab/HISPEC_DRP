@@ -1,10 +1,9 @@
 from ftplib import FTP
 from pathlib import Path
 import logging
-import os
 
 import astropy.units as u
-from astropy.config import get_cache_dir_path
+from hispecdrp.utils.cache import get_cache_dir
 from astropy.io import fits
 import numpy as np
 import progressbar
@@ -145,8 +144,8 @@ def download_phoenix(
         - alpha : Alpha enhancement [alpha/Fe].
 
     output_dir : path-like, optional
-        Output directory. Defaults to HISPECDRP_PHOENIX_DIR, or to
-        ``hispecdrp/phoenix`` in the astropy cache directory if that is unset.
+        Output directory. Defaults to ``phoenix/`` in the HISPEC DRP cache
+        (see `~hispecdrp.utils.cache.get_cache_dir`).
 
     use_cached : bool, optional
         If True, reuse existing local files. Otherwise, download both
@@ -160,10 +159,7 @@ def download_phoenix(
     params = {**_DEFAULT_PARAMS, **params}
 
     if output_dir is None:
-        output_dir = os.environ.get("HISPECDRP_PHOENIX_DIR")
-
-    if output_dir is None:
-        output_dir = get_cache_dir_path() / "hispecdrp" / "phoenix"
+        output_dir = get_cache_dir() / "phoenix"
 
     output_dir = Path(output_dir).expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)
