@@ -1,4 +1,5 @@
 from hispecdrp.utils import download_gdrive_file
+from hispecdrp import datamodels
 from hispecdrp.datamodels import hispec_config
 
 try:
@@ -366,6 +367,7 @@ class SimulateRateMap:
         method: str = "prf_convolution",
         apply_blaze: bool = True,
         sampling_factor: float | None = 4,
+        wavesol: datamodels.CalibrationModel | None = None,
     ) -> np.ndarray[np.float64]:
         """Create rate map using native model interpolation/convolution.
 
@@ -384,6 +386,11 @@ class SimulateRateMap:
             'prf_convolution' only: number of input-spectrum samples per detector pixel along each order's trace.
             A continuous input spectrum is resampled onto this grid with a cubic spline, whether it is over- or
             undersampled. If None, the input samples are used as is. Ignored for line lists. Default is 4.
+        wavesol : CalibrationModel or None
+            A wavelength solution, such as an ``lfc_wavesol``, that places the light on the detector. Each
+            wavelength lands on the detector column this solution gives it, on the row of the HDF model's
+            trace at that column, so a spectrum extracted from the rate map has exactly this solution.
+            If None, the HDF model's own wavelengths place the light. Default is None.
         Returns
         -------
         rate_map : ndarray[float64]
@@ -432,6 +439,19 @@ class SimulateRateMap:
             for od in list(model_data[fiber_key]):
                 if od not in order_list:
                     del model_data[fiber_key][od]
+
+            # Replace each order's trace samples with one sample per detector column, at the
+            # wavelength the given solution has there and on the HDF trace's row at that column.
+            if wavesol is not None:
+                wave_fib = {1: wavesol.wave_fib1, 2: wavesol.wave_fib2, 3: wavesol.wave_fib3}[fiber]
+                for od, order_data in model_data[fiber_key].items():
+                    ox = np.asarray(order_data["x"], dtype=np.float64)
+                    oy = np.asarray(order_data["y"], dtype=np.float64)
+                    sort = np.argsort(ox)
+                    x = np.arange(detector_shape[0], dtype=np.float64)
+                    order_data["y"] = cubic_spline_eval(cubic_spline_build(ox[sort], oy[sort]), x)
+                    order_data["x"] = x
+                    order_data["xy_wavelengths"] = np.asarray(wave_fib[wavesol.order_index(od)], dtype=np.float64)
 
             wavelength = self.fibers[fiber]["wavelength"].to(u.micron)
             continuous = self.fibers[fiber]["continuous"]

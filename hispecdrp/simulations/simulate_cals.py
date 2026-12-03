@@ -11,9 +11,17 @@ in the calibration store at ``KOA_CALIBRATION_CACHE`` unless ``register=False``.
    with a straight-line nonlinearity cal, since the simulated reads are linear.
 2. ZEMAX wavelength solution from the HDF model (``zemax_wavesol``), the initial wavesol of the
    fiberflat pipeline.
-3. Trace positions, trace profiles and fiberflat from simulated fiberflat rate maps.
-4. LFC wavesol and LSF from one noiseless simulated LFC rate map, extracted with the cals above.
-5. HCL wavesol from one noiseless simulated HCL rate map, extracted with the cals above.
+3. First-pass trace positions, trace profiles and fiberflat from fiberflat rate maps rendered with
+   the ZEMAX model's wavelengths, and a first-pass LFC wavesol from one noiseless simulated LFC
+   rate map extracted with them. None of these are registered.
+4. Second-pass fiberflat cals from fiberflat rate maps rendered with the first-pass LFC wavesol,
+   not registered, and the LFC wavesol and LSF from the same LFC rate map extracted with them.
+5. Trace positions, trace profiles and fiberflat from fiberflat rate maps rendered with the LFC
+   wavesol of step 4, like the star spectra of ``simulate_L0``. A rate map holds the flux density
+   times each pixel's wavelength width, so a fiberflat rendered with other wavelengths than the star
+   has other pixel widths, and dividing the star by it leaves their ratio in the blaze-corrected
+   spectrum.
+6. HCL wavesol from one noiseless simulated HCL rate map, extracted with the cals of step 5.
 
 Every input frame is noiseless, and each cal is made from one frame, except the fiberflat cals,
 which need one frame per illuminated fiber. Nothing is coadded.
@@ -334,10 +342,16 @@ def normalize_whitelight(wave: np.ndarray, spec: np.ndarray, flux_int: float = 1
     return spec * (flux_int / np.trapezoid(spec, wave))
 
 
-def make_fiberflat_L0(spectrograph: str, do_fibers: int | list[int], output_dir: str) -> datamodels.L0Model:
+def make_fiberflat_L0(
+    spectrograph: str,
+    do_fibers: int | list[int],
+    output_dir: str,
+    wavesol: datamodels.CalibrationModel | None = None,
+) -> datamodels.L0Model:
     """Simulate a noiseless 1000 K white-light rate map in the fibers do_fibers, save it as L0 and return the model.
 
-    The file goes in output_dir with the suffix ``FIBERFLAT-FIB<fibers>`` (e.g. ``FIBERFLAT-FIB2``).
+    The rate map is rendered with the wavelengths of ``wavesol``, or of the ZEMAX model when it is
+    None. The file goes in output_dir with the suffix ``FIBERFLAT-FIB<fibers>`` (e.g. ``FIBERFLAT-FIB2``).
     """
     do_fibers = [int(f) for f in np.atleast_1d(do_fibers)]
     dq = make_dq_array_refchan()
@@ -357,7 +371,8 @@ def make_fiberflat_L0(spectrograph: str, do_fibers: int | list[int], output_dir:
     rate = srm.create_native_rate_map(
         spectrograph=spectrograph,
         method='prf_convolution',
-        save=False
+        save=False,
+        wavesol=wavesol,
     ).astype(np.float32)
 
     model = datamodels.L0Model(
@@ -451,15 +466,23 @@ def make_lfc_L0(
     return model
 
 
-def make_lfc_cals(lfc_L0, register: bool = True) -> dict:
+def make_lfc_cals(lfc_L0, tracepos, traceprof, fiberflat, register: bool = True) -> dict:
     """Run Stage1Pipeline and then ProcessLFCPipeline with default settings on the LFC L0 (a model or path)
     to make the LFC wavesol and LSF cals.
 
-    All three fibers carry the LFC, so there is one fiber group with one wavesol and one LSF.
-    Returns ``{name: path}`` of the registered cals, or ``{name: model}`` if register is False.
+    The LFC is extracted with the trace position and trace profile cals ``tracepos`` and
+    ``traceprof`` and blaze corrected with the ``fiberflat`` cal (models or paths), not with the
+    ones in the store. All three fibers carry the LFC, so there is one fiber group with one
+    wavesol and one LSF. Returns ``{name: path}`` of the registered cals, or ``{name: model}`` if
+    register is False.
     """
-    models_L1 = Stage1Pipeline.call([datamodels.open(lfc_L0)], save_result=False)
+    models_L1 = Stage1Pipeline.call(
+        [datamodels.open(lfc_L0)],
+        save_result=False,
+        primitives={'spec_extract': {'tracepos': tracepos, 'traceprof': traceprof}},
+    )
     primitives = {
+        'blaze_corr': {'fiberflat': fiberflat},
         'register_wave_cal': {'run': False},
         'register_lsf_cal': {'run': False},
     }
@@ -605,16 +628,27 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
             meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
         ))
         out['zemax_wavesol'] = make_zemax_wavesol(spectrograph)
-        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir) for fiber in FIBERS]
-        out['fiberflat_L0'] = [model._filepath for model in ff_models_L0]
-        out.update(make_fiberflat_cals(ff_models_L0))
-        del ff_models_L0
         # One noiseless LFC rate map; simulated cals never need coadding.
         lfc_model_L0 = make_lfc_L0(spectrograph)
         lfc_model_L0.save(output_dir=output_dir, suffix='LFC')
         out['lfc_L0'] = lfc_model_L0._filepath
-        out.update(make_lfc_cals(lfc_model_L0))
-        del lfc_model_L0
+        # First pass: fiberflat cals rendered with the ZEMAX wavelengths, and the LFC cals extracted
+        # with them. Neither is registered. The fiberflat L0 files are overwritten by later passes.
+        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir) for fiber in FIBERS]
+        ff_cals = make_fiberflat_cals(ff_models_L0, register=False)
+        lfc_cals = make_lfc_cals(lfc_model_L0, ff_cals['tracepos'], ff_cals['traceprof'], ff_cals['fiberflat'], register=False)
+        # Second pass: fiberflat cals rendered with the first-pass LFC wavesol, and the registered
+        # LFC cals extracted with them.
+        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir, wavesol=lfc_cals['lfc_wavesol']) for fiber in FIBERS]
+        ff_cals = make_fiberflat_cals(ff_models_L0, register=False)
+        out.update(make_lfc_cals(lfc_model_L0, ff_cals['tracepos'], ff_cals['traceprof'], ff_cals['fiberflat']))
+        del lfc_model_L0, lfc_cals, ff_cals
+        # The registered fiberflat cals are rendered with the registered LFC wavesol, like the star spectra.
+        lfc_wavesol = get_sim_cal('lfc_wavesol', spectrograph)
+        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir, wavesol=lfc_wavesol) for fiber in FIBERS]
+        out['fiberflat_L0'] = [model._filepath for model in ff_models_L0]
+        out.update(make_fiberflat_cals(ff_models_L0))
+        del ff_models_L0
         hcl_model_L0 = make_hcl_L0(spectrograph)
         hcl_model_L0.save(output_dir=output_dir, suffix='HCL')
         out['hcl_L0'] = hcl_model_L0._filepath

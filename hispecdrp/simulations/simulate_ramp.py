@@ -41,6 +41,7 @@ def simulate_ramp(
     max_snr: float | None = None,
     n_reads: int | None = None,
     readtime: float = 1.7,
+    wavesol: Any = "lfc",
     blaze: bool = True,
     throughput: bool = True,
     sky_fiber: bool = False,
@@ -90,6 +91,8 @@ def simulate_ramp(
         The number of reads in the ramp, at least 2. It can't be combined with ``max_snr``.
     readtime : float
         The time between reads in seconds.
+    wavesol : str, CalibrationModel or None
+        The wavelength solution that places the light on the detector, as for ``simulate_L0``.
     blaze : bool
         Whether to apply the sinc² blaze of the HDF model.
     throughput : bool
@@ -133,6 +136,8 @@ def simulate_ramp(
         vel_star=vel_star,
         vel_bc=vel_bc,
         orders=orders,
+        mjd_start=mjd_start,
+        wavesol=wavesol,
         blaze=blaze,
         throughput=throughput,
         sky_fiber=sky_fiber,

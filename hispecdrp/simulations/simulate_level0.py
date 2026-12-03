@@ -7,6 +7,11 @@ onto the detector with :class:`~hispecdrp.simulations.simulate_rate_map.Simulate
 (``prf_convolution``). :func:`simulate_L0` adds the noise and returns an L0Model, and
 :func:`~hispecdrp.simulations.simulate_ramp.simulate_ramp` reads the same rate map out as a ramp.
 
+By default the light is placed on the detector with the ``lfc_wavesol`` of the calibration DB, so
+the L1 extracted from the rate map has exactly that wavelength solution. The calibration frames,
+including the LFC frames that solution comes from, are rendered with the HDF model's own
+wavelengths instead.
+
 The trace calibrations needed to extract the result come from a calibration DB: the simulated one
 the tests build with :mod:`hispecdrp.simulations.simulate_cals`, one made by the user, or the
 production DB.
@@ -28,6 +33,7 @@ from ..primitives.utils.sky import get_sky_spectrum
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
 from .etalon import make_etalon_transmission
+from .simulate_level1 import _get_wavesol
 from .simulate_rate_map import SimulateRateMap
 from .throughput import get_total_throughput
 from .utils import _FLUX_UNIT, _get_etalon_params, _load_template, _resolve_simulation_mjd_start
@@ -49,6 +55,7 @@ def simulate_L0(
     mjd_start: float | None = None,
     exposure_time: float | None = None,
     max_snr: float | None = None,
+    wavesol: Any = "lfc",
     blaze: bool = True,
     throughput: bool = True,
     sky_fiber: bool = False,
@@ -63,7 +70,8 @@ def simulate_L0(
     magnitude, Doppler shifted, multiplied by the throughput and rendered in fiber 1. With
     ``sky_fiber``, the sky is added to fiber 1 and also rendered alone in fiber 2. With
     ``etalon_fiber``, an etalon is rendered in fiber 3 and scaled so its brightest pixel equals the
-    brightest pixel of fiber 1. The blaze is applied to every fiber.
+    brightest pixel of fiber 1. The blaze is applied to every fiber. The light lands on the detector
+    columns that ``wavesol`` gives its wavelengths.
 
     The magnitude always sets the flux, in e-/s, of every fiber. Noise is added only when
     ``max_snr`` is given: the exposure time is then chosen so the brightest pixel of fiber 1 has a
@@ -101,6 +109,11 @@ def simulate_L0(
     max_snr : float or None
         The Poisson SNR of the brightest fiber 1 pixel. If given, the exposure time is set from it
         and Poisson noise is added. It can't be combined with ``exposure_time``.
+    wavesol : str, CalibrationModel or None
+        The wavelength solution that places the light on the detector. 'lfc' selects the
+        ``lfc_wavesol`` from the calibration DB and 'zemax' selects the ``zemax_wavesol``. A cal ID,
+        a path or a calibration model is used as is. With None, the HDF model's own wavelengths
+        place the light, as in the calibration frames.
     blaze : bool
         Whether to apply the sinc² blaze of the HDF model.
     throughput : bool
@@ -139,6 +152,8 @@ def simulate_L0(
         vel_star=vel_star,
         vel_bc=vel_bc,
         orders=orders,
+        mjd_start=mjd_start,
+        wavesol=wavesol,
         blaze=blaze,
         throughput=throughput,
         sky_fiber=sky_fiber,
@@ -190,6 +205,8 @@ def make_rate_map(
     vel_star: float = 0.0,
     vel_bc: float = 0.0,
     orders: list[int] | None = None,
+    mjd_start: float | None = None,
+    wavesol: Any = "lfc",
     blaze: bool = True,
     throughput: bool = True,
     sky_fiber: bool = False,
@@ -203,7 +220,9 @@ def make_rate_map(
     The star is scaled to the given 2MASS magnitude, Doppler shifted, multiplied by the throughput
     and rendered in fiber 1. With ``sky_fiber``, the sky is added to fiber 1 and also rendered alone
     in fiber 2. With ``etalon_fiber``, an etalon is rendered in fiber 3 and scaled so its brightest
-    pixel equals the brightest pixel of fiber 1. The blaze is applied to every fiber.
+    pixel equals the brightest pixel of fiber 1. The blaze is applied to every fiber. The light lands
+    on the detector columns that ``wavesol`` gives its wavelengths, and ``mjd_start`` is only used
+    to select ``wavesol`` from the calibration DB.
 
     The parameters are the same as those of :func:`simulate_L0`.
 
@@ -237,6 +256,12 @@ def make_rate_map(
         raise ValueError(f"Orders {unknown_orders} are not {spectrograph} orders ({all_orders[0]} to {all_orders[-1]}).")
     wl_min, wl_max = _get_wavelength_range(spectrograph, orders)
 
+    # ---------------- Wavelength solution ----------------
+    wavesol_model = None
+    if wavesol is not None:
+        meta = _make_meta(spectrograph, all_orders, _resolve_simulation_mjd_start(mjd_start))
+        wavesol_model = _get_wavesol(wavesol, datamodels.L0Model(meta=meta))
+
     # ---------------- Fiber 1: star (+ sky) ----------------
     star_wave, star_flux = _load_template(template)
     star_flux = scale_to_2mass_mag(star_wave, star_flux, mag_ab=mag_ab, filter_band=filter_band)
@@ -259,19 +284,19 @@ def make_rate_map(
 
     if throughput:
         flux1 = flux1 * get_total_throughput(wave1)
-    rate1 = _render_fiber(spectrograph, orders, 1, wave1, flux1, blaze)
+    rate1 = _render_fiber(spectrograph, orders, 1, wave1, flux1, blaze, wavesol_model)
     rate = rate1.copy()
 
     # ---------------- Fiber 2: sky ----------------
     if sky_fiber:
         if throughput:
             sky_flux = sky_flux * get_total_throughput(sky_wave)
-        rate += _render_fiber(spectrograph, orders, 2, sky_wave, sky_flux, blaze)
+        rate += _render_fiber(spectrograph, orders, 2, sky_wave, sky_flux, blaze, wavesol_model)
 
     # ---------------- Fiber 3: etalon ----------------
     if etalon_fiber:
         etalon_wave, etalon_flux = _make_etalon_spectrum(spectrograph, wl_min, wl_max)
-        rate3 = _render_fiber(spectrograph, orders, 3, etalon_wave, etalon_flux, blaze)
+        rate3 = _render_fiber(spectrograph, orders, 3, etalon_wave, etalon_flux, blaze, wavesol_model)
         rate += rate3 * (rate1.max() / rate3.max())
 
     object_fibers = {
@@ -323,19 +348,21 @@ def _render_fiber(
     wave: Quantity,
     flux: Quantity,
     blaze: bool,
+    wavesol: datamodels.CalibrationModel | None,
 ) -> np.ndarray:
     """
     Renders one fiber's spectrum onto the detector and returns the rate map in photons/s per pixel.
 
     The flux density is multiplied by the telescope area and rendered with
-    :meth:`SimulateRateMap.create_native_rate_map` (``prf_convolution``) in the given orders.
+    :meth:`SimulateRateMap.create_native_rate_map` (``prf_convolution``) in the given orders, with
+    the light placed by the wavelength solution ``wavesol``, or by the HDF model if it is None.
     """
     srm = SimulateRateMap()
     srm.bspec_orders = orders
     srm.rspec_orders = orders
     srm.set_fiber_spectrum(fiber_number=fiber, spectrum_wavelengths=wave, spectrum_flux=flux, continuous=True)
     return srm.create_native_rate_map(
-        spectrograph=spectrograph, method="prf_convolution", apply_blaze=blaze, save=False,
+        spectrograph=spectrograph, method="prf_convolution", apply_blaze=blaze, save=False, wavesol=wavesol,
     )
 
 
