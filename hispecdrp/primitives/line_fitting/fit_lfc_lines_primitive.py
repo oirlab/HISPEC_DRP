@@ -73,7 +73,6 @@ class FitLFCLinesPrimitive(BasePrimitive):
         'line_source' : 'wavesol', # 'wavesol' (all lines, seeded from the existing wavesol) or 'peaks' (only lines found by find_peaks)
         'min_line_spacing' : 10, # Minimum number of pixels between lines
         'background_filter_width' : 31, # Pixels
-        'preview_n_lines_per_order' : 25, # Max lines shown per order in the preview slider. None = show all.
     }
 
     def _perform(self):
@@ -244,222 +243,194 @@ class FitLFCLinesPrimitive(BasePrimitive):
 
     def _create_preview(self):
         """
-        Build an interactive preview comparing each fitted LFC line's Gaussian
-        model to the underlying spectral data.
- 
-        Navigation is three-level: a *fiber* dropdown, an *order* dropdown
-        (options depend on the selected fiber), and a *line* slider (options
-        depend on the selected fiber+order).
- 
-        For speed and file size, this keeps exactly two persistent traces in
-        the figure (the data points and the Gaussian fit curve) and swaps
-        their x/y data on each dropdown/slider interaction, rather than
-        pre-building a trace pair per line and toggling visibility across
-        thousands of traces (which scales quadratically with the number of
-        lines and is what made this slow). Additionally, at most
-        ``preview_n_lines_per_order`` lines (evenly sampled) are included per
-        order; set it to None to include every fitted line.
+        Builds an interactive preview of every fitted LFC line: the spectrum and the fitted
+        Gaussian plus background, zoomed to one line at a time.
+
+        A fiber dropdown and an order dropdown (options depend on the fiber) pick the order, and a
+        line slider steps through all of that order's fitted lines. Each (fiber, order) has two
+        traces, the order's whole spectrum and the fitted profiles of all its lines, so each
+        line's data is stored once. The order dropdown toggles which traces are visible, and the
+        line slider only changes the axis ranges and the title.
         """
         output_model = self._output['output']
         fit_results = self._output['fit_results']
- 
+
         # Recompute the same fiber/order selection used in _perform so that
         # fit_results[fiber][i] lines up with do_orders[i].
         do_fibers, do_orders = self.get_do_traces(output_model, self.do_fibers, self.do_orders)
- 
+
         sigma_scale = 2 * np.sqrt(2 * np.log(2))  # FWHM -> sigma
         half_win = self.max_fit_window / 2.0
-        n_preview = self.preview_n_lines_per_order
- 
-        # --- Build a nested fiber -> order -> line structure (sampled per order) ---
+
+        fig = go.Figure()
+
+        # Per fiber, per order: the line entries (title text and axis ranges) and the two traces
         fiber_meta = []
         for fiber in do_fibers:
             if fiber not in fit_results:
                 continue
- 
+
             wave     = getattr(output_model, f'wave_fib{fiber}')
             spec     = getattr(output_model, f'spec_fib{fiber}')
             spec_err = getattr(output_model, f'spec_err_fib{fiber}')
-            n_pix    = spec.shape[1]
-            pix_arr  = np.arange(n_pix)
- 
+            Ncols    = spec.shape[1]
+            pix_arr  = np.arange(Ncols)
+
             order_entries = []
             for oi_idx, order in enumerate(do_orders):
                 oi = int(np.abs(order - output_model.meta.order_start))
                 order_fits = fit_results[fiber][oi_idx] if oi_idx < len(fit_results[fiber]) else []
- 
-                # Cheaply filter to fits with a finite centroid before doing any
-                # array slicing / curve reconstruction work.
                 valid_fits = [lf for lf in order_fits if np.isfinite(getattr(lf, 'mu', np.nan))]
-                if not valid_fits:
-                    continue
- 
-                n_total = len(valid_fits)
-                if n_preview is not None and n_total > n_preview:
-                    sample_idx = np.unique(np.linspace(0, n_total - 1, n_preview).astype(int))
-                    sampled_fits = [valid_fits[i] for i in sample_idx]
-                else:
-                    sampled_fits = valid_fits
- 
+
                 lines = []
-                for line_fit in sampled_fits:
-                    mu       = line_fit.mu
-                    amp      = getattr(line_fit, 'amplitude', np.nan)
-                    amp_err  = getattr(line_fit, 'amplitude_err', np.nan)
-                    mu_err   = getattr(line_fit, 'mu_err', np.nan)
-                    fwhm     = getattr(line_fit, 'fwhm', np.nan)
-                    fwhm_err = getattr(line_fit, 'fwhm_err', np.nan)
- 
-                    # Data window around the line, padded a bit beyond the fit window for context
+                x_model = []
+                y_model = []
+                for line_fit in valid_fits:
+                    mu = line_fit.mu
+                    amp = line_fit.amplitude
+                    fwhm = line_fit.fwhm
+                    # The fit has a constant background (background_poly_deg = 0)
+                    background = line_fit.background_coeffs[0]
+
+                    # Zoom window around the line, padded a bit beyond the fit window for context
                     lo = max(int(np.floor(mu - 1.5 * half_win)), 0)
-                    hi = min(int(np.ceil(mu + 1.5 * half_win)), n_pix - 1)
+                    hi = min(int(np.ceil(mu + 1.5 * half_win)), Ncols - 1)
                     if hi <= lo:
                         continue
-                    x_data = pix_arr[lo:hi + 1]
-                    y_data = spec[oi, lo:hi + 1]
-                    yerr_data = spec_err[oi, lo:hi + 1]
- 
-                    # Reconstructed Gaussian model curve, densely sampled
-                    x_model = np.linspace(x_data[0], x_data[-1], 200)
-                    sigma = fwhm / sigma_scale if np.isfinite(fwhm) and fwhm > 0 else np.nan
-                    if np.isfinite(sigma) and np.isfinite(amp):
-                        y_model = amp * np.exp(-0.5 * ((x_model - mu) / sigma) ** 2)
+
+                    # Fitted profile within 4 sigma of the center; segments are separated by NaN
+                    sigma = fwhm / sigma_scale
+                    if np.isfinite(sigma) and sigma > 0 and np.isfinite(amp) and np.isfinite(background):
+                        x = np.linspace(mu - 4 * sigma, mu + 4 * sigma, 41)
+                        x_model.extend(x.tolist() + [np.nan])
+                        y_model.extend((amp * np.exp(-0.5 * ((x - mu) / sigma) ** 2) + background).tolist() + [np.nan])
+                        y_peak = amp + background
                     else:
-                        y_model = np.full_like(x_model, np.nan)
- 
-                    wave_val = np.interp(mu, pix_arr, wave[oi, :]) if wave is not None else np.nan
- 
+                        y_peak = np.nan
+
+                    y_window = spec[oi, lo:hi + 1]
+                    err_window = spec_err[oi, lo:hi + 1]
+                    y_lo = np.nanmin(np.append(y_window - err_window, background))
+                    y_hi = np.nanmax(np.append(y_window + err_window, y_peak))
+                    pad = 0.05 * (y_hi - y_lo) if y_hi > y_lo else 1.0
+
                     lines.append(dict(
-                        mu=mu, mu_err=mu_err,
-                        amp=amp, amp_err=amp_err,
-                        fwhm=fwhm, fwhm_err=fwhm_err,
-                        wave=wave_val,
-                        x_data=x_data, y_data=y_data, yerr_data=yerr_data,
-                        x_model=x_model, y_model=y_model,
+                        mu=mu, mu_err=line_fit.mu_err,
+                        amp=amp, amp_err=line_fit.amplitude_err,
+                        fwhm=fwhm, fwhm_err=line_fit.fwhm_err,
+                        wave=np.interp(mu, pix_arr, wave[oi, :]),
+                        x_range=[float(lo), float(hi)],
+                        y_range=[float(y_lo - pad), float(y_hi + pad)],
                     ))
- 
-                if lines:
-                    order_entries.append(dict(order=order, lines=lines, n_total=n_total))
- 
+
+                if not lines:
+                    continue
+
+                # The order's spectrum and the fitted profiles of all its lines
+                visible = len(fiber_meta) == 0 and len(order_entries) == 0
+                first_trace = len(fig.data)
+                fig.add_trace(go.Scatter(
+                    x=pix_arr, y=spec[oi].astype(np.float32),
+                    error_y=dict(type='data', array=spec_err[oi].astype(np.float32), visible=True),
+                    mode='markers', name='Data', marker=dict(color='steelblue', size=7),
+                    legendgroup='data', visible=visible,
+                ))
+                fig.add_trace(go.Scatter(
+                    x=np.array(x_model, dtype=np.float32), y=np.array(y_model, dtype=np.float32),
+                    mode='lines', name='Gaussian fit', line=dict(color='crimson', width=2),
+                    legendgroup='fit', visible=visible,
+                ))
+                order_entries.append(dict(order=order, lines=lines, traces=[first_trace, first_trace + 1]))
+
             if order_entries:
                 fiber_meta.append(dict(fiber=fiber, orders=order_entries))
             else:
                 logger.warning(f"No valid line fits to preview for fiber {fiber}.")
- 
-        fig = go.Figure()
- 
+
         if not fiber_meta:
             logger.warning("No LFC line fits available to preview.")
             fig.update_layout(title='No LFC line fits available to preview.')
             self._output['preview'] = dict(html=None, png=None, fig=fig)
             return
- 
-        def _line_title(fiber, order, line, line_idx, n_shown, n_total):
-            wave_str = f", λ={line['wave']:.5f} µm" if np.isfinite(line['wave']) else ""
-            sample_note = f" (sampled {n_shown} of {n_total} fit)" if n_total > n_shown else ""
+
+        n_traces = len(fig.data)
+
+        def _line_title(fiber, order, line, line_idx, n_lines):
             return (
                 f"LFC Line Fit — Fiber {fiber}, Order {order}, "
-                f"Line {line_idx + 1}/{n_shown}{sample_note}{wave_str}<br>"
+                f"Line {line_idx + 1}/{n_lines}, λ={line['wave']:.5f} µm<br>"
                 f"µ = {line['mu']:.3f} ± {line['mu_err']:.3f} px  |  "
                 f"FWHM = {line['fwhm']:.3f} ± {line['fwhm_err']:.3f} px  |  "
                 f"Amp = {line['amp']:.4g} ± {line['amp_err']:.4g}"
             )
- 
-        def _line_data_update(line):
-            # Only 2 traces ever exist (data, fit), so these arrays map 1:1 to them.
+
+        def _line_layout(fiber, order_entry, l_idx):
+            line = order_entry['lines'][l_idx]
             return {
-                'x': [line['x_data'], line['x_model']],
-                'y': [line['y_data'], line['y_model']],
-                'error_y.array': [line['yerr_data'], line['yerr_data']],
+                'title.text': _line_title(fiber, order_entry['order'], line, l_idx, len(order_entry['lines'])),
+                'xaxis.range': line['x_range'],
+                'yaxis.range': line['y_range'],
             }
- 
-        # --- The only two traces in the figure; their data gets swapped on interaction ---
-        first_line = fiber_meta[0]['orders'][0]['lines'][0]
-        fig.add_trace(go.Scatter(
-            x           = first_line['x_data'],
-            y           = first_line['y_data'],
-            error_y     = dict(type='data', array=first_line['yerr_data'], visible=True),
-            mode        = 'markers',
-            name        = 'Data',
-            marker      = dict(color='steelblue', size=7),
-        ))
-        fig.add_trace(go.Scatter(
-            x           = first_line['x_model'],
-            y           = first_line['y_model'],
-            mode        = 'lines',
-            name        = 'Gaussian fit',
-            line        = dict(color='crimson', width=2),
-        ))
- 
-        # --- Line slider steps (scrolls through the (sampled) lines within one fiber+order) ---
+
+        def _order_visibility(order_entry):
+            vis = [False] * n_traces
+            for i in order_entry['traces']:
+                vis[i] = True
+            return vis
+
+        # --- Line slider steps (zoom to each line within one fiber+order) ---
         def build_line_slider_steps(f_idx, o_idx):
             meta = fiber_meta[f_idx]
             order_entry = meta['orders'][o_idx]
-            n_shown = len(order_entry['lines'])
-            steps = []
-            for l_idx, line in enumerate(order_entry['lines']):
-                steps.append(dict(
-                    method = 'update',
-                    label  = str(l_idx + 1),
-                    args   = [
-                        _line_data_update(line),
-                        {'title': _line_title(meta['fiber'], order_entry['order'], line, l_idx, n_shown, order_entry['n_total'])},
-                    ],
-                ))
-            return steps
- 
+            return [
+                dict(method='relayout', label=str(l_idx + 1), args=[_line_layout(meta['fiber'], order_entry, l_idx)])
+                for l_idx in range(len(order_entry['lines']))
+            ]
+
         # --- Order dropdown buttons (options depend on the selected fiber) ---
         def build_order_dropdown_buttons(f_idx):
             meta = fiber_meta[f_idx]
-            buttons = []
-            for o_idx, order_entry in enumerate(meta['orders']):
-                n_shown = len(order_entry['lines'])
-                label = f"Order {order_entry['order']}"
-                if order_entry['n_total'] > n_shown:
-                    label += f" ({n_shown}/{order_entry['n_total']})"
-                buttons.append(dict(
-                    label  = label,
-                    method = 'update',
-                    args   = [
-                        _line_data_update(order_entry['lines'][0]),
+            return [
+                dict(
+                    label=f"Order {order_entry['order']}",
+                    method='update',
+                    args=[
+                        {'visible': _order_visibility(order_entry)},
                         {
-                            'title': _line_title(meta['fiber'], order_entry['order'], order_entry['lines'][0], 0, n_shown, order_entry['n_total']),
+                            **_line_layout(meta['fiber'], order_entry, 0),
                             # Update only the line slider (leave both dropdowns untouched)
-                            'sliders[0].steps':  build_line_slider_steps(f_idx, o_idx),
+                            'sliders[0].steps': build_line_slider_steps(f_idx, o_idx),
                             'sliders[0].active': 0,
                         },
                     ],
-                ))
-            return buttons
- 
+                )
+                for o_idx, order_entry in enumerate(meta['orders'])
+            ]
+
         # --- Fiber dropdown buttons (rewrite the order dropdown + line slider) ---
         fiber_buttons = []
         for f_idx, meta in enumerate(fiber_meta):
             first_order_entry = meta['orders'][0]
-            n_shown = len(first_order_entry['lines'])
             fiber_buttons.append(dict(
-                label  = f'Fiber {meta["fiber"]}',
-                method = 'update',
-                args   = [
-                    _line_data_update(first_order_entry['lines'][0]),
+                label=f'Fiber {meta["fiber"]}',
+                method='update',
+                args=[
+                    {'visible': _order_visibility(first_order_entry)},
                     {
-                        'title': _line_title(meta['fiber'], first_order_entry['order'], first_order_entry['lines'][0], 0, n_shown, first_order_entry['n_total']),
+                        **_line_layout(meta['fiber'], first_order_entry, 0),
                         # Rebuild the order dropdown's own buttons for this fiber...
                         'updatemenus[1].buttons': build_order_dropdown_buttons(f_idx),
-                        'updatemenus[1].active':  0,
+                        'updatemenus[1].active': 0,
                         # ...and reset the line slider to this fiber's first order
-                        'sliders[0].steps':  build_line_slider_steps(f_idx, 0),
+                        'sliders[0].steps': build_line_slider_steps(f_idx, 0),
                         'sliders[0].active': 0,
                     },
                 ],
             ))
- 
+
+        first_layout = _line_layout(fiber_meta[0]['fiber'], fiber_meta[0]['orders'][0], 0)
         fig.update_layout(
-            title = _line_title(
-                fiber_meta[0]['fiber'], fiber_meta[0]['orders'][0]['order'],
-                fiber_meta[0]['orders'][0]['lines'][0], 0,
-                len(fiber_meta[0]['orders'][0]['lines']), fiber_meta[0]['orders'][0]['n_total'],
-            ),
+            title = dict(text=first_layout['title.text']),
             updatemenus = [
                 dict(  # [0] fiber dropdown
                     buttons     = fiber_buttons,
@@ -490,8 +461,8 @@ class FitLFCLinesPrimitive(BasePrimitive):
                 pad          = dict(t=50),
                 steps        = build_line_slider_steps(0, 0),
             )],
-            xaxis         = dict(title='Pixel', showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
-            yaxis         = dict(title='Flux (e-/s)', showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+            xaxis         = dict(title='Pixel', range=first_layout['xaxis.range'], showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
+            yaxis         = dict(title='Flux (e-/s)', range=first_layout['yaxis.range'], showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
             plot_bgcolor  = '#ffffff',
             paper_bgcolor = '#ffffff',
             font          = dict(color='#000000'),

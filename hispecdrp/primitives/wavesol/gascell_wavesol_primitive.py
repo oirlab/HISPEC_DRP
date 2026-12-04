@@ -267,7 +267,7 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
         A slider steps through the fitted orders in increasing wavelength (decreasing order number).
         Each tick shows the order number above the rail and the order's mean wavelength below it
         (from the starting wavelength grid where available, otherwise from the fit). With more than
-        one fitted fiber, a dropdown left of the slider selects the fiber and rebuilds the slider
+        one fitted fiber, a dropdown at the top right selects the fiber and rebuilds the slider
         for it. Each (fiber, order) combination has its own three traces, and the controls only
         toggle their visibility. Built by :func:`.gascell_preview.create_gascell_preview`.
         """
