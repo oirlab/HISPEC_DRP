@@ -25,8 +25,6 @@ from hispecdrp.utils.spectral_template_utils import load_template_from_path
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "DEFAULT_WIDTH_CALIBRATION_K2_ALL",
-    "MASK_LINE_HALF_WIDTH_SLOPE_NM_PER_NM",
     "package_data_masks_dir",
     "OPTIMAL_TEMPLATE_MASK_BUILD_KW",
     "RELAXED_TEMPLATE_MASK_BUILD_KW",
@@ -44,7 +42,6 @@ __all__ = [
     "compare_line_center_lists_um",
     "detect_template_line_centers_gradient_um",
     "detect_template_line_centers_parabolic_um",
-    "fit_half_width_linear_from_mas",
     "DEFAULT_PACKAGED_LINE_MASK_BASENAME",
     "packaged_default_line_mask_path",
     "paired_line_mask_path_for_template",
@@ -53,19 +50,6 @@ __all__ = [
     "load_atmospheric_transmission_um",
     "mean_transmission_over_velocity_interval_um",
 ]
-
-# Half-width (nm) vs line-center vacuum wavelength (nm): half_width ≈ slope * λ_nm + intercept.
-# Coefficients from a least-squares fit to bundled ``K2_all.mas`` (2797 segments); intercept
-# is numerically ~0 because mask segments are an almost fixed Δln λ (see data/ccf_masks/README.md).
-DEFAULT_WIDTH_CALIBRATION_K2_ALL: tuple[float, float] = (
-    7.033348083502036e-06,
-    0.0,
-)
-
-# Half-width law (nm): ``half_width_nm = slope * center_vac_nm + intercept`` for
-# template-built SPIROU ``.mas`` files. This scale (nm per nm of line center) sets how
-# wide each segment is before deblending / telluric filters.
-MASK_LINE_HALF_WIDTH_SLOPE_NM_PER_NM: float = 1.0e-6
 
 # Defaults for template-derived **delta** masks (gradient centroids, no segment width).
 # Historical “optimal” path: depth cut + deblend + telluric gate + saturated-core floor.
@@ -263,43 +247,6 @@ def restrict_mask_to_chunk(
     lam = mask_lines.centers
     keep = (lam * sh_hi >= w_min_um) & (lam * sh_lo <= w_max_um)
     return mask_lines[keep]
-
-
-def fit_half_width_linear_from_mas(mas_path: str) -> tuple[float, float]:
-    """
-    Fit ``half_width_nm = slope * center_nm + intercept`` from a SPIROU ``.mas`` file.
-
-    Comment lines (``#``, ``;``, ``//``) are skipped; centers and half-widths are
-    computed from the first two columns (start_nm, end_nm).
-    """
-    centers: list[float] = []
-    halfw: list[float] = []
-    with open(mas_path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith(("#", ";", "//")):
-                continue
-            parts = re.split(r"\s+", line)
-            if len(parts) < 2:
-                continue
-            try:
-                a = float(parts[0])
-                b = float(parts[1])
-            except ValueError:
-                continue
-            centers.append(0.5 * (a + b))
-            halfw.append(0.5 * (b - a))
-    hw = np.asarray(halfw, dtype=np.float64)
-    finite = np.asarray(centers, dtype=np.float64)
-    m = hw > 1.0e-9
-    if int(np.sum(m)) < 2:
-        raise ValueError(
-            f"Too few finite-width rows (need ≥2 with half-width > 1e-9 nm) to fit: {mas_path!r}"
-        )
-    x = finite[m]
-    y = hw[m]
-    slope, intercept = np.polyfit(x, y, 1)
-    return float(slope), float(intercept)
 
 
 def load_atmospheric_transmission_um(

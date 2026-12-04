@@ -26,11 +26,6 @@ intrinsic mask keeps every line bottom, blended or not.
 
 ## Packaged BT-Settl masks
 
-The `*.mask.fits` files here were converted from the older two-column `*.delta.mas` files
-(vacuum nm, weight), which stay in this directory until they are deleted. The three-column
-`*.tophat.mas` files had the same centers and weights as the delta files, so they have no
-`.mask.fits` counterpart.
-
 | File pattern | Role |
 |--------------|------|
 | `<template_stem>.mask.fits` | Depth-weighted mask from :func:`~hispecdrp.utils.line_mask_utils.build_line_mask_from_template` with :data:`~hispecdrp.utils.line_mask_utils.OPTIMAL_TEMPLATE_MASK_BUILD_KW` (continuum-normalized depth ≥ 10%; deblend + telluric gate + saturated-core floor). Regenerate with `python hispecdrp/data/ccf_masks/regenerate_template_masks.py`. |
@@ -77,11 +72,6 @@ PHOENIX mask for the target's Gaia Teff and logg. The E2E simulations still pass
 :func:`hispecdrp.utils.line_mask_utils.packaged_default_line_mask_path` (basename
 :data:`hispecdrp.utils.line_mask_utils.DEFAULT_PACKAGED_LINE_MASK_BASENAME`, fallback: the
 packaged `lte049...mask.fits`).
-
-### Segment widths of the old tophat masks
-
-`python hispecdrp/data/ccf_masks/plot_mask_widths.py` plots the segment half-width against the line
-center for the old `*.tophat.mas` files (writes `mask_width_vs_wavelength.png`).
 
 ---
 

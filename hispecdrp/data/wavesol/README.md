@@ -24,7 +24,7 @@ Bake against the **same recipe as** the docs Basic Usage walkthrough:
 * `create_ramp_from_spectrum(..., seed=0, RV=0, force BERV=0)`
 * Stage1/2 with **explicit** sim masters from the returned `cals` dict
   (tracepos / traceprof / fiberflat / packaged WAVE) — not KOA selectors alone
-* Packaged `*.ccfopt.delta.mas` mask (see `ccfopt_mask_from_sim.ipynb`)
+* Packaged `*.ccfopt.mask.fits` mask (see `ccfopt_mask_from_sim.ipynb`)
 
 From the repository root (needs ZEMAX HDF cache + KOA Stage-0 masters):
 
@@ -45,7 +45,7 @@ After updating the packaged FITS, refresh any KOA-cached `*lfc_wavesol*` copy
 `create_ramp_from_spectrum` registers the packaged WAVE (`meta.note =
 sim_hdf_wavesol.line_zp`). The notebook injects the returned Stage-1 cals into
 Stage1/2 so fiberflat / WAVE match the bake. Pair with the packaged
-`*.ccfopt.delta.mas` mask (`packaged_default_line_mask_path()`).
+`*.ccfopt.mask.fits` mask (`packaged_default_line_mask_path()`).
 
 Order-dependent CCF systematics are already folded into
 `HB.sim_hdf_wavesol.line_zp.fits` — do **not** re-apply CCF→WAVE refine at

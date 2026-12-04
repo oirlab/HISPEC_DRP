@@ -176,8 +176,6 @@ the template-built masks. Highlights:
 
   - ``test_load_mktrans_bundled`` and ``test_mean_transmission_interval`` validate atmospheric
     transmission file loading and a simple velocity-interval mean.
-  - ``test_fit_half_width_k2_all_matches_default_constant`` reads the old bundled
-    ``*.tophat.mas`` masks when present and skips otherwise.
 
 - **Line-center detection math and helpers**
 

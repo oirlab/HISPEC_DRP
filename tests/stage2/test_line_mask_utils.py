@@ -10,7 +10,6 @@ import pytest
 
 from hispecdrp.primitives.utils.line_masks import LineMask
 from hispecdrp.utils.line_mask_utils import (
-    DEFAULT_WIDTH_CALIBRATION_K2_ALL,
     _cluster_max_depth,
     _continuum_normalized_d2_flux_dlam2_at_um,
     _local_min_continuum_normalized_flux_um,
@@ -20,37 +19,12 @@ from hispecdrp.utils.line_mask_utils import (
     compare_line_center_lists_um,
     detect_template_line_centers_gradient_um,
     detect_template_line_centers_parabolic_um,
-    fit_half_width_linear_from_mas,
     load_atmospheric_transmission_um,
     mean_transmission_over_velocity_interval_um,
     package_data_masks_dir,
     restrict_mask_to_chunk,
 )
 from hispecdrp.utils.physical_constants import C_M_S
-
-
-def _lte049_tophat_mas_for_width_calibration() -> str | None:
-    """lte049 segment mask used to match :data:`DEFAULT_WIDTH_CALIBRATION_K2_ALL`; optional."""
-    d = package_data_masks_dir()
-    for name in (
-        "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.tophat.mas",
-        "lte049.0-2.5-0.0a+0.0.BT-Settl.spec.7.kpf.mas",
-    ):
-        p = d / name
-        if p.is_file():
-            return str(p)
-    return None
-
-
-def test_fit_half_width_k2_all_matches_default_constant():
-    mas = _lte049_tophat_mas_for_width_calibration()
-    if mas is None:
-        pytest.skip(
-            "lte049 tophat mask not in data/ccf_masks (optional; generate with regenerate_template_masks.py)"
-        )
-    slope, icept = fit_half_width_linear_from_mas(mas)
-    assert np.isclose(slope, DEFAULT_WIDTH_CALIBRATION_K2_ALL[0], rtol=1e-6)
-    assert abs(icept) < 1e-9
 
 
 def test_load_mktrans_bundled():
