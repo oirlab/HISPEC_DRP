@@ -12,7 +12,6 @@ import os
 import sys
 
 from .config import get_config_dir, load_config_file
-from ..utils.cache import get_cache_dir
 
 _QUEUE: mp.queues.Queue | None = None
 _LISTENER: QueueListener | None = None
@@ -35,6 +34,19 @@ def _get_level(level):
     if isinstance(level, int):
         return level
     return logging._nameToLevel.get(str(level).upper(), logging.INFO)
+
+
+def _get_main_script_dir() -> str:
+    """
+    Returns the directory of the ``.py`` script that started Python.
+
+    When there is no script, as in a notebook or an interactive session, it
+    returns the current working directory instead.
+    """
+    main_file = getattr(sys.modules["__main__"], "__file__", None)
+    if main_file is None:
+        return os.getcwd()
+    return os.path.dirname(os.path.abspath(main_file))
 
 
 def _make_formatter():
@@ -158,7 +170,7 @@ class LogConfig:
         self.enable_file = enable_file
 
         if log_dir is None and self.enable_file:
-            log_dir = os.getenv("HISPECDRP_LOG_DIR", str(get_cache_dir() / "logs"))
+            log_dir = os.getenv("HISPECDRP_LOG_DIR", _get_main_script_dir())
 
         self.filename_prefix = filename_prefix
         self.log_dir = log_dir

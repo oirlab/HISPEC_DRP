@@ -1,6 +1,7 @@
 from ftplib import FTP
 from pathlib import Path
 import logging
+import os
 
 import astropy.units as u
 from hispecdrp.utils.cache import get_cache_dir
@@ -159,7 +160,7 @@ def download_phoenix(
     params = {**_DEFAULT_PARAMS, **params}
 
     if output_dir is None:
-        output_dir = get_cache_dir() / "phoenix"
+        output_dir = os.path.join(get_cache_dir(), "phoenix")
 
     output_dir = Path(output_dir).expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)

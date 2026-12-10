@@ -99,7 +99,7 @@ def _cal_db_root(config) -> str:
     root = config.getoption("--cal-db-dir")
     if root is None:
         from hispecdrp.utils.cache import get_cache_dir
-        root = str(get_cache_dir() / "test_cal_db")
+        root = os.path.join(get_cache_dir(), "test_cal_db")
     return os.path.abspath(os.path.expanduser(root))
 
 

@@ -1,28 +1,27 @@
 import os
-from pathlib import Path
 
 from astropy.config import get_cache_dir_path
 
 __all__ = ['get_cache_dir', 'get_calibration_cache_dir']
 
 
-def get_cache_dir() -> Path:
+def get_cache_dir() -> str:
     """
     Returns the root directory of the HISPEC DRP cache.
 
     The root is the ``HISPECDRP_CACHE`` environment variable when it is set, and
     ``<astropy cache>/hispecdrp`` otherwise. It holds the subdirectories
-    ``calibrations/``, ``phoenix/``, ``test_data/``, ``test_cal_db/`` and ``logs/``.
+    ``calibrations/``, ``phoenix/``, ``test_data/`` and ``test_cal_db/``.
 
     Returns
     -------
-    Path
+    str
         The cache root directory. It is not created here.
     """
     path = os.environ.get('HISPECDRP_CACHE')
     if path:
-        return Path(path).expanduser()
-    return get_cache_dir_path() / 'hispecdrp'
+        return os.path.expanduser(path)
+    return os.path.join(get_cache_dir_path(), 'hispecdrp')
 
 
 def get_calibration_cache_dir() -> str:
@@ -40,4 +39,36 @@ def get_calibration_cache_dir() -> str:
     path = os.environ.get('KOA_CALIBRATION_CACHE')
     if path:
         return os.path.expanduser(path)
-    return str(get_cache_dir() / 'calibrations')
+    return os.path.join(get_cache_dir(), 'calibrations')
+
+
+def get_phoenix_cache_dir() -> str:
+    """
+    Returns the directory of the local PHOENIX model cache.
+
+    The directory is the ``PHOENIX_CACHE`` environment variable when it is
+    set, and ``phoenix/`` under `get_cache_dir` otherwise.
+
+    Returns
+    -------
+    str
+        The PHOENIX cache directory. It is not created here.
+    """
+    path = os.environ.get('PHOENIX_CACHE')
+    if path:
+        return os.path.expanduser(path)
+    return os.path.join(get_cache_dir(), 'phoenix')
+
+
+def get_test_cal_db_cache_dir() -> str:
+    """
+    Returns the directory of the local test calibration database cache.
+
+    The default is ``<HISPECDRP_CACHE>/test_cal_db/`` under `get_cache_dir`.
+
+    Returns
+    -------
+    str
+        The calibration cache directory. It is not created here.
+    """
+    return os.path.join(get_cache_dir(), 'test_cal_db')
