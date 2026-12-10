@@ -1,45 +1,43 @@
+import logging
 import os
+
 import gdown
+import requests
 
 __all__ = ['download_gdrive_file']
 
-from .cache import get_cache_dir
-from .testing_data import GDRIVE_FILES
+logger = logging.getLogger(__name__)
 
-def get_id_from_path(filepath: str) -> str:
-
-    # Full relative filepath
-    if filepath in GDRIVE_FILES:
-        return GDRIVE_FILES[filepath]
-    
-    # Filename only
-    for key in GDRIVE_FILES:
-        if key.endswith(filepath):
-            return GDRIVE_FILES[key]
-
-    # Error
-    raise ValueError(f"Filepath '{filepath}' not found in GDRIVE_FILES mapping.")
 
 def download_gdrive_file(
-    filepath: str,
-    output_dir: str | None = None,
+    url: str,
+    output_dir: str,
     use_cached: bool = True
 ) -> str | None:
-    
-    file_id = get_id_from_path(filepath)
-    if output_dir is None:
-        output_dir = str(get_cache_dir() / 'test_data')
-    
-    download_url = f"https://drive.google.com/uc?id={file_id}"
+    """
+    Downloads a file from Google Drive to a directory. This needs an internet connection, even if the file is cached.
 
-    output_path = os.path.join(output_dir, os.path.basename(filepath))
-    
-    if os.path.exists(output_path) and use_cached:
-        return output_path
-    
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    print(f"Downloading {filepath} with id {file_id} to {output_path}")
+    Parameters
+    ----------
+    url : str
+        The Google Drive URL of the file.
+    output_dir : str
+        The directory to save the file in.
+    use_cached : bool, optional
+        If True, an existing copy of the file is returned without downloading it again.
 
-    gdown.download(download_url, output_path, quiet=False)
-
-    return output_path
+    Returns
+    -------
+    str or None
+        The path to the file, or None if the download fails.
+    """
+    try:
+        return gdown.download(
+            url,
+            output=os.path.join(output_dir, ''),
+            resume=use_cached,
+            quiet=False
+        )
+    except (requests.RequestException, gdown.exceptions.DownloadError) as e:
+        logger.warning("Could not download %s to %s: %s", url, output_dir, e)
+        return None
