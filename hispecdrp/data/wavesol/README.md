@@ -1,58 +1,24 @@
-# Packaged sim-HDF line-ZP wavelength solutions
+# Wavelength solution files
 
-These `LFCWavesolModel` FITS files start from **deposit-inverse HDF WAVE** and
-apply absorption-line corrections so labeled λ matches the apparent centers used
-by stellar RV / CCF:
+## B0215.HISPEC.gascells.JPL-FTS.h5
 
-1. Per-order poly Doppler scale from rate-map (and optional L2 spectrum) line
-   centroids — removes the ~50–60 m/s ZEMAX PSF deposition shift.
-2. Optional **CCF-order scale refine** on a known-RV reference spectrum + ccfopt
-   mask — folds residual order-dependent CCF systematics into WAVE (data-model
-   calibration, not a chromatic RV model at science time).
+Transmission spectra of the HISPEC gas cells, measured with the Bruker IFS-125HR Fourier transform spectrometer at JPL.
 
-| File | Spectrograph |
-|------|----------------|
-| `HB.sim_hdf_wavesol.line_zp.fits` | BSPEC |
-| `HR.sim_hdf_wavesol.line_zp.fits` | RSPEC (optional) |
+- Session B0215: the "a" scan of each cell and the no-cell scan, from 3800 to 8000 cm⁻¹ (1.25–2.63 µm).
+- Resolution 0.0056 cm⁻¹ (R ≈ 1.07M at 6000 cm⁻¹, limited in practice by each gas's Doppler width).
+- `wavelength`: vacuum wavelengths in microns (1e4 / wavenumber), shared by all scans; 1,115,083 points.
+- `cells/N2O` (228 Torr), `cells/CO2` (76 Torr), `cells/CH4+H2O` (76 + 20 Torr) and `cells/NH3` (76 Torr): transmission of each 18.75 cm cell, ratioed to a background scan and baseline-corrected.
+- `noCell`: the no-cell scan, processed the same way.
+- All scans contain features from residual H2O in the FTS chamber. The N2O cells also hold a little H2O.
+- The file attributes hold the full instrument setup and the original JPL readme.
 
-Each FITS has a JSON sidecar with per-fiber ZP provenance.
+Read with `read_gascell_fts` in `hispecdrp/primitives/wavesol/gascell_utils.py`.
 
-## Regenerate (controlled `pipeline_example` loop)
+## HCL_lines_nir.txt
 
-Bake against the **same recipe as** the docs Basic Usage walkthrough:
+Uranium hollow cathode lamp line list from Redman et al., "The Infrared Spectrum of Uranium Hollow Cathode Lamps from 850 nm to 4000 nm" (ApJS), in CDS machine-readable format.
 
-* `create_ramp_from_spectrum(..., seed=0, RV=0, force BERV=0)`
-* Stage1/2 with **explicit** sim masters from the returned `cals` dict
-  (tracepos / traceprof / fiberflat / packaged WAVE) — not KOA selectors alone
-* Packaged `*.ccfopt.mask.fits` mask (see `ccfopt_mask_from_sim.ipynb`)
+- 11,956 lines from 833 to 4405 nm: U I (9159), U II (1154), unidentified (1243, likely uranium), Ar (338) and Ne (62).
+- Columns: wavenumber (cm⁻¹), wavelength (nm), relative photon flux, species, upper and lower levels, and a note (`bl` for lines blended at the FTS resolution).
 
-From the repository root (needs ZEMAX HDF cache + KOA Stage-0 masters):
-
-```bash
-export KOA_CALIBRATION_CACHE=/path/to/KOA_CALIBRATION_CACHE
-
-# 1) Regenerate the ccfopt mask (E2E notebook), then:
-# 2) Multi-fiber WAVE (rate-map ZP + L2 poly + 2× CCF-order refine):
-python hispecdrp/data/wavesol/bake_pipeline_example_wavesol.py \
-  --fibers 1 2 3 --reuse-existing
-```
-
-After updating the packaged FITS, refresh any KOA-cached `*lfc_wavesol*` copy
-(or delete it) so Stage1 does not keep a stale WAVE file.
-
-## E2E / notebook usage
-
-`create_ramp_from_spectrum` registers the packaged WAVE (`meta.note =
-sim_hdf_wavesol.line_zp`). The notebook injects the returned Stage-1 cals into
-Stage1/2 so fiberflat / WAVE match the bake. Pair with the packaged
-`*.ccfopt.mask.fits` mask (`packaged_default_line_mask_path()`).
-
-Order-dependent CCF systematics are already folded into
-`HB.sim_hdf_wavesol.line_zp.fits` — do **not** re-apply CCF→WAVE refine at
-science / notebook runtime.
-
-**Reproducibility:** Keep `seed=0`, inject the `cals` from
-`create_ramp_from_spectrum`, and use the packaged ccfopt mask. Fiber-2
-aggregate RV then recovers ≈0 (formal uncertainty ≈0.3 m/s). Changing `seed`,
-skipping cal injection (different fiberflat), or editing the mask without a
-WAVE re-bake breaks the transfer — re-run the loop above.
+Read with `_read_linelist` in `hispecdrp/primitives/line_fitting/fit_hcl_lines_primitive.py`. Used by `FitHCLLinesPrimitive` and the simulated HCL frames in `hispecdrp/simulations/simulate_cals.py`.
