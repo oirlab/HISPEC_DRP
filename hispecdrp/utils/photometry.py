@@ -4,7 +4,7 @@
 Notes
 -----
 - **2MASS filter curves** prefer bundled Cohen/IPAC RSR files under
-  ``hispecdrp/data/filters/``; SVO (``SVO_FILTER_URL``) is only tried if those are missing.
+  ``hispecdrp/data/filters/``; SVO (``_SVO_FILTER_URL``) is only tried if those are missing.
 - **2MASS magnitudes** are Vega in the catalog; template normalization uses AB, converted
   with the fixed offsets in :data:`TWOMASS_VEGA_TO_AB`.
 
@@ -14,21 +14,22 @@ References
 """
 from __future__ import annotations
 
+import importlib.resources
 import logging
 import os
 import urllib.request
 
+import astropy.units as u
 import numpy as np
+import scipy.constants
 
 logger = logging.getLogger(__name__)
 
 # SVO Filter Profile Service (https://svo2.cab.inta-csic.es/theory/fps3/)
-SVO_FILTER_URL = "https://svo2.cab.inta-csic.es/theory/fps3/getdata.php?format=ascii&id=2MASS/2MASS.{band}"
+_SVO_FILTER_URL = "https://svo2.cab.inta-csic.es/theory/fps3/getdata.php?format=ascii&id=2MASS/2MASS.{band}"
 
 # Bundled Cohen/IPAC 2MASS RSR curves (same source SVO cites); used offline first.
-_DEFAULT_FILTER_DATA_DIR = os.path.join(
-    os.path.dirname(__file__), "..", "data", "filters"
-)
+_FILTER_DATA_DIR = str(importlib.resources.files("hispecdrp") / "data" / "filters")
 
 __all__ = [
     "TWOMASS_VEGA_TO_AB",
@@ -42,7 +43,11 @@ __all__ = [
 
 # 2MASS catalog magnitudes are Vega; template normalization uses AB.
 # m_AB = m_Vega + offset (Blanton & Roweis 2007).
-TWOMASS_VEGA_TO_AB = {"J": 0.910, "H": 1.390, "K": 1.850, "KS": 1.850}
+TWOMASS_VEGA_TO_AB = {
+    "J": 0.910,
+    "H": 1.390,
+    "K": 1.850,
+}
 
 
 def normalize_2mass_band(band: str) -> str:
@@ -98,20 +103,20 @@ def resolve_twomass_mag_ab(
 
 
 def _load_2mass_filter_table(path: str) -> tuple[np.ndarray, np.ndarray]:
-    """Load a 2-column wavelength_Angstrom, transmission table from ``path``."""
+    """Loads a 2-column table of wavelength (Angstrom) and transmission from ``path`` and returns the wavelengths in microns and the transmission."""
     data = np.loadtxt(path, dtype=np.float64)
     if data.ndim != 2 or data.shape[1] < 2:
         raise ValueError(f"Unexpected 2MASS filter data shape in {path}")
-    return data[:, 0], data[:, 1]
+    return data[:, 0] / 1e4, data[:, 1]
 
 
 def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
     """
-    Return a 2MASS filter bandpass (wavelength Å, transmission).
+    Returns a 2MASS filter bandpass as wavelengths in microns and transmission.
 
     Prefers the bundled Cohen/IPAC RSR file under ``hispecdrp/data/filters/``.
     If that file is missing, falls back to downloading from the SVO Filter
-    Profile Service (:data:`SVO_FILTER_URL`).
+    Profile Service (``_SVO_FILTER_URL``).
 
     Parameters
     ----------
@@ -120,10 +125,10 @@ def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
 
     Returns
     -------
-    wavelength_angstrom : np.ndarray
-        Wavelength sample points in Angstrom.
+    wavelength : np.ndarray
+        The wavelength sample points in microns. The files and SVO give Angstroms, which are converted here.
     transmission : np.ndarray
-        Dimensionless transmission, same length as ``wavelength_angstrom``.
+        The dimensionless transmission, the same length as ``wavelength``.
 
     Raises
     ------
@@ -139,22 +144,22 @@ def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
       https://svo2.cab.inta-csic.es/theory/fps3/
     """
     band = normalize_2mass_band(band)
-    bundled = os.path.join(_DEFAULT_FILTER_DATA_DIR, f"2MASS.{band}.dat")
+    bundled = os.path.join(_FILTER_DATA_DIR, f"2MASS.{band}.dat")
     if os.path.isfile(bundled):
         return _load_2mass_filter_table(bundled)
 
-    url = SVO_FILTER_URL.format(band=band)
+    url = _SVO_FILTER_URL.format(band=band)
     with urllib.request.urlopen(url, timeout=30) as resp:
         data = np.loadtxt(resp, dtype=np.float64)
     if data.ndim != 2 or data.shape[1] < 2:
         raise ValueError(f"Unexpected SVO filter data shape for 2MASS.{band}")
-    return data[:, 0], data[:, 1]
+    return data[:, 0] / 1e4, data[:, 1]
 
 
 def _ab_mag_through_filter(
     wavelength_um: np.ndarray,
-    flux_erg_scm2_angstrom: np.ndarray,
-    filter_wl_angstrom: np.ndarray,
+    flux_erg_scm2_um: np.ndarray,
+    filter_wl_um: np.ndarray,
     filter_transmission: np.ndarray,
 ) -> float:
     """
@@ -162,7 +167,7 @@ def _ab_mag_through_filter(
 
     Converts :math:`F_\\lambda` to :math:`f_\\nu \\propto \\lambda^2 F_\\lambda`,
     applies the filter transmission via linear interpolation onto the spectrum grid,
-    and evaluates :math:`m_\\mathrm{AB} = -2.5\\log_{10}\\langle f_\\nu\\rangle - 48.60`
+    averages :math:`f_\\nu` over :math:`d\\nu/\\nu = d\\lambda/\\lambda`, and evaluates :math:`m_\\mathrm{AB} = -2.5\\log_{10}\\langle f_\\nu\\rangle - 48.60`
     (``f_nu`` in erg s\\ :sup:`−1` cm\\ :sup:`−2` Hz\\ :sup:`−1`).
 
     Parameters
@@ -171,10 +176,10 @@ def _ab_mag_through_filter(
         Spectrum wavelength in **micron** (vacuum if the spectrum came from
         :func:`~hispecdrp.utils.spectral_template_utils.load_btsettl_spectrum` with default
         air handling).
-    flux_erg_scm2_angstrom : np.ndarray
-        :math:`F_\\lambda` in erg s\\ :sup:`−1` cm\\ :sup:`−2` Å\\ :sup:`−1`.
-    filter_wl_angstrom : np.ndarray
-        Filter wavelength in Angstrom.
+    flux_erg_scm2_um : np.ndarray
+        :math:`F_\\lambda` in erg s\\ :sup:`−1` cm\\ :sup:`−2` µm\\ :sup:`−1`.
+    filter_wl_um : np.ndarray
+        Filter wavelength in microns.
     filter_transmission : np.ndarray
         Filter transmission in [0, 1].
 
@@ -193,19 +198,20 @@ def _ab_mag_through_filter(
     -----
     Private helper for :func:`scale_to_2mass_mag`.
     """
-    wl_A = np.asarray(wavelength_um, dtype=np.float64) * 1.0e4
-    flux = np.asarray(flux_erg_scm2_angstrom, dtype=np.float64)
-    trans = np.interp(wl_A, filter_wl_angstrom, filter_transmission)
+    wl_um = np.asarray(wavelength_um, dtype=np.float64)
+    flux = np.asarray(flux_erg_scm2_um, dtype=np.float64)
+    trans = np.interp(wl_um, filter_wl_um, filter_transmission)
     valid = trans > 1.0e-6
     if not np.any(valid):
         raise ValueError("Spectrum and filter wavelength ranges do not overlap")
-    wl = wl_A[valid]
+    wl = wl_um[valid]
     fl = flux[valid]
     tr = trans[valid]
-    c_angstrom_per_s = 2.99792458e18
-    f_nu = fl * (wl**2) / c_angstrom_per_s
-    num = np.trapezoid(f_nu * tr, wl)
-    den = np.trapezoid(tr, wl)
+    c_um_per_s = scipy.constants.c * 1e6  # m/s to um/s
+    f_nu = fl * (wl**2) / c_um_per_s
+    # Average f_nu over d(nu)/nu = d(lambda)/lambda, the AB definition for a photon-counting detector
+    num = np.trapezoid(f_nu * tr / wl, wl)
+    den = np.trapezoid(tr / wl, wl)
     if den <= 0:
         raise ValueError("Filter transmission integral is non-positive")
     f_nu_band = num / den
@@ -232,12 +238,11 @@ def scale_to_2mass_mag(wavelength, flux, mag_ab: float, filter_band: str):
     astropy.units.Quantity
         ``flux`` times the scale factor, in the units of ``flux``.
     """
-    import astropy.units as u
 
-    filter_wl_A, filter_trans = fetch_svo_2mass_filter(filter_band)
+    filter_wl_um, filter_trans = fetch_svo_2mass_filter(filter_band)
     wl_um = wavelength.to(u.micron).value
-    flux_val = flux.to(u.erg / u.cm**2 / u.s / u.Angstrom).value
-    m_current = _ab_mag_through_filter(wl_um, flux_val, filter_wl_A, filter_trans)
+    flux_val = flux.to(u.erg / u.cm**2 / u.s / u.micron).value
+    m_current = _ab_mag_through_filter(wl_um, flux_val, filter_wl_um, filter_trans)
     scale = 10.0 ** (-0.4 * (mag_ab - m_current))
     logger.info(
         "Normalized spectrum to %s=%.2f (AB mag); scale=%.4e (was %.2f mag)",
