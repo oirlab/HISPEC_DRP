@@ -44,7 +44,7 @@ from ..primitives.blaze_correction.blaze_correction_primitive import lamp_spectr
 from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
 from ..primitives.line_fitting.fit_hcl_lines_primitive import LINELIST_DIR, _read_linelist
 from ..primitives.wavesol.gascell_utils import read_gascell_fts
-from .simulate_rate_map import SimulateRateMap
+from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 
 __all__ = [
     "add_noise_L0",
@@ -320,7 +320,7 @@ def make_zemax_wavesol(spectrograph: str, register : bool = True):
 
     Returns the path of the registered cal, or the model if register is False.
     """
-    wave = SimulateRateMap().get_wavelength_solution(spectrograph)
+    wave = get_zemax_wavelength_solution(spectrograph)
     model = datamodels.SimulatedWavesolModel(
         meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
     )
