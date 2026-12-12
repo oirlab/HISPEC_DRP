@@ -433,7 +433,7 @@ def resolve_testing_data_stage1_masters(
     if rel_paths is None:
         return
 
-    from ..utils.gdrive import download_gdrive_file
+    from ..utils.resources import download_gdrive_file
 
     cal_dir = e2e_support.calibration_dir(output_dir)
     for key in STAGE1_TRACE_KEYS:
