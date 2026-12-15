@@ -5,6 +5,7 @@ import logging
 from ..utils.spectral_utils import delta_wave_to_delta_vel
 from ..utils.array_utils import auto_deg_inter_order, solve_chebyshev2d_ols
 from ..line_fitting.fit_lines import LINE_DQ_FLAGS
+from ..utils.stats import get_noiseless_errors
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -249,6 +250,9 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
                 # The fit is in m*lambda, so the error on each point is m * sigma_lambda.
                 # Lines without a valid error get weight NaN and are left out of the fit.
                 err_wave = np.asarray(params_table['MU_ERR_WAVE'], dtype=float)[mask]
+                # Noiseless lines (zero errors) are weighted equally. The sigma clip is relative
+                # to the scatter, so the size of the error used in place of zero doesn't matter.
+                err_wave, _ = get_noiseless_errors(err_wave, 1.0, noiseless=input_model.meta.noiseless)
                 with np.errstate(divide='ignore', invalid='ignore'):
                     weights = 1 / (orders * err_wave)**2
             else:
@@ -434,7 +438,6 @@ def fit_wavesol_spline_1d(
     waves: np.ndarray,
     pixel_vec: np.ndarray,
     order_vec: np.ndarray,
-    *,
     weights: np.ndarray | None = None,
 ) -> dict:
     """Per-order cubic spline through fitted line ``(MU_PIX, WAVE)``."""
@@ -641,7 +644,7 @@ def _pix_err(wave_test, wave_ref):
     return (np.asarray(wave_test, float) - np.asarray(wave_ref, float)) / np.gradient(np.asarray(wave_ref, float), axis=1)
 
 
-def _debug_check_wavesol(*, fiber, pixels, orders, waves, weights, fit_result, wavesol_full,
+def _debug_check_wavesol(fiber, pixels, orders, waves, weights, fit_result, wavesol_full,
                          wave_input, order_vec, deg_intra_order, deg_inter_order):
     """Log a few checks of a 2D Chebyshev solution and return them as a dict.
 

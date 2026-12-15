@@ -6,6 +6,7 @@ from .barycenter_corr import calc_barycenter_corrections, calc_solar_barycenter_
 from astropy.table import Table
 
 from .barycenter_corr import get_barycorrpy_star_data
+from ..utils.stats import get_noiseless_errors
 
 import logging
 logger = logging.getLogger(__name__)
@@ -21,8 +22,8 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
     """
     Primitive to calculate the barycenter corrections for the input data.
 
-    When ``meta.force_berv_m_s`` is a finite value (simulations), that BERV is
-    written for every processed fiber and ``barycorrpy`` is skipped.
+    When ``meta.target_barycentric_velocity`` is already a finite value (simulations), that BERV
+    is written for every processed fiber and ``barycorrpy`` is skipped.
 
     Besides the per-fiber ``barycorr_fib*`` tables, the barycentric velocity of the first
     processed fiber is written to ``meta.target_barycentric_velocity`` (m/s), which
@@ -58,13 +59,12 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
         # Observatory
         telescope = input_model.meta.telescope
 
-        force_berv = getattr(input_model.meta, "force_berv_m_s", None)
-        try:
-            force_berv = float(force_berv) if force_berv is not None else None
-        except (TypeError, ValueError):
-            force_berv = None
-        if force_berv is not None and not np.isfinite(force_berv):
-            force_berv = None
+        # A barycentric velocity already in the metadata (set by the simulators) is used as is.
+        preset_berv = input_model.meta.target_barycentric_velocity
+        if preset_berv is not None and not np.isfinite(float(preset_berv)):
+            preset_berv = None
+        if preset_berv is not None:
+            preset_berv = float(preset_berv)
 
         # Solar RVs?
         if self.solar is None:
@@ -73,10 +73,10 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
         else:
             solar = bool(self.solar)
 
-        if force_berv is not None:
+        if preset_berv is not None:
             logger.info(
-                "Using forced BERV = %.6f m/s (meta.force_berv_m_s); skipping barycorrpy.",
-                force_berv,
+                "Using the BERV already in meta.target_barycentric_velocity = %.6f m/s; skipping barycorrpy.",
+                preset_berv,
             )
         elif solar:
             logger.info("Calculating SOLAR barycenter corrections...")
@@ -104,6 +104,9 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
             dq_mask = getattr(input_model, f'spec_dq_fib{fiber}', None)
 
             if spec_err is not None:
+                # Noiseless spectra weight every good pixel equally.
+                valid = None if dq_mask is None else (dq_mask & DO_NOT_USE) == 0
+                spec_err, _ = get_noiseless_errors(spec_err, 1.0, valid=valid, noiseless=input_model.meta.noiseless)
                 weights = np.zeros_like(spec_err, dtype=np.float64)
                 valid_err = np.isfinite(spec_err) & (spec_err > 0)
                 weights[valid_err] = 1.0 / spec_err[valid_err] ** 2
@@ -132,8 +135,8 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
                     continue
 
             # Calculate corrections
-            if force_berv is not None:
-                mbjd, vel_bc = mjd_mean, float(force_berv)
+            if preset_berv is not None:
+                mbjd, vel_bc = mjd_mean, preset_berv
             elif solar:
                 mbjds, vel_bcs = calc_solar_barycenter_corrections(
                     mjd_mean,

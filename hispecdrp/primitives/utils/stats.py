@@ -13,6 +13,7 @@ __all__ = [
     "biweight_location",
     "biweight_midvariance",
     "get_err_from_posterior",
+    "get_noiseless_errors",
     "mad",
     "robust_stats",
     "weighted_mean",
@@ -21,6 +22,71 @@ __all__ = [
 ]
 
 from .array_utils import all_sc
+
+
+def get_noiseless_errors(
+    err : np.ndarray,
+    value : float,
+    valid : np.ndarray | None = None,
+    noiseless : bool | None = None,
+) -> tuple[np.ndarray, bool]:
+    """
+    Returns the errors a primitive should use, and whether the input is noiseless.
+
+    Noiseless (infinite SNR) data, such as noiseless simulations, have every valid
+    error equal to zero. For those, this returns an array of the same shape filled
+    with ``value``, so that the primitive weights every pixel equally and its sigma
+    clipping uses a threshold of the size ``value``. The primitive should then set
+    its output errors to zero. For other data, the errors are returned unchanged.
+
+    Parameters
+    ----------
+    err : np.ndarray
+        The input errors.
+    value : float
+        The error to use in place of zero. Pick one of the size of the primitive's
+        real noise in the units of ``err``.
+    valid : np.ndarray or None, optional
+        A boolean mask of the same shape as ``err`` that is True for the pixels to
+        check, such as those with finite data and no ``DO_NOT_USE`` flag. Real data
+        can have zero errors on bad pixels, so leaving them out keeps this from
+        raising. Errors that are not finite are never checked. If None, every
+        finite error is checked. Default is None.
+    noiseless : bool or None, optional
+        Whether the data are known to be noiseless, usually ``meta.noiseless`` of the
+        input model. If True or False, the errors are not checked. If None, the
+        errors decide. Default is None.
+
+    Returns
+    -------
+    err_used : np.ndarray
+        The errors to use: ``err`` itself, or an array filled with ``value``.
+    noiseless : bool
+        True if every valid error is zero.
+
+    Raises
+    ------
+    ValueError
+        If some valid errors are zero and others are not.
+    """
+    err = np.asarray(err)
+    if noiseless is not None:
+        if noiseless:
+            return np.full(err.shape, value, dtype=err.dtype), True
+        return err, False
+    check = np.isfinite(err)
+    if valid is not None:
+        check &= np.asarray(valid, dtype=bool)
+    Nzero = np.count_nonzero(check & (err == 0))
+    if Nzero == 0:
+        return err, False
+    Ncheck = np.count_nonzero(check)
+    if Nzero != Ncheck:
+        raise ValueError(
+            f"{Nzero} of {Ncheck} valid errors are zero. "
+            "The errors must be all zero (noiseless data) or none zero."
+        )
+    return np.full(err.shape, value, dtype=err.dtype), True
 
 def robust_stats(
     x: np.ndarray,

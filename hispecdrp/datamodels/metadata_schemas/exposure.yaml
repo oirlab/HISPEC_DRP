@@ -48,6 +48,12 @@ properties:
     include_ancestors: true
     source: ICS
 
+  noiseless:
+    title: "Noiseless (infinite SNR) data? None if unknown, then primitives check the errors"
+    fits_keyword: NOISELES
+    type: boolean
+    source: DRP
+
   clock_rate:
     title: "Clock rate of the readout of the detector"
     fits_keyword: CLOCKRAT

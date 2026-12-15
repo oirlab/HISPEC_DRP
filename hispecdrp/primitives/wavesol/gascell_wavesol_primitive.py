@@ -11,6 +11,8 @@ from .fit_gascell import (
 )
 from .gascell_utils import read_gascell_fts
 from ..utils.array_utils import auto_deg_inter_order
+from ..utils.stats import get_noiseless_errors
+from ...datamodels.dqflags import DQ_FLAGS
 from .wavesol_cheb2d_primitive import DEFAULT_DEG_INTRA_ORDER, _build_wavesol_poly2d_structured, wavesol_norm_bounds
 import numpy as np
 
@@ -37,8 +39,6 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
     ----------
     input : str or L2Model
         Input gas cell spectrum with an initial wavelength solution (``wave_fib#``), e.g. from :class:`SetInitialWLSPrimitive`.
-    initial_wavesol : str
-        Wavelength solution the fit starts from. 'input' uses the input model's ``wave_fib#``. 'simulated' uses the simulated (pyechelle HDF) wavelength solution for the input model's spectrograph and each fiber, from :meth:`~hispecdrp.simulations.SimulateRateMap.get_wavelength_solution`, and ignores ``wave_fib#``. Default is 'input'.
     wave_deg_intra_order : int or 'auto'
         Degree of the polynomial within an order. ``'auto'`` uses :data:`~hispecdrp.primitives.wavesol.wavesol_cheb2d_primitive.DEFAULT_DEG_INTRA_ORDER`, as for the LFC. Default is 'auto'.
     wave_deg_inter_order : int or 'auto'
@@ -75,7 +75,6 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'initial_wavesol' : 'input',
         'wave_deg_intra_order' : 'auto',
         'wave_deg_inter_order' : 'auto',
         'continuum_deg_intra_order' : 2,
@@ -97,9 +96,6 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
     }
 
     def _perform(self):
-
-        if self.initial_wavesol not in ('input', 'simulated'):
-            raise ValueError(f"initial_wavesol must be 'input' or 'simulated'; got {self.initial_wavesol!r}.")
 
         # Open the input model
         input_model = datamodels.open(self.dataset)
@@ -136,17 +132,6 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
             fts_resolution = float(self.fts_resolution)
         logger.info(f"FTS resolution removed from the LSF: {fts_resolution:g} cm-1.")
 
-        # Simulated wavelength solution for every fiber, read once
-        if self.initial_wavesol == 'simulated':
-            from ...simulations.simulate_rate_map import SimulateRateMap
-            from ...simulations.simulate_up_the_ramp import (
-                stack_wavelength_solution_rows,
-            )
-
-            spectrograph = input_model.meta.spectrograph
-            sim_wavesol = SimulateRateMap().get_wavelength_solution(spectrograph=spectrograph)
-            logger.info(f"Starting from the simulated {spectrograph} wavelength solution.")
-
         fit_results = []
 
         # Get the output model type
@@ -160,10 +145,16 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
             spec_err = getattr(input_model, f'spec_err_fib{fiber}')
             spec_dq = getattr(input_model, f'spec_dq_fib{fiber}')
             nx = spec.shape[1]
-            if self.initial_wavesol == 'simulated':
-                wave0 = stack_wavelength_solution_rows(sim_wavesol[fiber], order_vec, n_pix=nx)
-            else:
-                wave0 = getattr(input_model, f'wave_fib{fiber}')
+            wave0 = getattr(input_model, f'wave_fib{fiber}')
+
+            # Noiseless spectra are weighted equally, with an error of 1e-3 of the median flux
+            # (SNR 1000), and the fit gets a zero covariance below.
+            valid = np.isfinite(spec) & ((spec_dq & DQ_FLAGS['DO_NOT_USE']) == 0)
+            noiseless = False
+            if np.any(valid):
+                spec_err, noiseless = get_noiseless_errors(
+                    spec_err, 1e-3 * np.median(np.abs(spec[valid])), valid=valid, noiseless=input_model.meta.noiseless
+                )
 
             # Only fit pixels inside the FTS wavelength range
             in_ref = (wave0 >= lam_ref[0]) & (wave0 <= lam_ref[-1])
@@ -200,6 +191,8 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
                 cmat, amat, cov, chi2_red, info = fit_wavelength_solution(ctx, c0, max_nfev=self.max_iters, ftol=self.ftol)
                 model = evaluate_forward_model(cmat, amat, ctx)
             ctx['pool'].shutdown()
+            if noiseless and cov is not None:
+                cov = np.zeros_like(cov)
             logger.info(f"Fiber {fiber}: {info['nfev']} evaluations, converged={info['converged']} ({info['message']}), chi2_red={chi2_red:.3f}.")
             if amat is None:
                 continuum_model = 'none'

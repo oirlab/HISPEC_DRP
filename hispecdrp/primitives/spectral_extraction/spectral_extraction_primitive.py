@@ -8,6 +8,8 @@ from .extract_box import extract_spectrum_box
 from .extract_optimal import extract_spectrum_optimal
 from .extract_cross_talk import extract_spectra_cross_talk
 from ...calibrations import TracePosSelector, TraceProfSelector
+from ...datamodels.dqflags import DQ_FLAGS
+from ..utils.stats import get_noiseless_errors
 
 import matplotlib.pyplot as plt
 
@@ -116,6 +118,14 @@ class SpectralExtractionPrimitive(BasePrimitive):
             )
         else:
             raise ValueError(f"Unknown extraction method: {self.method}")
+
+        # If the metadata doesn't say whether the input is noiseless, the errors decide.
+        pext_name = input_model.primary_extension_name
+        input_err = getattr(input_model, pext_name + '_err', None)
+        if output_model.meta.noiseless is None and input_err is not None:
+            valid = np.isfinite(getattr(input_model, pext_name)) & ((input_model.dq & DQ_FLAGS['DO_NOT_USE']) == 0)
+            _, noiseless = get_noiseless_errors(input_err, 1.0, valid=valid)
+            output_model.meta.noiseless = noiseless
 
         if self.reverse_spectral_axis:
             for fiber in do_fibers:

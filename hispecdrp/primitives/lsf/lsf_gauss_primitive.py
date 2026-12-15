@@ -4,6 +4,7 @@ import logging
 
 import numpy as np
 from ..utils.array_utils import auto_deg_inter_order, solve_chebyshev2d_ols
+from ..utils.stats import get_noiseless_errors
 from ..wavesol.wavesol_cheb2d_primitive import wavesol_norm_bounds
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ class CalculateGaussianLSFPrimitive(BasePrimitive):
             fwhms = fwhms[mask].copy()
             if self.opt_weights:
                 fwhm_errs = fwhm_errs[mask].copy()
+                # Noiseless lines (zero errors) are weighted equally.
+                fwhm_errs, _ = get_noiseless_errors(np.asarray(fwhm_errs, dtype=float), 1.0, noiseless=input_model.meta.noiseless)
                 weights = 1 / fwhm_errs**2
             else:
                 weights = None

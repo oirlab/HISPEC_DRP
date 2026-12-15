@@ -135,8 +135,9 @@ class FitHCLLinesPrimitive(BasePrimitive):
                     neighbor_flux_frac=self.neighbor_flux_frac,
                     min_isolation_fwhm=self.min_isolation_fwhm,
                     max_shift_resid=self.max_shift_resid,
+                    noiseless=input_model.meta.noiseless,
                 )
-                offs = [r['MU_PIX'] - r['PRED_PIX'] for r in rows if r['LINE_DQ'] == 0]
+                offs =[r['MU_PIX'] - r['PRED_PIX'] for r in rows if r['LINE_DQ'] == 0]
                 n_good = len(offs)
                 for r in rows:
                     r.pop('PRED_PIX')
@@ -418,10 +419,13 @@ def _smooth_offset(x, y, deg=2, nsigma=3.0, n_iter=5):
     return lambda t: np.polyval(coeffs, np.asarray(t, dtype=float))
 
 
-def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux, *,
+def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
                      line_fwhm_pix, fwhm_bounds, mu_bounds, max_fit_window,
-                     neighbor_flux_frac, min_isolation_fwhm, max_shift_resid):
-    """Fit the isolated lines of one order. Returns one row dict per fitted line (no 'ORDER')."""
+                     neighbor_flux_frac, min_isolation_fwhm, max_shift_resid, noiseless=None):
+    """Fit the isolated lines of one order. Returns one row dict per fitted line (no 'ORDER').
+
+    ``noiseless`` is passed to :func:`fit_lines_gauss`: noiseless lines get zero errors.
+    """
     pred_all = _wave_to_pixel(lamp_wvl, wave, xarr)
     in_order = np.flatnonzero(np.isfinite(pred_all))
     if in_order.size == 0:
@@ -439,7 +443,7 @@ def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux, *
     half = np.minimum(d_nn - 1.5 * line_fwhm_pix, max_fit_window / 2)
     results = fit_lines_gauss(xarr, spec, spec_err, spec_dq, pred, fwhm_bounds=fwhm_bounds,
                               mu_bounds=mu_bounds, max_fit_window=max_fit_window,
-                              half_windows=half, absorption=False)
+                              half_windows=half, absorption=False, noiseless=noiseless)
     mu = np.array([r.mu for r in results])
     fwhm = np.array([r.fwhm for r in results])
 

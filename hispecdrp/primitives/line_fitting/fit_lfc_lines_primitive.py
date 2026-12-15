@@ -166,6 +166,7 @@ class FitLFCLinesPrimitive(BasePrimitive):
                     fwhm_bounds=self.fwhm_bounds,
                     mu_bounds=self.mu_bounds,
                     max_fit_window=self.max_fit_window,
+                    noiseless=input_model.meta.noiseless,
                 )
                 fit_results[fiber].append(_fit_results)
 
@@ -511,7 +512,7 @@ def _drop_duplicate_lfc_modes(params_table):
     return out
 
 
-def _unusable_lfc_line_fit_reason(fit, *, fwhm_bounds) -> str | None:
+def _unusable_lfc_line_fit_reason(fit, fwhm_bounds) -> str | None:
     """Return a skip reason for a collapsed / bound-hitting Gaussian, else None."""
     mu = fit.mu
     amp = fit.amplitude

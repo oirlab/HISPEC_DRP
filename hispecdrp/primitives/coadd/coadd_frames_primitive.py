@@ -5,7 +5,7 @@ from ... import datamodels
 import numpy as np
 from numba import njit, prange
 from ..utils.array_utils import bitwise_or_reduce_uint32
-from ..utils.stats import biweight_location, biweight_midvariance
+from ..utils.stats import biweight_location, biweight_midvariance, get_noiseless_errors
 import logging
 
 logger = logging.getLogger(__name__)
@@ -301,6 +301,11 @@ def _coadd_frames(
         dq_frames = input_frames['dq']
         mask &= dq_frames == 0
 
+    # Noiseless frames are weighted equally, and the coadd gets zero errors below.
+    noiseless = False
+    if err_cube is not None:
+        err_cube, noiseless = get_noiseless_errors(err_cube, 1.0, valid=mask)
+
     # Weights from error
     if 'err' in input_frames:
         error_frames = input_frames['err']
@@ -363,6 +368,9 @@ def _coadd_frames(
         dq_out=dq_out,
         mid_times_out=mid_times_out,
     )
+
+    if noiseless:
+        err_out[np.isfinite(err_out)] = 0.0
 
     return dict(
         data=data_out,

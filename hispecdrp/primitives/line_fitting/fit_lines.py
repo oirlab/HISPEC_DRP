@@ -5,6 +5,7 @@ import scipy.optimize
 from scipy.stats import median_abs_deviation
 from numba import njit
 from hispecdrp.primitives.utils.array_utils import polyval1d
+from hispecdrp.primitives.utils.stats import get_noiseless_errors
 
 
 import logging
@@ -31,6 +32,7 @@ def fit_lines_gauss(
     background_poly_deg : int = 0,
     absorption : bool = False,
     half_windows : np.ndarray | None = None,
+    noiseless : bool | None = None,
 ) -> list[GaussianLineFitResult]:
     """Fit each line in ``line_centers``. Always returns one result per input line, in input order
     (failed fits are NaN), so callers can index results by input position.
@@ -38,6 +40,9 @@ def fit_lines_gauss(
     half_windows : optional per-line fit half-widths in pixels. If given they are used instead of
         the spacing between ``line_centers`` (e.g. computed from a complete line list, including
         lines that are not being fit). Still clamped by ``min_fit_window`` / ``max_fit_window``.
+    noiseless : whether the spectrum is noiseless, usually ``meta.noiseless`` of its model. Noiseless
+        lines are fit with equal weights and get zero errors. If None, the errors in each line's
+        window decide (see :func:`fit_line_gauss`).
     """
 
     nx = len(y)
@@ -92,6 +97,7 @@ def fit_lines_gauss(
             mu_guess=line_centers[i],
             background_poly_deg=background_poly_deg,
             absorption=absorption,
+            noiseless=noiseless,
         )
 
         # Append dict result to output list
@@ -155,6 +161,7 @@ def fit_line_gauss(
     mu_bounds : tuple[float, float] | None = None,
     background_poly_deg : int = 0,
     absorption : bool = False,
+    noiseless : bool | None = None,
 ) -> GaussianLineFitResult:
     """
     Fit a Gaussian profile to an absorption or emission line plus polynomial background to data.
@@ -186,6 +193,10 @@ def fit_line_gauss(
         is required, so this must be >= 0 (degree 0 = flat continuum).
     absorption : bool
         Whether to fit an absorption line (True) or emission line (False).
+    noiseless : bool | None
+        Whether the data are noiseless (infinite SNR), usually ``meta.noiseless`` of the
+        spectrum's model. A noiseless line is fit with equal weights and all its errors
+        are zero. If None, it is noiseless when every usable error is zero.
 
     Returns
     -------
@@ -204,17 +215,24 @@ def fit_line_gauss(
     y = np.asarray(y)
     usable = np.isfinite(y)
     if y_err is not None:
-        y_err = np.asarray(y_err)
-        # Zero or nan errors carry no information. If any are present, ignore all
-        # errors and fit unweighted. All-zero errors are a silent "no errors" convention.
+        y_err = np.asarray(y_err, dtype=float)
+        # A noiseless line is weighted equally, with an error of 1e-3 of the peak (SNR 1000),
+        # and gets zero errors below.
+        valid = usable if dq is None else usable & (np.asarray(dq) == 0)
+        if np.any(valid):
+            y_err, noiseless = get_noiseless_errors(
+                y_err, 1e-3 * np.max(np.abs(y[valid])), valid=valid, noiseless=noiseless
+            )
+        # Nan or negative errors carry no information. If any are present, ignore all
+        # errors and fit unweighted.
         bad_err = ~np.isfinite(y_err) | (y_err <= 0)
         if np.any(bad_err):
-            if not np.all(y_err == 0):
-                logger.warning(
-                    f"{np.count_nonzero(bad_err)} of {bad_err.size} errors are zero or nan; "
-                    "ignoring all errors and fitting unweighted."
-                )
+            logger.warning(
+                f"{np.count_nonzero(bad_err)} of {bad_err.size} errors are zero or nan; "
+                "ignoring all errors and fitting unweighted."
+            )
             y_err = None
+    noiseless = bool(noiseless)
     if dq is None:
         dq = (~usable).astype(np.uint32)
     else:
@@ -352,6 +370,11 @@ def fit_line_gauss(
     ok = np.isfinite(var) & (var >= 0.0)
     if np.any(ok):
         errors[ok] = np.sqrt(var[ok])
+
+    # Noiseless data have zero errors
+    if noiseless:
+        errors[np.isfinite(errors)] = 0.0
+        cov = np.zeros_like(cov)
 
     # Scale amplitude and background back to original units. Emission subtracted
     # a floor then divided by norm; absorption only divided by norm. Restore the

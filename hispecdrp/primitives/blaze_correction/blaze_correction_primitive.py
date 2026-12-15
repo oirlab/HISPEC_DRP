@@ -9,6 +9,7 @@ from scipy.ndimage import median_filter, gaussian_filter
 from astropy.stats import mad_std
 
 from ...calibrations import FiberFlatSelector
+from ..utils.stats import get_noiseless_errors
 import logging
 
 logger = logging.getLogger(__name__)
@@ -173,16 +174,14 @@ class BlazeCorrectionPrimitive(BasePrimitive):
 
 def lamp_spectrum_shape(
     wave_um: np.ndarray,
-    *,
     temperature_k: float = 1000.0,
 ) -> np.ndarray:
     """
     Analytic lamp SED matching simulated fiberflats (energy density).
 
-    Uses the same blackbody construction as
-    :func:`~hispecdrp.simulations.simulate_up_the_ramp.create_dummy_fiberflat_rate_files`:
-    ``BlackBody`` radiance per Å, then ×1e4 to per-µm energy density. Only the
-    relative shape is used when dividing the fiberflat.
+    :func:`~hispecdrp.simulations.simulate_cals.make_fiberflat_L0` renders its fiberflats
+    with this shape. It is the ``BlackBody`` radiance per Å, then ×1e4 to per-µm energy
+    density. Only the relative shape is used when dividing the fiberflat.
     """
     import astropy.units as u
     from astropy.modeling.models import BlackBody
@@ -209,7 +208,6 @@ def divide_out_lamp_spectrum(
     wavelengths: np.ndarray,
     order_vec,
     do_orders,
-    *,
     temperature_k: float = 1000.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -327,6 +325,12 @@ def estimate_blaze_spline(
     px = np.arange(len(flat_flux), dtype=np.float64)
     flat_flux = np.asarray(flat_flux, dtype=np.float64)
     flat_err = np.asarray(flat_err, dtype=np.float64)
+
+    # A noiseless flat is fit unweighted. The error used in place of zero is 1e-3 of
+    # the median flux (SNR 1000), the scale the smoothing spline fallback expects.
+    valid = np.isfinite(flat_flux) & (flat_flux > 0) & (dq_flags == 0)
+    if np.any(valid):
+        flat_err, _ = get_noiseless_errors(flat_err, 1e-3 * np.median(flat_flux[valid]), valid=valid)
 
     mask = (
         np.isfinite(flat_flux)

@@ -1,7 +1,7 @@
 from ..base_primitive import BasePrimitive
 from ... import datamodels
 from ..utils.spectral_utils import delta_pix_to_delta_wave, delta_wave_to_delta_vel
-from ..utils.stats import robust_stats, weighted_quantile
+from ..utils.stats import get_noiseless_errors, robust_stats, weighted_quantile
 from ...calibrations import ReferenceEtalonSelector
 import logging
 
@@ -118,6 +118,8 @@ class CalculateEtalonDriftCorrectionPrimitive(BasePrimitive):
                 # Calculate per order drifts from distribution
                 drifts_pix = np.array([d['DRIFT_PIX'] for d in drift_results[fiber] if d['ORDER'] == order])
                 drift_err_pix = np.array([d['DRIFT_ERR_PIX'] for d in drift_results[fiber] if d['ORDER'] == order])
+                # Noiseless lines (zero errors) are weighted equally, and the order drift gets a zero error below.
+                drift_err_pix, noiseless = get_noiseless_errors(drift_err_pix, 1.0, noiseless=input_model.meta.noiseless)
                 w = 1 / drift_err_pix**2
                 good = np.isfinite(w) & (w > 0)
                 if np.count_nonzero(good) > 0:
@@ -125,6 +127,8 @@ class CalculateEtalonDriftCorrectionPrimitive(BasePrimitive):
                     w = w[good]
                     drift_pix_order, drift_order_err, drift_mask = robust_stats(drifts_pix, w=w)
                     drift_order_err /= np.sqrt(np.count_nonzero(good) - 1)
+                    if noiseless:
+                        drift_order_err = 0.0
                     pixels = np.array([d['PIXEL'] for d in drift_results[fiber] if d['ORDER'] == order])
                     
                     pix_eff = weighted_quantile(pixels[drift_mask], w=w[drift_mask])

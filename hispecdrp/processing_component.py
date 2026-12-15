@@ -407,28 +407,12 @@ class ProcessingComponent(_BasePrimitive):
         """
 
         if do_fibers is None:
-            do_fibers = [str(f + 1) for f in range(input_model.num_fibers)]
+            do_fibers = input_model.fibers
 
         if do_orders is None:
-            do_orders = input_model.make_order_vec()
+            do_orders = input_model.orders
 
         return do_fibers, do_orders
-
-    # def _iter_inputs(self, dataset=None):
-    #     """
-    #     Yields (key, item) pairs from self.dataset, normalized
-    #     to a single item, list, or dict depending on the input.
-    #     """
-    #     if dataset is None:
-    #         dataset = self.dataset
-    #     if isinstance(dataset, (DataModel, str)):
-    #         yield None, dataset
-    #     elif isinstance(dataset, dict):
-    #         yield from dataset.items()
-    #     elif isinstance(dataset, Sequence):
-    #         yield from enumerate(dataset)
-    #     else:
-    #         raise ValueError(f"Unsupported input type: {type(dataset)}")
 
     def _wrap_dataset(self, dataset=None):
         """

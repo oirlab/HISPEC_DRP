@@ -12,7 +12,7 @@ __all__ = [
 ]
 
 # JPL FTS transmission spectra of the HISPEC gas cells (session B0215, the "a" scan of each cell and the
-# no-cell scan), bundled in hispecdrp/data/templates
+# no-cell scan), bundled in hispecdrp/data/wavesol
 GASCELL_FTS_FILENAME = "B0215.HISPEC.gascells.JPL-FTS.h5"
 
 

@@ -1495,34 +1495,9 @@ class DataModel:
             raise ValueError(f"Order {order} is not in the order vector: {orders}")
         return int(hits[0])
 
-    # @property
-    # def traces(self):
-    #     """
-    #     Convenience property to return a dictionary of traces for each fiber in the model.
-    #     This is useful when the fiber is a dynamic variable and can be used in place of getattr(model, '<attr>_fib{fiber}').
-    #     By default, any attribute with '_fib' in its name is included.
-    #     This property may be removed in future versions unless it demonstrates significant utility.
-    #     This property should not be used in large for loops if the rest of the computation is trivial as it adds some overhead.
-
-    #     Examples:
-    #         >>> model.traces # -> {1 : {'wave' : ..., 'spec' : ..., 'spec_err' : ...}, 2 : {...}, ...}
-    #         >>> model.traces[1]['wave'] # Equivalent to model.wave_fib1
-
-    #     Returns:
-    #         dict: A dictionary where keys are fiber numbers and values are dictionaries of attributes without the '_fib#' suffix.
-    #     """
-    #     trace_data = {}
-    #     for attr in self.EXTENSIONS:
-    #         attrl = attr.lower()
-    #         if '_fib' in attrl:
-    #             try:
-    #                 kind, fiber = attrl.rsplit('_fib', 1)
-    #                 fiber = int(fiber)
-    #             except ValueError:
-    #                 continue
-    #             trace_data.setdefault(fiber, {})
-    #             trace_data[fiber][kind] = getattr(self, attr, None)
-    #     return trace_data
+    @property
+    def fibers(self) -> list[int]:
+        return list(range(1, self.config.num_fibers + 1))
 
     def load_calibration_from_role(
         self,

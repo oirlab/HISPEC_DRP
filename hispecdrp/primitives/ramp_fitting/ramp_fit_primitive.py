@@ -61,7 +61,6 @@ def clip_noise_driven_poisson_variance(
     rate,
     rate_var_poisson,
     rate_var_rnoise,
-    *,
     mode: str = _POISSON_VARIANCE_MODE_DEFAULT,
     n_sigma: float = _POISSON_DETECT_NSIGMA,
     smooth_sigma: float = _POISSON_SMOOTH_SIGMA,
@@ -166,7 +165,6 @@ def sanitize_ramp_fit_rate_err(
     rate,
     rate_err,
     dq,
-    *,
     rate_var_rnoise=None,
     do_not_use: int = _DO_NOT_USE,
 ):
@@ -225,7 +223,7 @@ def sanitize_ramp_fit_rate_err(
     return rate_err_out, dq_out, n_filled, n_flagged
 
 
-def flag_nonfinite_rate_pixels(rate, rate_err, dq, *, do_not_use: int = _DO_NOT_USE):
+def flag_nonfinite_rate_pixels(rate, rate_err, dq, do_not_use: int = _DO_NOT_USE):
     """
     Backward-compatible wrapper around :func:`sanitize_ramp_fit_rate_err`.
 
@@ -318,6 +316,11 @@ class FitRampPrimitive(BasePrimitive):
 
     Notes
     -----
+    If ``meta.noiseless`` of the input ramp is True, as the simulators set it for a
+    ramp without noise, the output ``rate_err``, ``rate_var_poisson`` and
+    ``rate_var_rnoise`` are all set to zero. The later primitives then weight every
+    pixel equally and also write zero errors.
+
     Roman calibration pipeline reference for ramp fitting algorithms:
     https://github.com/spacetelescope/romancal
 
@@ -500,6 +503,12 @@ class FitRampPrimitive(BasePrimitive):
                 n_filled,
                 n_flagged,
             )
+
+        if input_model.meta.noiseless:
+            logger.info("Ramp fit: meta.noiseless is True, so the rate errors and variances are set to zero.")
+            output_model.rate_err = np.zeros_like(output_model.rate_err)
+            output_model.rate_var_poisson = np.zeros_like(output_model.rate_var_poisson)
+            output_model.rate_var_rnoise = np.zeros_like(output_model.rate_var_rnoise)
 
         return dict(output=output_model, method=self.method, mcds_num_coadd=_mcds_num_coadd)
     

@@ -556,7 +556,6 @@ class BasePrimitive(ProcessingComponent):
         if isinstance(cal_value, CalibrationSelector):
 
             selector = cal_value
-            input_model = datamodels.open(input, meta_only=True)
 
             with HISPECCalibrationStore(
                 instrument_name=input_model.meta.instrument_name,
