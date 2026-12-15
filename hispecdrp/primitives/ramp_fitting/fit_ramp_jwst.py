@@ -358,9 +358,6 @@ def _fit_ramps_worker(args : tuple) -> tuple:
     mid_times_np[block_start:block_end, :] = start_times_np[block_start:block_end, :] +\
                                              get_mid_delta_times(times, dq_raw_np[:, block_start:block_end, :]) / SECONDS_PER_DAY
 
-    _dq_raw = dq_raw_np[:, block_start:block_end, :] - (dq_raw_np[:, block_start:block_end, :] & DO_NOT_USE_FLAG_uint8)
-    dq_image_np[block_start:block_end, :] |= np.bitwise_or.reduce(_dq_raw)
-
     return (block_start, block_end)
 
 def _jump_detection_worker(args : tuple) -> tuple:

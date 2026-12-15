@@ -1,7 +1,7 @@
 from numba import njit, prange
 import numpy as np
 from ...datamodels.dqflags import DQ_FLAGS
-from .utils import get_mid_delta_times_ramp, get_ramp_chunks, bitwise_or_reduce, seconds_to_mjd_offset
+from .utils import get_mid_delta_times_ramp, get_ramp_chunks, seconds_to_mjd_offset
 from ...utils.parallelization_utils import numba_thread_scope
 
 SATURATED_FLAG = DQ_FLAGS["SATURATED"]
@@ -156,8 +156,6 @@ def _fit_ramps_slope_pedestal(
 
             # if all reads are flagged as bad, set output DQ of rate to DO_NOT_USE
             # _if_all_reads_bad = np.all(dq[:,i, j] & DO_NOT_USE_FLAG_uint8 == DO_NOT_USE_FLAG_uint8)
-            _dq_raw = dq_raw[:, i, j] - (dq_raw[:, i, j] & DO_NOT_USE_FLAG_uint8)
-            new_dq[i, j] = new_dq[i, j] | bitwise_or_reduce(_dq_raw) #+ _if_all_reads_bad
             if slope_err[i, j] < 0 or var_rnoise[i, j] < 0 or var_poisson[i, j] < 0:
                 new_dq[i, j] = new_dq[i, j] | DO_NOT_USE_FLAG
             new_dq[i, j] |= dq[i, j] # propagate image DQ flags
@@ -377,8 +375,6 @@ def _fit_ramps_mcds(
 
             # if all reads are flagged as bad, set output DQ of rate to DO_NOT_USE
             # _if_all_reads_bad = np.all(dq[:,i, j] & DO_NOT_USE_FLAG_uint8 == DO_NOT_USE_FLAG_uint8)
-            _dq_raw = dq_raw[:,i, j] - (dq_raw[:,i, j] & DO_NOT_USE_FLAG_uint8)
-            new_dq[i, j] = new_dq[i, j] | bitwise_or_reduce(_dq_raw) #+ _if_all_reads_bad
             if slope_err[i,j] < 0 or var_rnoise[i,j] < 0 or var_poisson[i,j] < 0:
                 new_dq[i, j] = new_dq[i, j] | DO_NOT_USE_FLAG
             new_dq[i,j] |= dq[i,j] # propagate image DQ flags
