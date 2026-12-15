@@ -48,6 +48,15 @@ properties:
     include_ancestors: true
     source: ICS
 
+  n_reads:
+    title: "Number of reads in the exposure"
+    fits_keyword: NREADS
+    type: number
+    default: 1
+    merge_rule: sum
+    include_ancestors: true
+    source: ICS
+
   noiseless:
     title: "Noiseless (infinite SNR) data? None if unknown, then primitives check the errors"
     fits_keyword: NOISELES
