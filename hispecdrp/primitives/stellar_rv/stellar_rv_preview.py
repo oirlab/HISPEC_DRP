@@ -16,7 +16,6 @@ from plotly.subplots import make_subplots
 from ...utils.plotly_utils import show_figure
 from ..line_fitting.fit_lines import _gauss_emission_model, fit_line_gauss
 from ..utils.ccf.ccf_bisector import calc_bisector_inverse_slope
-from ..utils.ccf.line_masks import _get_meta_velocity
 from ..utils.spectral_utils import doppler_shift_wave, get_fiber_spectrum
 
 logger = logging.getLogger(__name__)
@@ -95,8 +94,8 @@ def create_stellar_rv_preview(primitive) -> None:
 
     # The spectrum panel is in the star's rest frame: the observed wavelengths are divided by the
     # Doppler factor of the systemic RV and the barycentric velocity. The systemic RV in m/s is the
-    # one filter_lines uses: the primitive's rvsys (km/s), else the target's Gaia RV, else 0.
-    rvsys = _get_meta_velocity(model, "target_gaia_rvsys") if primitive.rvsys is None else 1000.0 * primitive.rvsys
+    # one filter_lines uses.
+    rvsys = primitive.get_rvsys(model)
     rest_factor = doppler_shift_wave(1.0, rvsys, vel_bc)
 
     # Left: the RV panel over two rows, then the spectrum. Right: the CCF, its residuals, then the bisector.

@@ -90,9 +90,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         **Default:** ``None``. The line mask for ``line_mask``: the path of a ``.mask.fits`` file
         or a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask`. A mask made from a custom
         line list in memory is ``LineMask(centers, weights)``. ``None`` uses the intrinsic PHOENIX
-        mask for the target's Gaia Teff and logg, from :meth:`get_target_line_mask`. For an
-        optimized mask, each order uses the mask rows of that order and fiber, moved by their
-        wavelength bias.
+        mask for the target's Gaia Teff and logg, from :meth:`get_target_line_mask`.
     mask_line_width : str or float
         **Default:** ``"delta"``. **Mask algorithm only:** the width given to every mask line.
         ``"delta"`` (or ``0``) makes each line a delta
@@ -413,9 +411,9 @@ class StellarRVCCFPrimitive(BasePrimitive):
         if not split_orders:
             return line_mask
 
-        # filter_lines takes every velocity in m/s; the primitive's parameters are in km/s.
-        vsini =None if self.vsini is None else 1000.0 * self.vsini
-        rvsys = None if self.rvsys is None else 1000.0 * self.rvsys
+        # filter_lines takes every velocity in m/s
+        vsini = self.get_vsini(model)
+        rvsys = self.get_rvsys(model)
 
         # Line width
         line_width = self.get_line_width()
@@ -467,6 +465,36 @@ class StellarRVCCFPrimitive(BasePrimitive):
         if chunk_mode not in ("lbl", "order"):
             raise ValueError(f"chunk_mode must be 'lbl', 'order' or None, got {self.chunk_mode!r}.")
         return chunk_mode
+
+
+    def get_vsini(self, model) -> float:
+        """
+        Returns the projected rotation velocity of the star in m/s.
+
+        It is ``vsini`` (km/s) when that is set. Otherwise it is the Gaia ``vbroad`` of the target,
+        ``model.meta.target_gaia_vbroad`` (km/s), or 0 when that isn't set.
+        """
+        if self.vsini is not None:
+            return 1000.0 * self.vsini
+        vbroad_gaia = getattr(model.meta, "target_gaia_vbroad", None)
+        if vbroad_gaia is not None and np.isfinite(vbroad_gaia):
+            return 1000.0 * vbroad_gaia
+        return 0.0
+
+
+    def get_rvsys(self, model) -> float:
+        """
+        Returns the systemic RV of the star in m/s.
+
+        It is ``rvsys`` (km/s) when that is set. Otherwise it is the Gaia RV of the target,
+        ``model.meta.target_gaia_rvsys`` (km/s), or 0 when that isn't set.
+        """
+        if self.rvsys is not None:
+            return 1000.0 * self.rvsys
+        rv_gaia = getattr(model.meta, "target_gaia_rvsys", None)
+        if rv_gaia is not None and np.isfinite(rv_gaia):
+            return 1000.0 * rv_gaia
+        return 0.0
 
 
     def get_initial_velocity(self, model) -> float:
