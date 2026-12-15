@@ -570,7 +570,7 @@ def drop_order_edge_lines(
     A line is kept only if its full width, shifted to the lowest and to the highest velocity of the
     grid, lies within ``[w_good_min, w_good_max]``. A line that runs off the order somewhere on the
     grid would add to the CCF at some velocities and not at others, which puts a step in the CCF.
-    This holds for every ``chunk_width_vel``.
+    This holds for every ``chunk_mode``.
 
     Parameters
     ----------
@@ -937,7 +937,7 @@ def correct_line_mask_rvbias(line_mask: LineMask, rvccf, fiber: int, max_rv_bias
 
     ``rvccf`` is the line-by-line RVCCF table of
     :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`, run with
-    ``line_mask`` and ``chunk_width_vel="LBL"`` on ``fiber`` of a spectrum simulated with
+    ``line_mask`` and ``chunk_mode="lbl"`` on ``fiber`` of a spectrum simulated with
     ``vel_star=0`` and ``vel_bc=0``, so each row's RV is the bias of one line in one order. Each row
     is matched to the mask line the CCF put at its wavelength, among the lines of its order: the line
     center for a mask that isn't optimized, or the center plus the wavelength bias of the row of that
@@ -1238,7 +1238,7 @@ def _measure_line_rvs(
         mask_max_asymmetry=mask_max_asymmetry,
         ccf_input_velocity=0.0,
         do_fibers=["1"],
-        chunk_width_vel="LBL",
+        chunk_mode="lbl",
         vel_bc=0.0,
         save_result=False,
         save_preview=False,

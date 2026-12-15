@@ -143,18 +143,16 @@ class StellarRVCCFPrimitive(BasePrimitive):
         window. The range doesn't depend on the exposure, so every exposure of a star uses the same
         lines. ``None`` uses the target's Gaia RV, ``meta.target_gaia_rvsys``, or 0 when that isn't
         set.
-    chunk_width_vel : str or float
-        **Default:** ``"lbl"``. How each order is cut into **chunks** that each give one RV. The
+    chunk_mode : str or None
+        **Default:** ``"order"``. How each order is cut into **chunks** that each give one RV. The
         strings are case-insensitive.
-        ``"lbl"`` or None (line by line) gives every mask line its own chunk: the line's Voronoi cell in
+        ``"order"`` or None makes each echelle order one chunk.
+        ``"lbl"`` (line by line) gives every mask line its own chunk: the line's Voronoi cell in
         observed λ (halfway to the neighboring lines, at ``ccf_input_velocity``), cut down to the
         band the line covers over the CCF grid, its predicted λ plus or minus ``vel_half_window``; see
         :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_line_mask_chunk_wavelength_intervals_line_by_line`.
         It needs a center velocity (``ccf_input_velocity`` or the Gaia RV) and the ``line_mask``
-        algorithm; the ``template`` algorithm uses ``"order"`` in its place. ``"order"`` makes
-        each echelle order one chunk. A positive number is the largest chunk width in km/s: each order is
-        cut into the fewest equal-wavelength chunks no wider than this
-        (:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.get_order_chunk_count`).
+        algorithm; the ``template`` algorithm uses ``"order"`` in its place.
     rv_outlier_sigma : float or None
         **Default:** ``None``. Multiplier for error-aware chunk rejection before the
         weighted mean of :meth:`combine_chunk_rvs`: keep chunks with
@@ -226,7 +224,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "vsini": 0.0,  # km/s; None -> meta.target_gaia_vbroad (0 if unset)
         "rvsys": None,  # km/s; None -> meta.target_gaia_rvsys (0 if unset)
         # --- Shared chunking & chunk RV aggregation (both algorithms) ---
-        "chunk_width_vel": "lbl",  # "lbl" or None (one chunk per line), "order", or a width in km/s
+        "chunk_mode": "order",  # "order" or None (one chunk per order), or "lbl" (one chunk per line)
         "rv_outlier_sigma": None, # None -> no outlier rejection
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
         "vel_step": 50.0,  # m/s; step of the CCF velocity grid
@@ -452,26 +450,23 @@ class StellarRVCCFPrimitive(BasePrimitive):
         return 1000.0 * self.mask_line_width
 
 
-    def get_chunk_width_vel(self) -> float | str:
+    def get_chunk_mode(self) -> str:
         """
-        Returns how each order is cut into chunks: ``"lbl"``, ``"order"`` or the largest chunk width in km/s.
+        Returns how each order is cut into chunks: ``"lbl"`` or ``"order"``.
 
-        ``chunk_width_vel`` of None means ``"lbl"``, and the strings are case-insensitive.
+        ``chunk_mode`` of None means ``"order"``, and the strings are case-insensitive.
 
         Raises
         ------
         ValueError
-            If ``chunk_width_vel`` is not ``"lbl"``, ``"order"``, None or a positive number.
+            If ``chunk_mode`` is not ``"lbl"``, ``"order"`` or None.
         """
-        chunk_width_vel = self.chunk_width_vel
-        if chunk_width_vel is None:
-            return "lbl"
-        if isinstance(chunk_width_vel, str):
-            if chunk_width_vel.lower() in ("lbl", "order"):
-                return chunk_width_vel.lower()
-        elif chunk_width_vel > 0:
-            return chunk_width_vel
-        raise ValueError(f"chunk_width_vel must be 'lbl', 'order', None or a width > 0 in km/s, got {chunk_width_vel!r}.")
+        if self.chunk_mode is None:
+            return "order"
+        chunk_mode = self.chunk_mode.lower()
+        if chunk_mode not in ("lbl", "order"):
+            raise ValueError(f"chunk_mode must be 'lbl', 'order' or None, got {self.chunk_mode!r}.")
+        return chunk_mode
 
 
     def get_initial_velocity(self, model) -> float:
@@ -552,7 +547,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         vel_bc = self.get_barycentric_velocity(model)
 
         # Chunking and line width
-        chunk_width_vel = self.get_chunk_width_vel()
+        chunk_mode = self.get_chunk_mode()
         line_width = self.get_line_width()
 
         # Per-chunk RVs and CCFs
@@ -561,7 +556,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
             lines_by_order=lines_by_order,
             vel_grid=vel_grid,
             vel_bc=vel_bc,
-            chunk_width_vel=chunk_width_vel,
+            chunk_mode=chunk_mode,
             line_width=line_width,
             interp=self.mask_interp,
             min_good_pixels=self.ccf_min_good_pixels,

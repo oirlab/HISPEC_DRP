@@ -71,7 +71,7 @@ with quiet_pipeline_logging():
             mask=str(MASK_PATH),
             ccf_input_velocity=inj,
             #rv_outlier_sigma=5.0,
-            #chunk_width_vel="order",
+            #chunk_mode="order",
         )
         avg = getattr(out, f"rvccfavg_fib{FIBER}")
         rec = float(avg["RV"][0])
