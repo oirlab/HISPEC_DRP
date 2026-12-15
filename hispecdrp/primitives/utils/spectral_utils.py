@@ -1,5 +1,6 @@
 """
-Wavelength conversions: air ↔ vacuum, Doppler shifts, and wavelength / velocity / pixel deltas.
+Wavelength conversions: air ↔ vacuum, Doppler shifts, and wavelength / velocity / pixel deltas,
+and reading the orders of one fiber from an L2 spectrum.
 
 Template files (paths, BT-Settl loading, 2MASS scaling) live in
 :mod:`hispecdrp.utils.spectral_template_utils`.
@@ -31,6 +32,7 @@ __all__ = [
     "delta_vel_to_delta_wave",
     "delta_wave_to_delta_vel",
     "doppler_shift_wave",
+    "get_fiber_spectrum",
 ]
 
 
@@ -38,7 +40,7 @@ __all__ = [
 # Air ↔ vacuum
 # -----------------------------------------------------------------------------
 
-def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, *, air_density: float = 1.0) -> np.ndarray:
+def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, air_density: float = 1.0) -> np.ndarray:
     """
     Dry-air refractivity :math:`(n - 1)` in parts per million (ppm).
 
@@ -75,7 +77,7 @@ def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, *, air_density: float 
 
 
 def air_wavelength_nm_to_vacuum_nm(
-    air_wavelength_nm: np.ndarray | float, *, air_density: float = 1.0
+    air_wavelength_nm: np.ndarray | float, air_density: float = 1.0
 ) -> np.ndarray:
     """
     Convert **air** wavelength to **vacuum** wavelength (nanometers).
@@ -114,7 +116,6 @@ def air_wavelength_nm_to_vacuum_nm(
 
 def vacuum_wavelength_nm_to_air_nm(
     vacuum_wavelength_nm: np.ndarray | float,
-    *,
     air_density: float = 1.0,
     max_iter: int = 12,
     rtol: float = 1e-14,
@@ -233,18 +234,20 @@ def doppler_shift_wave(wave, vel_star : float = 0.0, vel_bc : float = 0.0):
     """
     Doppler-shift wavelengths by a stellar and a barycentric velocity.
 
-    Returns ``wave * (1 + vel_star / c) * (1 + vel_bc / c)``. This is the Doppler equation used to model data.
+    Returns ``wave * (1 + vel_star / c) / (1 + vel_bc / c)``, the observed wavelengths of rest-frame
+    wavelengths ``wave`` (Wright & Eastman 2014). To first order this is
+    ``wave * (1 + (vel_star - vel_bc) / c)``.
 
     Args:
         wave (np.ndarray | float | Quantity): Wavelength(s), any units (returned in the same units).
         vel_star (float): Stellar radial velocity in m/s.
-        vel_bc (float): Barycentric velocity in m/s.
+        vel_bc (float): Barycentric velocity (BERV) in m/s.
 
     Returns:
         Shifted wavelength(s), same type and units as ``wave``.
     """
     c = scipy.constants.c
-    return wave * (1 + vel_star / c) * (1 + vel_bc / c)
+    return wave * (1 + vel_star / c) / (1 + vel_bc / c)
 
 def delta_pix_to_delta_wave(
     delta_pix : float,
@@ -273,3 +276,58 @@ def delta_pix_to_delta_wave(
     disp = np.interp(x, np.arange(len(dispersion)), dispersion)
     dw = disp * delta_pix
     return dw
+
+
+# -----------------------------------------------------------------------------
+# L2 spectra
+# -----------------------------------------------------------------------------
+
+def get_fiber_spectrum(
+    model,
+    fiber : int | str,
+    orders : list[int],
+) -> dict[int, dict[str, np.ndarray]]:
+    """
+    Returns the wavelengths, flux, errors and data-quality flags of each order of one fiber of an L2 spectrum.
+
+    The errors are ``SPEC_ERR_FIB*``. When the model has none, they are the errors of the
+    uncalibrated spectrum, scaled by the same factor that turned the uncalibrated flux into the
+    calibrated flux. They are NaN where the uncalibrated flux is 0.
+
+    Parameters
+    ----------
+    model : L2Model
+        The L2 spectrum.
+    fiber : int or str
+        The fiber, 1, 2 or 3.
+    orders : list of int
+        The echelle orders to return.
+
+    Returns
+    -------
+    dict of int to dict of str to np.ndarray
+        For each order in ``orders``, a dict with the keys ``"wave"`` (µm), ``"spec"``, ``"err"``
+        and ``"dq"``, each an array of length ``Ncols``.
+    """
+    wave = getattr(model, f"WAVE_FIB{fiber}")
+    spec = getattr(model, f"SPEC_FIB{fiber}")
+    dq = getattr(model, f"SPEC_DQ_FIB{fiber}")
+    err = getattr(model, f"SPEC_ERR_FIB{fiber}", None)
+
+    # Without SPEC_ERR, divide the uncalibrated error by the blaze, which is uncal / spec
+    if err is None:
+        uncal = getattr(model, f"SPEC_UNCAL_FIB{fiber}")
+        uncal_err = getattr(model, f"SPEC_UNCAL_ERR_FIB{fiber}")
+        ratio = np.divide(uncal_err, uncal, out=np.full(spec.shape, np.nan), where=uncal != 0)
+        err = np.abs(spec * ratio)
+
+    spectrum = {}
+    for order in orders:
+        row = model.order_index(order)
+        spectrum[order] = {
+            "wave": wave[row],
+            "spec": spec[row],
+            "err": err[row],
+            "dq": dq[row],
+        }
+    return spectrum

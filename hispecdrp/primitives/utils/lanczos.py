@@ -1,10 +1,10 @@
 """
-Lanczos interpolation of sampled spectra, and Doppler painting of spectra with it.
+Lanczos interpolation of sampled spectra.
 
 The interpolation runs in pixel-index space on a sorted wavelength grid, so it handles mildly
 irregular spacing. An order of ``1`` is linear interpolation, and an order ``a >= 2`` uses the
 Lanczos-*a* windowed sinc, renormalized near the edges of the grid. The line-mask CCF in
-:mod:`~hispecdrp.primitives.utils.ccf.ccf_utils` and the Doppler paint below use the same kernel.
+:mod:`~hispecdrp.primitives.utils.ccf.ccf_utils` uses this kernel.
 """
 from __future__ import annotations
 
@@ -13,28 +13,18 @@ import math
 import numpy as np
 
 from ...utils.parallelization_utils import njit
-from .spectral_utils import doppler_shift_wave
 
 __all__ = [
     "MAX_LANCZOS_ORDER",
-    "doppler_paint_lagrange",
-    "doppler_paint_lanczos",
     "evaluate_lanczos_kernel",
     "get_fractional_pixel_index",
     "get_lanczos_weights",
     "interpolate_lanczos",
     "interpolate_lanczos_with_variance",
-    "prepare_template_for_doppler_paint",
-    "template_min_resolution_for_doppler_paint",
 ]
 
 # The largest Lanczos order *a*; the stencil spans up to ``2*a`` pixels.
 MAX_LANCZOS_ORDER = 8
-
-# Minimum R and per-pixel samples for Doppler paint (template densification).
-_DEFAULT_DOPPLER_PAINT_RESOLUTION_FLOOR = 3.0e5
-_DEFAULT_DOPPLER_PAINT_SAMPLES_PER_PIXEL = 8.0
-_DEFAULT_DOPPLER_PAINT_RESOLUTION_CEILING = 1.0e7
 
 
 @njit(cache=True, inline="always")
@@ -315,191 +305,3 @@ def get_lanczos_weights(
     for m in range(k):
         out_L[m] *= inv
     return i0, k
-
-
-def template_min_resolution_for_doppler_paint(
-    wave_obs_um: np.ndarray,
-    *,
-    samples_per_pixel: float = _DEFAULT_DOPPLER_PAINT_SAMPLES_PER_PIXEL,
-    resolution_floor: float = _DEFAULT_DOPPLER_PAINT_RESOLUTION_FLOOR,
-    resolution_ceiling: float = _DEFAULT_DOPPLER_PAINT_RESOLUTION_CEILING,
-) -> float:
-    """
-    Returns the minimum template resolving power ``R = λ / Δλ`` needed to Doppler paint onto ``wave_obs_um``.
-
-    The template needs at least ``samples_per_pixel`` rest-frame knots across one median
-    observed pixel of ``wave_obs_um``. BT-Settl in the BSPEC band is often already
-    ``R > 3e5`` but can still be undersampled for cm/s Doppler paint when only about one
-    native knot falls inside a BSPEC pixel (about 500 m/s wide).
-
-    Parameters
-    ----------
-    wave_obs_um
-        The observed wavelength grid (µm), typically one echelle order of the instrument
-        wavelength solution. It may increase or decrease with pixel index.
-    samples_per_pixel
-        The target number of template samples per observed pixel (default ``8``).
-    resolution_floor, resolution_ceiling
-        The bounds that the returned ``R`` is clamped to.
-
-    Returns
-    -------
-    float
-        The resolving power to pass to :func:`prepare_template_for_doppler_paint` or
-        ``simulate_rate_map._upsample_spectrum``.
-    """
-    w = np.asarray(wave_obs_um, dtype=np.float64).ravel()
-    if w.size < 2:
-        return float(resolution_floor)
-    dlam_pix = float(np.median(np.abs(np.diff(w))))
-    lam_mid = float(np.median(w))
-    if dlam_pix <= 0.0 or lam_mid <= 0.0 or not np.isfinite(dlam_pix):
-        return float(resolution_floor)
-    spp = float(samples_per_pixel)
-    if spp < 1.0:
-        spp = 1.0
-    dlam_target = dlam_pix / spp
-    r_req = lam_mid / dlam_target
-    return float(np.clip(r_req, float(resolution_floor), float(resolution_ceiling)))
-
-
-def prepare_template_for_doppler_paint(
-    wave_rest_um: np.ndarray,
-    flux_rest: np.ndarray,
-    wave_obs_um: np.ndarray,
-    *,
-    samples_per_pixel: float = _DEFAULT_DOPPLER_PAINT_SAMPLES_PER_PIXEL,
-    resolution_floor: float = _DEFAULT_DOPPLER_PAINT_RESOLUTION_FLOOR,
-    resolution_ceiling: float = _DEFAULT_DOPPLER_PAINT_RESOLUTION_CEILING,
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Densifies a rest-frame spectrum for :func:`doppler_paint_lanczos`.
-
-    It inserts PCHIP knots only where the local ``R`` falls below the value of
-    :func:`template_min_resolution_for_doppler_paint` for ``wave_obs_um``, and keeps the
-    native samples (see ``simulate_rate_map._upsample_spectrum``).
-
-    Returns
-    -------
-    wave_rest_um, flux_rest
-        Float64 arrays, with strictly ascending wavelength.
-    """
-    from astropy import units as u
-
-    from hispecdrp.simulations.simulate_rate_map import _upsample_spectrum
-
-    w_rest = np.asarray(wave_rest_um, dtype=np.float64).ravel()
-    f_rest = np.asarray(flux_rest, dtype=np.float64).ravel()
-    if w_rest.size != f_rest.size:
-        raise ValueError("wave_rest_um and flux_rest must have the same length")
-    r_req = template_min_resolution_for_doppler_paint(
-        wave_obs_um,
-        samples_per_pixel=samples_per_pixel,
-        resolution_floor=resolution_floor,
-        resolution_ceiling=resolution_ceiling,
-    )
-    wd, fd = _upsample_spectrum(
-        w_rest * u.um,
-        f_rest * u.dimensionless_unscaled,
-        desired_sampling_resolution=float(r_req),
-    )
-    return (
-        np.asarray(wd.value, dtype=np.float64).ravel(),
-        np.asarray(fd.value, dtype=np.float64).ravel(),
-    )
-
-
-def doppler_paint_lanczos(
-    wave_obs_um: np.ndarray,
-    wave_rest_um: np.ndarray,
-    flux_rest: np.ndarray,
-    rv_m_s: float,
-    *,
-    zb: float = 0.0,
-    order: int = 3,
-    prepare_for_obs_grid: np.ndarray | None = None,
-    prepare_samples_per_pixel: float = _DEFAULT_DOPPLER_PAINT_SAMPLES_PER_PIXEL,
-) -> np.ndarray:
-    """
-    Resamples a rest-frame spectrum onto an observed wavelength grid with Lanczos interpolation.
-
-    It uses the same kernel as the line-mask CCF (:func:`interpolate_lanczos`). At the
-    injected radial velocity ``rv_m_s`` and barycentric factor ``zb``,
-
-    .. math::
-
-        F_{\\rm obs}(\\lambda) = F_{\\rm rest}\\!\\left(
-            \\lambda\\,\\frac{1+z_b}{1+v/c}
-        \\right)
-
-    which is the inverse of the mask Doppler map
-    :math:`\\lambda_{\\rm obs}=\\lambda_{\\rm rest}(1+v/c)/(1+z_b)`.
-
-    Parameters
-    ----------
-    wave_obs_um
-        The observed wavelengths (µm).
-    wave_rest_um, flux_rest
-        The rest-frame knots (µm) and fluxes; ``wave_rest_um`` must be strictly ascending.
-    rv_m_s
-        The injected stellar RV (m/s).
-    zb
-        The barycentric redshift factor, with the same convention as the mask CCF.
-    order
-        The Lanczos order *a* (default ``3``); ``1`` selects linear interpolation. It is
-        clamped to ``[1, MAX_LANCZOS_ORDER]``.
-    prepare_for_obs_grid
-        When set to the target observed wavelength grid (µm), ``wave_rest_um`` and
-        ``flux_rest`` are first densified with :func:`prepare_template_for_doppler_paint`
-        so that the template has enough knots per BSPEC pixel for cm/s Doppler shifts.
-        Leave it out for sub-pixel sampling of an already-discretized L2 spectrum.
-    prepare_samples_per_pixel
-        The samples per pixel passed to :func:`prepare_template_for_doppler_paint` when
-        ``prepare_for_obs_grid`` is set (default ``8``).
-
-    Returns
-    -------
-    np.ndarray
-        The flux on ``wave_obs_um`` (float64).
-
-    See Also
-    --------
-    :func:`prepare_template_for_doppler_paint`
-        Instrument-linked template densification before paint.
-    :func:`~hispecdrp.primitives.utils.cubic_spline.doppler_paint_cubic_spline`
-        Alternate not-a-knot cubic paint (not the science/CCF-matching path).
-    """
-    w_obs = np.asarray(wave_obs_um, dtype=np.float64).ravel()
-    w_rest = np.asarray(wave_rest_um, dtype=np.float64).ravel()
-    f_rest = np.asarray(flux_rest, dtype=np.float64).ravel()
-    if prepare_for_obs_grid is not None:
-        w_rest, f_rest = prepare_template_for_doppler_paint(
-            w_rest,
-            f_rest,
-            np.asarray(prepare_for_obs_grid, dtype=np.float64).ravel(),
-            samples_per_pixel=float(prepare_samples_per_pixel),
-        )
-    if w_rest.size != f_rest.size:
-        raise ValueError("wave_rest_um and flux_rest must have the same length")
-    if w_rest.size < 1:
-        raise ValueError("need at least one rest-frame knot")
-    if w_rest.size >= 2 and not np.all(np.diff(w_rest) > 0.0):
-        raise ValueError("wave_rest_um must be strictly ascending")
-
-    pio = int(order)
-    if pio < 1:
-        pio = 1
-    elif pio > MAX_LANCZOS_ORDER:
-        pio = MAX_LANCZOS_ORDER
-
-    beta = (1.0 + float(zb)) / doppler_shift_wave(1.0, float(rv_m_s))
-    xq = w_obs * beta
-    n = int(w_rest.size)
-    out = np.empty(xq.size, dtype=np.float64)
-    for i in range(xq.size):
-        out[i] = interpolate_lanczos(float(xq[i]), w_rest, f_rest, n, pio)
-    return out
-
-
-# Backward-compatible alias (former Lagrange paint name).
-doppler_paint_lagrange = doppler_paint_lanczos
