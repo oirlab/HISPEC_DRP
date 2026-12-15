@@ -1,4 +1,6 @@
 from hispecdrp import datamodels
+from hispecdrp.datamodels.meta_data import _merge_fiber_state
+from hispecdrp.datamodels.utils import get_instrument_alias
 import numpy as np
 
 _DEFAULT_META = {
@@ -58,3 +60,16 @@ def test_model_save_and_open(tmp_path):
     assert isinstance(model2, type(model1))
     assert model2.meta.mjd_start == _DEFAULT_META['mjd_start'] == model1.meta.mjd_start
     assert model2.meta.spectrograph == _DEFAULT_META['spectrograph'] == model1.meta.spectrograph
+
+
+def test_merge_fiber_state_priority():
+    assert _merge_fiber_state([]) == "NONE"
+    assert _merge_fiber_state([None, None]) == "NONE"
+    assert _merge_fiber_state(["NONE", "BLOCKED"]) == "BLOCKED"
+    assert _merge_fiber_state(["BLOCKED", "SCIENCE", "NONE"]) == "SCIENCE"
+    assert _merge_fiber_state(["SKY", "SCIENCE"]) == "SKY"
+
+
+def test_get_instrument_alias():
+    assert get_instrument_alias("HISPEC", spectrograph="BSPEC") == "HB"
+    assert get_instrument_alias("HISPEC", spectrograph="rspec") == "HR"
