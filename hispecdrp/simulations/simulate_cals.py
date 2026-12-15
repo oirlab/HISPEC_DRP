@@ -49,6 +49,7 @@ from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 __all__ = [
     "add_noise_L0",
     "get_sim_cal",
+    "get_zemax_sim_cal_paths",
     "get_zemax_sim_cals",
     "make_dq_array_refchan",
     "make_fiberflat_L0",
@@ -649,18 +650,18 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
     return paths
 
 
-def get_zemax_sim_cals(spectrograph: str) -> dict[str, str]:
+def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationModel]:
     """
-    Returns the paths of the simulated calibrations that go with stars rendered with the Zemax
-    model's own wavelengths, and builds them the first time.
+    Builds the simulated calibrations that go with stars rendered with the Zemax model's own
+    wavelengths and returns them in memory.
 
     They are the stage 0 detector cals, made as `make_hispec_cals` makes them (``'dq'``,
     ``'nonlin'``, ``'saturation'``, ``'gain'``, ``'bias'``, ``'rn'``, ``'dark'`` and
     ``'detflat'``), the ``'zemax_wavesol'``, and the ``'tracepos'``, ``'traceprof'`` and
     ``'fiberflat'`` cals made from one fiberflat per fiber rendered with the Zemax wavelengths
-    (``wavesol=None``) and given the ``zemax_wavesol``. None of them is registered in a cal DB.
-    They are saved in ``zemax_sim_cals/<spectrograph>/`` of the HISPEC DRP cache, with a
-    ``cals.json`` listing them, and later calls read that list.
+    (``wavesol=None``) and given the ``zemax_wavesol``. None of them is saved or registered in a
+    cal DB. The fiberflat L0 frames they are made from are saved in a temporary directory that is
+    deleted afterward.
 
     Parameters
     ----------
@@ -670,20 +671,11 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, str]:
     Returns
     -------
     dict
-        The path of each calibration, keyed by the names above.
+        The calibration models, keyed by the names above.
     """
-    import json
-
-    from ..utils.cache import get_cache_dir
+    import tempfile
 
     spectrograph = spectrograph.upper()
-    cal_dir = os.path.join(get_cache_dir(), 'zemax_sim_cals', spectrograph)
-    manifest = os.path.join(cal_dir, 'cals.json')
-    if os.path.isfile(manifest):
-        with open(manifest) as f:
-            return json.load(f)
-
-    os.makedirs(cal_dir, exist_ok=True)
     cals = make_stage0_cals(
         shape=SHAPE,
         nonlin_coeffs=np.array([1.0, 0.0]),  # A straight line: the reads are linear.
@@ -692,14 +684,48 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, str]:
         register=False,
     )
     cals['zemax_wavesol'] = make_zemax_wavesol(spectrograph, register=False)
-    ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, cal_dir, wavesol=None) for fiber in FIBERS]
-    cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
-    del ff_models_L0
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, tmp_dir, wavesol=None) for fiber in FIBERS]
+        cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
+    return cals
 
+
+def get_zemax_sim_cal_paths(spectrograph: str, remake: bool = False) -> dict[str, str]:
+    """
+    Returns the file paths of the calibrations of `get_zemax_sim_cals`, and builds and saves them
+    the first time.
+
+    The files are ``<name>.fits`` in ``test_calibrations/<spectrograph>/`` of the HISPEC DRP cache
+    (``$HISPECDRP_CACHE``). If they are all there, they are reused; otherwise, or if remake is
+    True, the calibrations are built with `get_zemax_sim_cals` and saved there. Nothing is
+    registered in a cal DB.
+
+    Parameters
+    ----------
+    spectrograph : str
+        The spectrograph, 'BSPEC' or 'RSPEC'.
+    remake : bool
+        Whether to rebuild the calibrations even if their files are all there. Default is False.
+
+    Returns
+    -------
+    dict
+        The path of each calibration, keyed by the names of `get_zemax_sim_cals`.
+    """
+    from ..utils.cache import get_cache_dir
+
+    spectrograph = spectrograph.upper()
+    cal_dir = os.path.join(get_cache_dir(), 'test_calibrations', spectrograph)
+    names = ('dq', 'nonlin', 'saturation', 'gain', 'bias', 'rn', 'dark', 'detflat', 'zemax_wavesol', 'tracepos', 'traceprof', 'fiberflat')
     paths = {}
-    for name, model in cals.items():
-        paths[name] = model.save(filepath=os.path.join(cal_dir, f'{spectrograph}_{name}.fits'))
-    # The list is written last, so an interrupted build is redone.
-    with open(manifest, 'w') as f:
-        json.dump(paths, f, indent=2)
+    for name in names:
+        paths[name] = os.path.join(cal_dir, f'{name}.fits')
+    have_all = all(os.path.isfile(path) for path in paths.values())
+    if have_all and not remake:
+        return paths
+
+    os.makedirs(cal_dir, exist_ok=True)
+    cals = get_zemax_sim_cals(spectrograph)
+    for name in names:
+        cals[name].save(filepath=paths[name])
     return paths

@@ -17,7 +17,7 @@ from typing import Any
 
 from .. import datamodels
 from ..pipelines import Stage0Pipeline, Stage1Pipeline, Stage2Pipeline
-from .simulate_cals import get_zemax_sim_cals
+from .simulate_cals import get_zemax_sim_cal_paths
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ def run_e2e_sim_stellar_rv(
     A ramp goes through Stage 0, 1 and 2, an L0 through Stage 1 and 2, and an L1 through Stage 2.
     Each ``stage*_params`` is the ``primitives`` dict of that pipeline, such as
     ``{'dark_sub': {'dark': path}}``. Its parameters go to the primitives as given, on top of the
-    default calibrations from :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cals`: the
+    default calibrations from :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cal_paths`: the
     stage 0 detector cals, the Zemax trace position and trace profile cals, the ``zemax_wavesol``
     and the Zemax fiberflat. A calibration given in the params replaces only that default. To
     select a calibration from the cal DB that ``KOA_CALIBRATION_CACHE`` points at instead, give it
@@ -74,7 +74,7 @@ def run_e2e_sim_stellar_rv(
     if not isinstance(model, (datamodels.RampModel, datamodels.L0Model, datamodels.L1Model)):
         raise TypeError(f"Expected a RampModel, L0Model or L1Model, got {type(model).__name__}.")
 
-    cals = get_zemax_sim_cals(model.meta.spectrograph)
+    cals = get_zemax_sim_cal_paths(model.meta.spectrograph)
     stage0_defaults = {
         'dq_init': {'dq': cals['dq']},
         'saturation_check': {'saturation': cals['saturation']},
