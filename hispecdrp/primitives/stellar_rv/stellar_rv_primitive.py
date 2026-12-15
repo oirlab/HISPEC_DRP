@@ -17,12 +17,7 @@ from ...datamodels.dqflags import DQ_FLAGS
 from ...datamodels.extensions import RVCCF_CCF_ELEM_DTYPE
 from ...utils.physical_constants import C_M_S
 
-from .rv_combine_utils import (
-    combine_rv_estimates_median_mad_weighted,
-    combine_rvs_median_mad,
-    combine_stellar_rv_chunk_estimates,
-    weighted_mean_rv,
-)
+from ..utils.ccf.rv_combine_utils import combine_rvs_median_mad
 
 from ...utils.parallelization_utils import resolve_numba_threads
 from ..utils.ccf.ccf_utils import run_ccf_line_mask_for_fiber
@@ -32,10 +27,6 @@ from ..utils.spectral_utils import get_fiber_spectrum
 
 __all__ = [
     "StellarRVCCFPrimitive",
-    "combine_rvs_median_mad",
-    "weighted_mean_rv",
-    "combine_rv_estimates_median_mad_weighted",
-    "combine_stellar_rv_chunk_estimates",
 ]
 
 logger = logging.getLogger(__name__)
@@ -155,7 +146,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         **Default:** ``None``. Multiplier for error-aware chunk rejection before the
         weighted mean of :meth:`combine_chunk_rvs`: keep chunks with
         ``|RV − center| <= rv_outlier_sigma * max(MAD, σ_i)`` (see
-        :func:`~hispecdrp.primitives.stellar_rv.rv_combine_utils.combine_rvs_median_mad`).
+        :func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.combine_rvs_median_mad`).
         ``None`` rejects none.
     chunk_rv_max_abs_m_s : float
         **Obsolete and ignored.** It used to exclude chunks with ``|RV|`` above this limit

@@ -9,6 +9,7 @@ Package layout (implementation modules under :mod:`hispecdrp.primitives.utils.cc
 * :mod:`~hispecdrp.primitives.utils.ccf.ccf_bisector` - line bisector and Queloz BIS of a CCF
 * :mod:`~hispecdrp.primitives.utils.ccf.ccf_fitting` - Gaussian line metrics on a CCF (:class:`CCFMetrics`)
 * :mod:`~hispecdrp.primitives.utils.ccf.ccf_utils` - line-mask CCF per chunk and per fiber
+* :mod:`~hispecdrp.primitives.utils.ccf.rv_combine_utils` - outlier rejection and weighted mean of chunk RVs
 
 The Lanczos interpolation and Doppler paint live in :mod:`hispecdrp.primitives.utils.lanczos`.
 
