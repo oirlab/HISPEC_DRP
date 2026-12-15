@@ -11,13 +11,13 @@ from hispecdrp.utils.physical_constants import C_M_S
 def test_doppler_shift_from_barycenter_observed_wavelength():
     lam_rest = np.array([0.65, 0.70, 0.75], dtype=np.float64)
     vel = 12_345.0
-    zb = 0.0001
-    expected = lam_rest * (1.0 + vel / C_M_S) / (1.0 + zb)
-    got = doppler_shift_from_barycenter(lam_rest, vel, zb)
+    vel_bc = 29_979.0
+    expected = lam_rest * (1.0 + vel / C_M_S) / (1.0 + vel_bc / C_M_S)
+    got = doppler_shift_from_barycenter(lam_rest, vel, vel_bc)
     np.testing.assert_allclose(got, expected, rtol=0, atol=1e-12)
 
 
-def test_doppler_shift_handles_nonfinite_zb():
+def test_doppler_shift_handles_nonfinite_vel_bc():
     lam = np.array([1.0], dtype=np.float64)
     got = doppler_shift_from_barycenter(lam, 0.0, float("nan"))
     np.testing.assert_allclose(got, lam)

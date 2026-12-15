@@ -21,7 +21,7 @@ source_params = {
 }
 
 @pytest.mark.slow
-def test_calc_barycorr(tmp_path, datadir):
+def test_calc_barycorr(tmp_path):
     """Live Gaia lookup + barycorrpy (can stall when VizieR mirrors fail)."""
     mjd_utc = 49254.5
     star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])
@@ -59,12 +59,12 @@ def test_calc_barycorr(tmp_path, datadir):
     assert -30_000 < berv_out < 30_000
 
 
-def test_force_berv_m_s_skips_barycorrpy():
-    """Simulated exposures can stamp BERV exactly without calling barycorrpy, in the table and the metadata."""
+def test_preset_berv_skips_barycorrpy():
+    """A BERV already in meta.target_barycentric_velocity is used as is, without calling barycorrpy."""
     mjd_utc = 60577.0
     meta = {
         "target_name": "sim_rv0",
-        "force_berv_m_s": 1244.0,
+        "target_barycentric_velocity": 1244.0,
         "mjd_mid": mjd_utc,
     }
     input_model = datamodels.L2Model(meta=meta)
@@ -87,25 +87,23 @@ def test_force_berv_m_s_skips_barycorrpy():
 def test_stellar_rv_reads_vel_bc_and_gaia_rv_from_meta():
     """The stellar RV primitive falls back to the metadata for vel_bc and ccf_input_velocity when they are unset."""
     from hispecdrp.primitives import StellarRVCCFPrimitive
-    from hispecdrp.utils.physical_constants import C_M_S
 
     model = datamodels.L2Model(meta={"target_gaia_rvsys": -2.5, "target_barycentric_velocity": 1244.0})
     empty_model = datamodels.L2Model()
 
     prim = StellarRVCCFPrimitive(model, do_fibers=["1"])
-    assert prim.get_vel_bc(model) == 1244.0
-    assert prim.get_zb(model) == 1244.0 / C_M_S
+    assert prim.get_barycentric_velocity(model) == 1244.0
     assert prim.get_ccf_input_velocity(model) == -2500.0
-    assert prim.get_vel_bc(empty_model) == 0.0
-    assert prim.get_ccf_input_velocity(empty_model) is None
+    assert prim.get_barycentric_velocity(empty_model) == 0.0
+    assert prim.get_ccf_input_velocity(empty_model) == 0.0
 
     prim = StellarRVCCFPrimitive(model, do_fibers=["1"], vel_bc=0.0, ccf_input_velocity=0.0)
-    assert prim.get_vel_bc(model) == 0.0
+    assert prim.get_barycentric_velocity(model) == 0.0
     assert prim.get_ccf_input_velocity(model) == 0.0
 
 
 @pytest.mark.slow
-def test_calc_solar_barycenter_corrections(tmp_path, datadir):
+def test_calc_solar_barycenter_corrections(tmp_path):
     """Live Gaia lookup for SOLAR target barycorr."""
     mjd_utc = 49254.5
     star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])
@@ -144,7 +142,7 @@ def test_calc_solar_barycenter_corrections(tmp_path, datadir):
 
 
 @pytest.mark.slow
-def test_calc_barycorr_with_simulated_spec_dq(tmp_path, datadir):
+def test_calc_barycorr_with_simulated_spec_dq(tmp_path):
     """Regression: spec_dq==0 marks good pixels (see dqflags.GOOD). Live Gaia."""
     mjd_utc = 61211.5
     star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])

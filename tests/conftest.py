@@ -13,25 +13,7 @@ _REPO_ROOT_STRAY_GLOBS = (
 )
 
 
-def _cleanup_repo_root_stray_fits() -> None:
-    """Remove known test-generated FITS left in the repository root."""
-    # conftest lives in tests/; repo root is one level up
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for pattern in _REPO_ROOT_STRAY_GLOBS:
-        for path in glob.glob(os.path.join(root, pattern)):
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-
-
 def pytest_addoption(parser):
-    parser.addoption(
-        "--datadir",
-        action="store",
-        default=None,
-        help="Directory to store test data"
-    )
     parser.addoption(
         "--cal-db-dir",
         action="store",
@@ -144,16 +126,16 @@ def pytest_sessionfinish(session, exitstatus):
     _cleanup_repo_root_stray_fits()
 
 
-@pytest.fixture(scope="session")
-def datadir(request):
-    user_dir = request.config.getoption("--datadir")
-    if user_dir:
-        os.makedirs(user_dir, exist_ok=True)
-        return user_dir
-    # fallback: use a default location in the repo or a temp dir
-    #default = os.path.abspath("test_data_cache")
-    #os.makedirs(default, exist_ok=True)
-    return None
+def _cleanup_repo_root_stray_fits() -> None:
+    """Remove known test-generated FITS left in the repository root."""
+    # conftest lives in tests/; repo root is one level up
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for pattern in _REPO_ROOT_STRAY_GLOBS:
+        for path in glob.glob(os.path.join(root, pattern)):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 @pytest.fixture

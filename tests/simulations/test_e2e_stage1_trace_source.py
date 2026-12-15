@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+pytest.skip("Obsolete: uses the E2E simulation code removed on 2026-12-11.", allow_module_level=True)
+
 from hispecdrp.simulations.e2e_calibrations import (
     E2ECalibrationBundle,
     STAGE1_TRACE_KEYS,

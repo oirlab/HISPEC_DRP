@@ -6,7 +6,7 @@ from hispecdrp import jump_detection_difference
 from hispecdrp import jump_detection_jwst
 import numpy as np
 
-def test_jump_detection_primitive(tmp_path, datadir):
+def test_jump_detection_primitive(tmp_path):
     np.random.seed(12345)
 
     slope = 10

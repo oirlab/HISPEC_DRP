@@ -1,11 +1,15 @@
 """Tests for noiseless template-on-WAVE L2 builder."""
 
+import pytest
+
+pytest.skip("Obsolete: uses the E2E simulation code removed on 2026-12-11.", allow_module_level=True)
+
 from pathlib import Path
 
 import numpy as np
 
 from hispecdrp.datamodels import HISPECConfig
-from hispecdrp.primitives.utils.line_masks import LineMask
+from hispecdrp.primitives.utils.ccf.line_masks import LineMask
 from hispecdrp.simulations.simulate_spectra import (
     make_ccfopt_mask,
     make_l2,

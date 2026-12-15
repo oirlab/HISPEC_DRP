@@ -64,14 +64,15 @@ used by sections 2–4.
 
    from hispecdrp.simulations.plotting import plot_ideal_spectrum_rv_recovery
    from hispecdrp.driver.logging import quiet_pipeline_logging
-   from hispecdrp.primitives.utils.line_masks import LineMask
-   from hispecdrp.utils.line_mask_utils import paired_line_mask_path_for_template
+   from importlib.resources import files
+
+   from hispecdrp.primitives.utils.ccf.line_masks import LineMask
 
    FIBER = 1
    BULK_RV_KM_S = np.arange(-50.0, 51.0, 1.0)
    TEMPLATE = "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5"
    APPLY_LSF = False
-   MASK_PATH = paired_line_mask_path_for_template(TEMPLATE, variant="ccfopt")
+   MASK_PATH = str(files("hispecdrp") / "data" / "ccf_masks" / "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.ccfopt.mask.fits")
    HDR = (
        f"{'bulk_km/s':>10}  {'injected_m/s':>14}  {'recovered_m/s':>16}  "
        f"{'rv_err_m/s':>12}  {'bias_m/s':>12}  {'bias_mm/s':>10}"

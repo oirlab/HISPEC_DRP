@@ -1,5 +1,9 @@
 """Unit tests for E2E Gaia target RV / BERV frame conventions."""
 
+import pytest
+
+pytest.skip("Obsolete: uses the E2E simulation code removed on 2026-12-11.", allow_module_level=True)
+
 from hispecdrp.simulations.e2e_gaia import E2EGaiaTarget
 
 

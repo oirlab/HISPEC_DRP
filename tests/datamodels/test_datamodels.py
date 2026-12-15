@@ -4,6 +4,7 @@ from hispecdrp import datamodels
 import numpy as np
 import os
 from hispecdrp.utils import download_gdrive_file
+from hispecdrp.utils.cache import get_cache_dir
 
 
 def test_datamodel_default_extensions():
@@ -61,10 +62,10 @@ def test_datamodel_default_extensions():
         model = cls()
         assert model.primary_extension_name is None
 
-def test_hispec_level0(tmp_path, datadir):
-    
+def test_hispec_level0(tmp_path):
+
     # Science file (just tellurics)
-    filepath = download_gdrive_file('HB.20231006.00000.00_rate-TELLURICS-FIB1.fits', output_dir=datadir)
+    filepath = download_gdrive_file('HB.20231006.00000.00_rate-TELLURICS-FIB1.fits', output_dir=os.path.join(get_cache_dir(), 'test_data'))
 
     def _test_model_attrs(model):
         assert model.meta.instrument_name == 'HISPEC'
@@ -112,12 +113,12 @@ def test_hispec_level0(tmp_path, datadir):
     _test_model_attrs(model)
 
 
-def test_parvi_level0(tmp_path, datadir):
+def test_parvi_level0(tmp_path):
 
     datamodels.set_instrument('PARVI')
 
     # Science file (just tellurics)
-    filepath = download_gdrive_file('PR.20260131.80205.77_rate-SOLAR.fits', output_dir=datadir)
+    filepath = download_gdrive_file('PR.20260131.80205.77_rate-SOLAR.fits', output_dir=os.path.join(get_cache_dir(), 'test_data'))
 
     def _test_model_attrs(model):
         assert model.meta.instrument_name == 'PARVI'

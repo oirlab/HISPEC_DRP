@@ -1,15 +1,20 @@
-"""Tests for ``hispecdrp.primitives.utils.line_masks``."""
+"""Tests for ``hispecdrp.primitives.utils.ccf.line_masks``."""
+
+from types import SimpleNamespace
 
 import numpy as np
 import scipy.constants
 from astropy.table import Table
 
-from hispecdrp.primitives.utils.line_masks import (
+from hispecdrp.primitives.utils.ccf.line_masks import (
     LineMask,
+    _drop_broad_lines,
     correct_line_mask_rvbias,
     filter_blended_lines,
+    filter_lines,
     find_stellar_lines,
     plot_line_mask,
+    restrict_mask_to_chunk,
 )
 
 C = scipy.constants.c
@@ -39,8 +44,8 @@ def test_find_stellar_lines():
     np.testing.assert_allclose(C * (centers[5] - wing_line) / wing_line, 0.0, atol=300.0)
     assert 0.1 < depths[5] < 0.2
     # The wing line makes the two sides of the 1.008 bottom differ, and a wing line has asymmetry 1.
-    np.testing.assert_array_less(asymmetry[:4], 0.05)
-    assert asymmetry[4] > 0.1
+    np.testing.assert_array_less(asymmetry[:4], 0.001)
+    assert asymmetry[4] > 0.01
     assert asymmetry[5] == 1.0
 
 
@@ -63,6 +68,40 @@ def test_filter_blended_lines():
     np.testing.assert_array_equal(kept.orders, [120, 121])
 
 
+def test_filter_lines():
+    """A line is dropped when it reaches the order's edge pixels or a bad pixel anywhere within the systemic RV plus or minus 31 km/s and the CCF half window, or when it is blended within the blend distance widened by twice the Gaia vsini."""
+    # One order of 2000 pixels, 1 km/s each, with a bad pixel at pixel 920.
+    wave = np.exp(np.arange(2000) * 1.0e3 / C)[None, :]
+    dq = np.zeros(wave.shape, dtype=np.uint32)
+    dq[0, 920] = 1
+    model = SimpleNamespace(
+        meta=SimpleNamespace(target_gaia_vbroad=5.0, target_gaia_rvsys=None),
+        WAVE_FIB1=wave,
+        SPEC_FIB1=np.ones(wave.shape),
+        SPEC_ERR_FIB1=np.ones(wave.shape),
+        SPEC_DQ_FIB1=dq,
+        make_order_vec=lambda: [100],
+    )
+    # Lines at pixels 38 (too near the edge for 31 + 7.5 km/s), 60 (far enough), 300 and 312 (a pair
+    # 12 km/s apart, blended within 5 + 2 * 5 km/s), 600 (isolated) and 900 (20 km/s from the bad pixel).
+    pixels = np.array([38, 60, 300, 312, 600, 900])
+    line_mask = LineMask(np.exp(pixels * 1.0e3 / C), [0.5, 0.5, 0.5, 0.1, 0.5, 0.5])
+
+    lines_by_order = filter_lines(line_mask, model, 1, [100], vel_half_window=7.5e3, blend_separation=5.0e3, vsini=None)
+
+    np.testing.assert_array_equal(lines_by_order[100].centers, np.exp(np.array([60, 600]) * 1.0e3 / C))
+
+
+def test_restrict_mask_to_chunk():
+    """Only the lines that can shift into the chunk for some velocity of the range are kept."""
+    line_mask = LineMask([1.0, 1.5, 1.5001, 2.0], [0.1, 0.2, 0.3, 0.4])
+
+    chunk_lines = restrict_mask_to_chunk(line_mask, 1.499, 1.501, v_min_m_s=-200.0e3, v_max_m_s=200.0e3)
+
+    np.testing.assert_array_equal(chunk_lines.centers, [1.5, 1.5001])
+    np.testing.assert_array_equal(chunk_lines.weights, [0.2, 0.3])
+
+
 def test_plot_line_mask():
     """The template is plotted divided by its continuum, and the lines the CCF filter keeps and rejects are plotted apart."""
     wave = np.exp(np.arange(np.log(1.0), np.log(1.01), 100.0 / C))
@@ -75,7 +114,7 @@ def test_plot_line_mask():
     centers, depths, asymmetry = find_stellar_lines(wave, flux)
     line_mask = LineMask(centers, depths, asymmetry=asymmetry)
 
-    fig = plot_line_mask(line_mask, wave, flux, mask_blend_separation=10.0, mask_max_blend_ratio=0.1, mask_min_depth=0.1, mask_max_asymmetry=0.1)
+    fig = plot_line_mask(line_mask, wave, flux, mask_blend_separation=10.0, mask_max_blend_ratio=0.1, mask_min_depth=0.1, mask_max_asymmetry=0.01)
 
     template, _, kept_bottoms, _, rejected_bottoms = fig.data
     np.testing.assert_allclose(np.max(template.y), 1.0, atol=1e-6)
@@ -146,3 +185,22 @@ def test_correct_line_mask_rvbias():
     np.testing.assert_array_equal(corrected.centers, [1.0, 1.0])
     np.testing.assert_array_equal(corrected.rv_bias, [12.0, 37.0])
     np.testing.assert_allclose(corrected.wave_bias, [12.0 / C, 37.0 / C], rtol=1e-15)
+
+
+def test_drop_broad_lines():
+    """The line whose CCF is much broader than the others is dropped, and the lines a little narrower or broader than the median are kept."""
+    vel = np.arange(-7000.0, 7001.0, 10.0)
+    sigmas = [1300.0, 1330.0, 1360.0, 1390.0, 1420.0, 3000.0]
+    rvccf = Table({
+        "WAVELENGTH": [1.0, 1.1, 1.2, 1.3, 1.4, 1.5],
+        "ORDER": [120, 120, 121, 121, 122, 122],
+        "RV": np.zeros(6),
+        "RV_ERR": np.ones(6),
+        "CCF": [-2000.0 + 300.0 * np.exp(-0.5 * (vel / sigma) ** 2) for sigma in sigmas],
+        "V_MIN": np.full(6, vel[0]),
+        "V_STEP": np.full(6, 10.0),
+    })
+
+    kept = _drop_broad_lines(rvccf, max_fwhm=3.0)
+
+    np.testing.assert_array_equal(kept["WAVELENGTH"], [1.0, 1.1, 1.2, 1.3, 1.4])

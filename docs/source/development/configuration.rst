@@ -204,7 +204,7 @@ Pipelines always pass all logging-specific config to each primitive it uses.
 - **break_level** -- Raise an exception when a log record is emitted at or above this level. One of: DEBUG, INFO, WARNING, ERROR, CRITICAL. Can be overridden by HISPECDRP_BREAK_LEVEL. Default is ERROR.
 - **enable_stdout** -- Write log records to stdout. Can be overridden by HISPECDRP_LOG_ENABLE_STDOUT (true/false). Default is true.
 - **enable_file** -- Write log records to a file. Can be overridden by HISPECDRP_LOG_ENABLE_FILE (true/false). Default is false.
-- **log_dir** -- Directory where log files are written (only used when enable_file: true). Defaults to HISPECDRP_LOG_DIR, or to ``logs/`` in the HISPEC DRP cache (``$HISPECDRP_CACHE``, default ``<astropy cache>/hispecdrp``) when that is unset.
+- **log_dir** -- Directory where log files are written (only used when enable_file: true). Defaults to HISPECDRP_LOG_DIR, or, when that is unset, to the directory of the ``.py`` script that started Python (the current working directory in a notebook or an interactive session).
 - **filename_prefix** -- Prefix for log filenames: <prefix>_<run_id>_<pid>.txt. Default is hispecdrp_log.
 - **rotate** -- Rotate log files when they reach max_bytes. Only used when enable_file: true and rotate: true. Default is false.
 - **max_bytes** -- Maximum log file size in bytes before rotation. Only used when rotate: true. Default is 50000000 (50 MB).

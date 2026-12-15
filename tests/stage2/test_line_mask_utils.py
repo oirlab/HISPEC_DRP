@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hispecdrp.primitives.utils.line_masks import LineMask
+from hispecdrp.primitives.utils.ccf.line_masks import LineMask
 from hispecdrp.utils.line_mask_utils import (
     _cluster_max_depth,
     _continuum_normalized_d2_flux_dlam2_at_um,
@@ -22,7 +22,6 @@ from hispecdrp.utils.line_mask_utils import (
     load_atmospheric_transmission_um,
     mean_transmission_over_velocity_interval_um,
     package_data_masks_dir,
-    restrict_mask_to_chunk,
 )
 from hispecdrp.utils.physical_constants import C_M_S
 
@@ -106,20 +105,6 @@ def test_continuum_normalized_d2_matches_parabolic_curvature():
     assert np.isclose(got[0], 2.0 * k, rtol=0.02)
 
 
-def test_restrict_mask_to_chunk():
-    """Only the lines that can shift into the chunk for some velocity of the range are kept."""
-    m = LineMask([1.0, 1.5, 1.5001, 2.0], [0.1, 0.2, 0.3, 0.4])
-    sub = restrict_mask_to_chunk(
-        m,
-        w_min_um=1.499,
-        w_max_um=1.501,
-        v_min_m_s=-200_000.0,
-        v_max_m_s=200_000.0,
-    )
-    np.testing.assert_array_equal(sub.centers, [1.5, 1.5001])
-    np.testing.assert_array_equal(sub.weights, [0.2, 0.3])
-
-
 def test_build_line_mask_from_template(tmp_path):
     """The template mask is written as ``<stem>.mask.fits`` with weights summing to 1, and the saved file matches the returned mask."""
     here = os.path.dirname(__file__)
@@ -174,8 +159,8 @@ def test_build_ccfopt_line_mask_from_l2_single_line_ccf_zeros_bias(tmp_path, mon
     rv_m_s = 150.0
     contrast = 0.35
     v_min, v_max, v_step = -500.0, 500.0, 25.0
-    v_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
-    ccf = contrast * np.exp(-0.5 * ((v_grid - rv_m_s) / 80.0) ** 2)
+    vel_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
+    ccf = contrast * np.exp(-0.5 * ((vel_grid - rv_m_s) / 80.0) ** 2)
 
     model = datamodels.L2Model(
         meta={
@@ -264,9 +249,9 @@ def test_build_ccfopt_line_mask_from_rvccf_table_shifts_and_weights(tmp_path):
     LineMask([seed_lam], [1.0]).save(seed_path)
 
     v_min, v_max, v_step = -500.0, 500.0, 25.0
-    v_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
+    vel_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
     # Stored emission-like Gaussian peak at rv_m_s (LINE_MASK_CCF_STORED_NEGATED_FROM_RAW).
-    ccf = contrast * np.exp(-0.5 * ((v_grid - rv_m_s) / 80.0) ** 2)
+    ccf = contrast * np.exp(-0.5 * ((vel_grid - rv_m_s) / 80.0) ** 2)
 
     tbl = Table(
         {
@@ -309,10 +294,10 @@ def test_build_ccfopt_line_mask_from_rvccf_table_rejects_cross_order_bad_rv(tmp_
 
     def _tbl(rv_vals: list[float]) -> Table:
         v_min, v_max, v_step = -500.0, 500.0, 25.0
-        v_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
+        vel_grid = np.arange(v_min, v_max + 0.5 * v_step, v_step)
         rows = []
         for rv in rv_vals:
-            ccf = 0.4 * np.exp(-0.5 * ((v_grid - rv) / 80.0) ** 2)
+            ccf = 0.4 * np.exp(-0.5 * ((vel_grid - rv) / 80.0) ** 2)
             rows.append(
                 {
                     "RV": float(rv),

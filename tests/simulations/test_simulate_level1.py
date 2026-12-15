@@ -82,6 +82,22 @@ def test_simulate_L1_star():
         rtol=5e-5,
     )
 
+    # The Zemax effective LSF also conserves each order's flux.
+    model_epsf, _ = simulate_L1(
+        spectrograph='BSPEC',
+        template=TEMPLATE,
+        mag_vega=8.0,
+        filter_band='J',
+        orders=ORDERS,
+        wavesol='zemax',
+        lsf='zemax_epsf',
+    )
+    np.testing.assert_allclose(
+        model_epsf.spec_uncal_fib1[ROWS].astype(np.float64).sum(axis=1),
+        spec[ROWS].sum(axis=1),
+        rtol=5e-5,
+    )
+
     # With max_snr, the brightest pixel has SNR max_snr, and the noisy total flux matches the
     # noiseless one to ~7 sigma of its Poisson noise (1 sigma ~ 3.3e-5).
     max_snr = 300

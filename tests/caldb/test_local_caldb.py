@@ -16,7 +16,7 @@ from tests.utils import SAFE_TEST_MJD
 _CALDB_TEST_BASE_MJD = 60200.0  # 2023-10-27 UTC
 
 
-def test_local_caldb(standalone_cal_cache, datadir, monkeypatch):
+def test_local_caldb(standalone_cal_cache, monkeypatch):
 
     # Store 5 files in the local cache
     N = 5
@@ -83,7 +83,7 @@ def test_local_caldb(standalone_cal_cache, datadir, monkeypatch):
             assert file_md5_from_record == generate_md5_file(dark_model._filepath), "MD5 checksum mismatch between record and live file"
 
 
-def test_sync_db_from_existing_files(standalone_cal_cache, datadir):
+def test_sync_db_from_existing_files(standalone_cal_cache):
 
     # Store 5 files in the local cache without registering them.
     N = 5

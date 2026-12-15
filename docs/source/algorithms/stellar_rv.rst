@@ -14,7 +14,7 @@ dispatched by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.Stel
    locations, optionally with finite widths), producing a mask statistic as a function of trial
    velocity and fitting its peak to estimate RV.
 
-For line-mask **file formats**, the :class:`~hispecdrp.primitives.utils.line_masks.LineMask` class, and
+For line-mask **file formats**, the :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` class, and
 template-to-mask **generation**, see :doc:`line_mask`.
 
 For **shared CCF machinery** (template and mask-line paths, peak fitting, and deriving RV from a CCF
@@ -62,7 +62,7 @@ Units and conventions
   echelle order one chunk, and any other number is the largest chunk width in **km/s**.
 
 - **Center and barycentric velocities**: ``ccf_input_velocity`` (m/s) falls back to the Gaia RV in
-  ``meta.target_gaia_rvsys`` when unset, and ``vel_bc`` (m/s) falls back to
+  ``meta.target_gaia_rvsys`` when unset and to 0 m/s when that is also missing, and ``vel_bc`` (m/s) falls back to
   ``meta.target_barycentric_velocity``, which the barycentric correction primitive writes.
 
 - **Tables**: outputs are written to ``RVCCF_FIB*`` (per-chunk) and ``RVCCFAVG_FIB*`` (fiber summary).
@@ -137,23 +137,22 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
 #. **Entry point**
 
    :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive._run_algorithm_line_mask`
-   resolves velocity grid defaults (``vel_min``, ``vel_max``, ``vel_step``), the center velocity
+   gets the center velocity
    (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_ccf_input_velocity`)
-   and window (``vel_half_window``), and the barycentric velocity
-   (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_vel_bc`),
+   and the barycentric velocity
+   (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_barycentric_velocity`),
    then calls the fiber driver:
 
    - :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.run_ccf_line_mask_for_fiber`
 
 #. **Velocity axis**
 
-   The fiber driver constructs a **uniform** velocity grid:
-
-   - center velocity ``± vel_half_window`` at ``vel_step`` when a center is known.
-
-   When neither ``ccf_input_velocity`` nor the Gaia RV is known, an **auto-center scout** runs one
-   pass on the broad uniform grid (``vel_min`` to ``vel_max``) to estimate the peak, then rebuilds a
-   centered uniform window for the fiber.
+   The fiber driver builds one **uniform** velocity grid with
+   :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._make_velocity_grid`. It runs from the center
+   velocity minus ``vel_half_window`` to the center velocity plus ``vel_half_window`` in steps of
+   ``vel_step``. With ``chunk_width_vel="LBL"`` the half window is at least five steps. The template
+   algorithm uses the same grid
+   (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_velocity_grid`).
 
 #. **Per-order chunking and mask CCF**
 
@@ -164,9 +163,30 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
    - line-by-line Voronoi chunks for ``"LBL"``, cut down to a 15 km/s band about each line, which need
      a center velocity
      (see :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_line_mask_chunk_wavelength_intervals_line_by_line`).
-     A line whose band doesn't fit inside the order's good pixels, leaving out the
-     ``ORDER_EDGE_PIXELS`` (8) pixels at each end of the order, is dropped: the blaze calibration
-     rolls off over the first and last few pixels, so the blaze-corrected flux there is too high.
+     A line whose band doesn't fit inside the order's usable pixels (below) is dropped.
+
+   Before any order is measured,
+   :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines` picks the lines each order uses.
+   It rejects the blended, shallow and asymmetric lines with
+   :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`, with the blend distance
+   widened by ``2 vsini``. Then, in each order,
+   :func:`~hispecdrp.primitives.utils.ccf.line_masks.drop_lines_off_usable_pixels` drops every line
+   that, with its full width, touches an unusable pixel at any observed velocity within ``rvsys``
+   plus or minus ``MAX_BERV_M_S`` (31 km/s, the largest barycentric velocity at Maunakea) and the
+   CCF half window. One pixel is enough. The usable pixels are the order's good pixels (finite
+   wavelength, flux and error, a positive error, no ``DO_NOT_USE`` flag), leaving out the
+   ``ORDER_EDGE_PIXELS`` (8) pixels at each end: the blaze calibration rolls off over the first and
+   last few pixels, so the blaze-corrected flux there is too high. A line that runs off the order
+   somewhere on the grid would add to the CCF at some velocities and not at others, which puts a
+   step in the CCF.
+
+   That velocity range doesn't depend on the exposure's barycentric velocity or on the center of
+   its CCF grid, so every exposure of a star uses the same lines, as long as its wavelength
+   solution and bad pixels don't change. A line used in some exposures and not in others would
+   move the weighted mean RV by its own bias. The per-order workers below still drop the lines
+   that leave the order over their own grid
+   (:func:`~hispecdrp.primitives.utils.ccf.ccf_utils.drop_order_edge_lines`), which only drops a
+   line when the grid is centered more than 31 km/s from ``rvsys``.
 
    The per-order worker calls:
 
@@ -215,16 +235,11 @@ does when ``algorithm="line_mask"`` for one fiber (the template-CCF algorithm fo
 
    - :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.finalize_ccf_preview_dict`
 
-   When requested for table outputs, the primitive may also build RVCCF supplement columns:
-
-   - :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_rvccf_chunk_supplement`
-
 
 Additional notes (primitive behavior and details)
 -------------------------------------------------
 
-- **Default CCF step**: when ``vel_step`` is set to ``None``, the step is
-  **50 m/s** (``ccf_common.V_STEP_DEFAULT_M_S``). Very long velocity grids may be subsampled inside
+- **Default CCF step**: ``vel_step`` defaults to **50 m/s**. Very long velocity grids may be subsampled inside
   :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv` to keep fitting robust and fast.
 
 - **Overlay debug HTML chunking and gating**: the mask/template overlay debug pages list wavelength

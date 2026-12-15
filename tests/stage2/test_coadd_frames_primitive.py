@@ -5,7 +5,7 @@ from hispecdrp import datamodels
 import numpy as np
 
 
-def test_coadd_frames_primitive(tmp_path, datadir):
+def test_coadd_frames_primitive(tmp_path):
 
     np.random.seed(1)
 

@@ -9,12 +9,12 @@ import pytest
 from hispecdrp.primitives.utils.ccf.ccf_utils import (
     CCF_PREVIEW_SLOT_FIT_CONFIG,
     LINE_MASK_CCF_STORED_NEGATED_FROM_RAW,
-    effective_ccf_v_step_for_fit,
+    _make_velocity_grid,
     fit_ccf_rv,
     fit_ccf_rv_rows_numba,
     rv_per_chunks_line_mask,
 )
-from hispecdrp.primitives.utils.line_masks import LineMask
+from hispecdrp.primitives.utils.ccf.line_masks import LineMask
 
 _FIXTURE = Path(__file__).resolve().parents[1] / "test_data" / "ccf_line_mask_chunk0.npz"
 
@@ -30,7 +30,7 @@ def test_fit_ccf_rv_matches_numba_on_e2e_mask_line_chunk0():
     ccf = np.asarray(data["ccf"], dtype=np.float64)
     rv_table = float(data["rv_table"])
     inj = float(data["rv_true"])
-    vs = effective_ccf_v_step_for_fit(v)
+    vs = float(v[1] - v[0])
     cfg = CCF_PREVIEW_SLOT_FIT_CONFIG
 
     rv_n, _err_n, ok_n = fit_ccf_rv_rows_numba(
@@ -71,7 +71,7 @@ def test_fit_ccf_rv_matches_numba_on_clean_gaussian_bump():
     true_rv = 250.0
     v = np.linspace(-3000.0, 3000.0, 601, dtype=np.float64)
     ccf = 0.8 * np.exp(-0.5 * ((v - true_rv) / 180.0) ** 2) - 1.0
-    vs = effective_ccf_v_step_for_fit(v)
+    vs = float(v[1] - v[0])
     cfg = CCF_PREVIEW_SLOT_FIT_CONFIG
 
     rv_n, _err_n, ok_n = fit_ccf_rv_rows_numba(
@@ -103,7 +103,7 @@ def test_fit_ccf_rv_matches_numba_on_clean_gaussian_bump():
 
 
 def test_rv_per_chunks_line_mask_accepts_decreasing_wavelength():
-    """HDF WAVE often decreases along detector rows; pixel-edge CCF needs increasing λ."""
+    """The Lanczos CCF gives an RV for a spectrum whose wavelengths decrease along the row, as the HDF WAVE often does."""
     n = 128
     w_inc = np.linspace(1.200, 1.220, n, dtype=np.float64)
     lam0 = 1.210
@@ -111,21 +111,31 @@ def test_rv_per_chunks_line_mask_accepts_decreasing_wavelength():
     err = np.full(n, 0.01, dtype=np.float64)
     dq = np.zeros(n, dtype=bool)
     mask = LineMask([lam0], [1.0])
-    kw = dict(
-        chunk_width_vel="LBL",
-        v_min_m_s=-20_000.0,
-        v_max_m_s=20_000.0,
-        v_step_m_s=100.0,
+    rvs_inc, _, _, _, _, _, _, _, _, _, _, _ = rv_per_chunks_line_mask(
+        w_inc,
+        spec,
+        err,
+        dq,
+        mask,
+        chunk_width_vel="lbl",
+        vel_grid=_make_velocity_grid(-20_000.0, 20_000.0, 100.0),
         line_mask_line_chunk_v_center_m_s=0.0,
         min_good_pixels=9,
         max_cores=1,
         return_ccf=False,
     )
-    rvs_inc, _, _, _, _, _, _, _, _, _, _, _ = rv_per_chunks_line_mask(
-        w_inc, spec, err, dq, mask, **kw
-    )
     rvs_dec, _, _, _, _, _, _, _, _, _, _, _ = rv_per_chunks_line_mask(
-        w_inc[::-1].copy(), spec[::-1].copy(), err[::-1].copy(), dq[::-1].copy(), mask, **kw
+        w_inc[::-1].copy(),
+        spec[::-1].copy(),
+        err[::-1].copy(),
+        dq[::-1].copy(),
+        mask,
+        chunk_width_vel="lbl",
+        vel_grid=_make_velocity_grid(-20_000.0, 20_000.0, 100.0),
+        line_mask_line_chunk_v_center_m_s=0.0,
+        min_good_pixels=9,
+        max_cores=1,
+        return_ccf=False,
     )
     assert rvs_inc.size >= 1
     assert rvs_dec.size >= 1

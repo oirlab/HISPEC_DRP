@@ -28,7 +28,6 @@ def _create_stage1_cals(
 def _get_stage1_prim_args(cals : dict, max_cores : int, quicklook : bool = False) -> dict:
     prim_args = {prim: {} for prim in Stage1Pipeline.PRIMITIVES.keys()}
     prim_args['spec_extract']['method'] = 'optimal'
-    prim_args['spec_extract']['extraction_aperture'] = 7
     prim_args['spec_extract']['tracepos'] = cals['tracepos']
     prim_args['spec_extract']['traceprof'] = cals['traceprof']
     #prim_args['set_wavesol']['wavesol'] = cals['wavesol']

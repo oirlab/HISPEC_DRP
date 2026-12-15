@@ -2,6 +2,7 @@
 import numpy as np
 
 from hispecdrp.primitives.utils.ccf.ccf_spline import compute_ccf_spline
+from hispecdrp.primitives.utils.ccf.ccf_utils import _make_velocity_grid
 from hispecdrp.primitives.utils.cubic_spline import (
     cubic_spline_build,
     cubic_spline_eval_scalar_arrays,
@@ -32,10 +33,8 @@ def test_compute_ccf_spline_peak_near_zero_for_rest_aligned_line():
         spec_dq,
         np.array([line_um], dtype=np.float64),
         np.array([1.0], dtype=np.float64),
-        vel_window=20_000.0,
-        vel_step=100.0,
-        zb=0.0,
-        vsys=0.0,
+        vel_grid=_make_velocity_grid(-10_000.0, 10_000.0, 100.0),
+        vel_bc=0.0,
     )
 
     peak_v = float(vel_grid[int(np.nanargmax(ccf))])
@@ -86,8 +85,7 @@ def test_compute_ccf_spline_requires_two_good_pixels():
         spec_dq,
         np.array([0.655], dtype=np.float64),
         np.array([1.0], dtype=np.float64),
-        vel_window=10_000.0,
-        vel_step=1_000.0,
+        vel_grid=_make_velocity_grid(-5_000.0, 5_000.0, 1_000.0),
     )
     assert np.all(np.isnan(ccf))
     assert np.all(np.isnan(ccf_err))
@@ -111,8 +109,7 @@ def test_compute_ccf_spline_shifts_with_injected_velocity():
         spec_dq,
         np.array([line_um], dtype=np.float64),
         np.array([1.0], dtype=np.float64),
-        vel_window=30_000.0,
-        vel_step=200.0,
+        vel_grid=_make_velocity_grid(-15_000.0, 15_000.0, 200.0),
     )
     peak_v = float(vel_grid[int(np.nanargmax(ccf))])
     assert abs(peak_v + vel_inj) < 800.0

@@ -6,7 +6,7 @@ import numpy as np
 import os
 
 
-def test_dark_subtraction_primitive(tmp_path, datadir):
+def test_dark_subtraction_primitive(tmp_path):
 
     shape = (10, 10)
 

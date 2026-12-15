@@ -4,8 +4,7 @@ import scipy.constants
 
 from hispecdrp import ProcessGasCellPipeline, Stage1Pipeline, datamodels
 from hispecdrp.primitives import wavesol
-from hispecdrp.simulations.simulate_rate_map import SimulateRateMap
-from hispecdrp.simulations.simulate_up_the_ramp import stack_wavelength_solution_rows
+from hispecdrp.simulations.simulate_rate_map import get_zemax_wavelength_solution
 from hispecdrp.simulations.simulate_cals import add_noise_L0, make_gascell_L0
 
 
@@ -52,7 +51,7 @@ def test_process_gascell_pipeline():
     assert wavesol_model.meta.cal_type == 'gascell_wavesol'
 
     # HDF5 wavelength solution for comparison
-    sim_wavesol = SimulateRateMap().get_wavelength_solution(spectrograph=spectrograph)
+    sim_wavesol = get_zemax_wavelength_solution(spectrograph)
 
     fit_results = pipe.gascell_wavesol._output['fit_results']
     assert len(fit_results) == len(do_fibers)

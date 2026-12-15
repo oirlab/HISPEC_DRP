@@ -1,13 +1,15 @@
 from hispecdrp import FitEtalonLinesPrimitive, CalculateEtalonDriftCorrectionPrimitive, ApplyDriftCorrectionPrimitive, SetInitialWLSPrimitive
 from hispecdrp.utils import download_gdrive_file
+from hispecdrp.utils.cache import get_cache_dir
 from hispecdrp import datamodels
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy.constants
 import os
 
-def _test_fit_etalon_parvi(tmp_path, datadir):
+def _test_fit_etalon_parvi(tmp_path):
 
+    datadir = os.path.join(get_cache_dir(), 'test_data')
     solar_files = [
         download_gdrive_file('PARVI/L2/PR.20230803.64207.77_spec-SOLAR.fits', output_dir=datadir),
         download_gdrive_file('PARVI/L2/PR.20230803.67931.81_spec-SOLAR.fits', output_dir=datadir),

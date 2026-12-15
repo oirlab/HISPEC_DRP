@@ -2,11 +2,13 @@ import numpy as np
 from hispecdrp import datamodels, TracePositionPrimitive, TraceProfilePrimitive, CoaddFramesPrimitive, SpectralExtractionPrimitive, Stage1Pipeline, ProcessFiberflatsPipeline
 import matplotlib.pyplot as plt
 from hispecdrp.utils import download_gdrive_file
+from hispecdrp.utils.cache import get_cache_dir
 import os
 
 # TODO: Update this test to mirror test_stage1_hispec.py but for PARVI data.
-def _test_stage1_pipeline_parvi(tmp_path, datadir):
+def _test_stage1_pipeline_parvi(tmp_path):
 
+    datadir = os.path.join(get_cache_dir(), 'test_data')
     fiberflat_filepaths = [
         download_gdrive_file('PARVI/L0/PR.20230901.81619.65_rate-FIBERFLAT-FIB1.fits', output_dir=datadir),
         download_gdrive_file('PARVI/L0/PR.20230901.81656.55_rate-FIBERFLAT-FIB1.fits', output_dir=datadir),

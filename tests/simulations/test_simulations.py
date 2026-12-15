@@ -155,11 +155,13 @@ def test_fetch_svo_2mass_filter():
     """fetch_svo_2mass_filter returns wavelength and transmission arrays (requires network)."""
     pytest.importorskip("urllib.request")
     try:
-        wl_A, trans = fetch_svo_2mass_filter("J")
+        wl_um, trans = fetch_svo_2mass_filter("J")
     except OSError:
         pytest.skip("SVO filter service unreachable (network or server)")
-    assert wl_A is not None
+    assert wl_um is not None
     assert trans is not None
-    assert len(wl_A) == len(trans)
-    assert np.all(np.isfinite(wl_A))
+    assert len(wl_um) == len(trans)
+    assert np.all(np.isfinite(wl_um))
     assert np.all(np.isfinite(trans))
+    # The 2MASS J curve spans 1.062 to 1.45 microns
+    assert 1.0 < wl_um.min() and wl_um.max() < 1.5

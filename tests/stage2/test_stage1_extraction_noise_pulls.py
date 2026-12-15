@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+pytest.skip("Obsolete: uses the iso-λ shear extraction code removed on 2026-12-11.", allow_module_level=True)
+
 import numpy as np
 
 from hispecdrp.primitives.spectral_extraction.extract_sheared_sp import (

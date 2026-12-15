@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from hispecdrp.primitives.utils.ccf.ccf_common import get_spec_err_from_uncal
 from hispecdrp.primitives.utils.ccf.ccf_utils import (
+    _make_velocity_grid,
     median_pixel_dv_m_s,
     rv_per_chunks_line_mask,
 )
-from hispecdrp.primitives.utils.line_masks import LineMask
+from hispecdrp.primitives.utils.ccf.line_masks import LineMask
 from hispecdrp.utils.physical_constants import C_M_S
 
 
@@ -36,10 +36,8 @@ def _line_mask_rv(*, spec_err: float, v_step_m_s: float, depth: float = 0.40):
         err,
         dq,
         mask,
-        chunk_width_vel="LBL",
-        v_min_m_s=-20_000.0,
-        v_max_m_s=20_000.0,
-        v_step_m_s=float(v_step_m_s),
+        chunk_width_vel="lbl",
+        vel_grid=_make_velocity_grid(-20_000.0, 20_000.0, float(v_step_m_s)),
         line_mask_line_chunk_v_center_m_s=0.0,
         min_good_pixels=9,
         max_cores=1,
@@ -49,28 +47,6 @@ def _line_mask_rv(*, spec_err: float, v_step_m_s: float, depth: float = 0.40):
     assert np.any(np.isfinite(rvs) & np.isfinite(errs) & (errs > 0))
     i = int(np.nanargmin(np.abs(rvs)))
     return float(rvs[i]), float(errs[i]), median_pixel_dv_m_s(wave)
-
-
-def test_get_spec_err_from_uncal_ignores_zero_uncal_without_warning():
-    spec = np.array([2.0, 0.0, 4.0])
-    spec_err = np.array([0.2, 0.3, 0.4])
-    uncal = np.array([1.0, 0.0, 2.0])
-    uncal_err = np.array([0.01, 0.0, 0.02])
-    with np.errstate(divide="raise", invalid="raise"):
-        phot = get_spec_err_from_uncal(spec, spec_err, uncal, uncal_err)
-    np.testing.assert_allclose(phot, [0.02, 0.3, 0.04], rtol=1e-12)
-
-
-def test_get_spec_err_from_uncal_drops_blaze_floor():
-    spec_uncal = np.full(8, 100.0)
-    spec_uncal_err = np.full(8, 1.0)
-    blaze = 0.5
-    spec = spec_uncal / blaze
-    # Post-blaze SPEC_ERR includes a 50% fiberflat term.
-    spec_err = np.abs(spec) * np.sqrt((0.01) ** 2 + (0.50) ** 2)
-    phot = get_spec_err_from_uncal(spec, spec_err, spec_uncal, spec_uncal_err)
-    np.testing.assert_allclose(phot, np.abs(spec) * 0.01, rtol=1e-10)
-    assert np.all(phot < 0.2 * spec_err)
 
 
 def test_mask_ccf_rv_err_scales_with_flux_noise():
@@ -102,16 +78,14 @@ def test_mask_ccf_err_is_interpolated_pixel_noise_not_line_scatter():
     err = np.full_like(spec, spec_err)
     dq = np.zeros(spec.size, dtype=bool)
     mask = LineMask([lam_a, lam_b], [1.0, 1.0])
-    _rvs, _errs, _c, v_grid, _ccf, _lo, _hi, _ng, ccf_std, *_rest = rv_per_chunks_line_mask(
+    _rvs, _errs, _c, vel_grid, _ccf, _lo, _hi, _ng, ccf_std, *_rest = rv_per_chunks_line_mask(
         wave,
         spec,
         err,
         dq,
         mask,
         chunk_width_vel="order",
-        v_min_m_s=-8_000.0,
-        v_max_m_s=8_000.0,
-        v_step_m_s=100.0,
+        vel_grid=_make_velocity_grid(-8_000.0, 8_000.0, 100.0),
         min_good_pixels=9,
         max_cores=1,
         return_ccf=True,

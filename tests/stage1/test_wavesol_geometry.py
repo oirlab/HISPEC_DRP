@@ -12,6 +12,10 @@ Regenerates ``comb_wavesol_fib*_order*_dpix.png`` under ``test_data/wavesol_inje
 
 from __future__ import annotations
 
+import pytest
+
+pytest.skip("Obsolete: uses the E2E simulation code removed on 2026-12-11.", allow_module_level=True)
+
 from pathlib import Path
 
 import pytest

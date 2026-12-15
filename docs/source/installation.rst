@@ -93,15 +93,11 @@ First install the testing dependencies. Quotes are needeed for some shells:
   pip install -e ".[test]"
 
 
-By default, testing data is downloaded to ``test_data/`` in the HISPEC DRP cache (see ``HISPECDRP_CACHE`` below). To specify a directory for the testing data, one can run:
-
 Run the tests with:
 
 .. code-block:: bash
 
-  pytest -s --datadir=/path/to/cache/dir/
-
-In both cases, the testing data is persistent and **not deleted** after tests are finished.
+  pytest -s
 
 
 Environment Variables
@@ -114,13 +110,13 @@ HISPEC DRP
 ++++++++++
 
 - **HISPECDRP_CACHE** (Optional)
-  Root directory of the HISPEC DRP cache. Default: ``<astropy cache>/hispecdrp`` (usually ``~/.astropy/cache/hispecdrp``). It holds ``calibrations/`` (the calibration cache unless ``KOA_CALIBRATION_CACHE`` is set), ``phoenix/`` (downloaded PHOENIX spectra), ``test_data/`` (downloaded testing data), ``test_cal_db/`` (the simulated calibration database the tests build) and ``logs/`` (log files unless ``HISPECDRP_LOG_DIR`` is set).
+  Root directory of the HISPEC DRP cache. Default: ``<astropy cache>/hispecdrp`` (usually ``~/.astropy/cache/hispecdrp``). It holds ``calibrations/`` (the calibration cache unless ``KOA_CALIBRATION_CACHE`` is set), ``phoenix/`` (downloaded PHOENIX spectra), ``test_data/`` (downloaded testing data), ``test_cal_db/`` (the simulated calibration database the tests build).
 
 - **HISPECDRP_INSTRUMENT_NAME** (Optional)
   Instrument name for calibration database. Default: "HISPEC".
 
 - **HISPECDRP_LOG_DIR** (Optional)
-  Directory for HISPEC DRP log files. Default: ``logs/`` in the HISPEC DRP cache.
+  Directory for HISPEC DRP log files. Default: the directory of the ``.py`` script that started Python, or the current working directory when there is no script (a notebook or an interactive session).
 
 - **HISPECDRP_LOG_LEVEL** (Optional)
   Logging level for HISPEC DRP log files. Default: "INFO". Options are: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL".

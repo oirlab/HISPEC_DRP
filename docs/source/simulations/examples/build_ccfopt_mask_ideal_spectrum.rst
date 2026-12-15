@@ -66,7 +66,7 @@ range). Equivalent helper: :func:`~hispecdrp.simulations.simulate_spectra.make_c
 
    from hispecdrp.driver.logging import quiet_pipeline_logging
    from hispecdrp.simulations.simulate_spectra import make_ccfopt_mask
-   from hispecdrp.primitives.utils.line_masks import LineMask
+   from hispecdrp.primitives.utils.ccf.line_masks import LineMask
 
    # This suppresses logging from the pipeline so the output is cleaner
    with quiet_pipeline_logging():

@@ -4,8 +4,7 @@ Limitations and Known Issues
 Simulation fidelity
 -------------------
 
-* **Tellurics** — not fully modeled in the default rate-map path; line-mask utilities can
-  apply telluric filters offline (:mod:`hispecdrp.utils.line_mask_utils`).
+* **Tellurics** — not fully modeled in the default rate-map path.
 * **pyechelle photon ray-tracing** — optional; E2E default is native ``prf_convolution``
   (faster, noiseless rate map + Poisson noise applied in ``create_ramp``).
 * **Fiberflat SED** — dummy fiberflats use a 1000 K blackbody, not a facility halogen

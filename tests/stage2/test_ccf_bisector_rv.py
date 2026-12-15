@@ -19,7 +19,6 @@ import pytest
 
 from hispecdrp.primitives.utils.ccf.ccf_utils import (
     CCFBisectorConfig,
-    effective_ccf_v_step_for_fit,
     fit_ccf_rv,
     fit_ccf_rv_bisector,
 )
@@ -75,7 +74,7 @@ def _bisector_mc_calibration(
                 baseline=0.08,
                 v_step_m_s=v_step_m_s,
             )
-            vs = effective_ccf_v_step_for_fit(v)
+            vs = float(v[1] - v[0])
             rv, rv_err = fit_ccf_rv_bisector(v, ccf, vs, ccf_err=None)
             biases.append(rv - (true_rv_m_s + float(d)))
             errs.append(rv_err)
@@ -94,7 +93,7 @@ def _bisector_mc_calibration(
                 noise_sigma=noise_sigma,
                 rng=rng,
             )
-            vs = effective_ccf_v_step_for_fit(v)
+            vs = float(v[1] - v[0])
             rv, rv_err = fit_ccf_rv_bisector(v, ccf, vs, ccf_err=ccf_err)
             biases.append(rv - true_rv_m_s)
             errs.append(rv_err)
@@ -175,7 +174,7 @@ def test_ccf_bisector_rv_on_dummy_gaussian(tmp_path):
         baseline=0.08,
         v_step_m_s=25.0,
     )
-    v_step = effective_ccf_v_step_for_fit(v)
+    v_step = float(v[1] - v[0])
 
     rv, rv_err, diag = fit_ccf_rv_bisector(
         v,
@@ -232,7 +231,7 @@ def test_ccf_bisector_rv_uncertainty_calibration_noisy():
 def test_ccf_bisector_rv_offset_scan(true_rv_m_s: float):
     """Bisector RV remains near injected center for several offsets."""
     v, ccf, ccf_err = _dummy_gaussian_ccf(true_rv_m_s, v_step_m_s=20.0)
-    v_step = effective_ccf_v_step_for_fit(v)
+    v_step = float(v[1] - v[0])
     rv, rv_err = fit_ccf_rv_bisector(v, ccf, v_step, ccf_err=None)
     assert np.isfinite(rv) and np.isfinite(rv_err)
     assert abs(rv - true_rv_m_s) < 5.0 * v_step
@@ -242,7 +241,7 @@ def test_ccf_bisector_vs_gaussian_on_clean_ccf():
     """On a noiseless symmetric Gaussian, bisector and Gaussian fits agree."""
     true_rv = 42.0
     v, ccf, _ = _dummy_gaussian_ccf(true_rv, v_step_m_s=10.0, amplitude=1.0, baseline=0.0)
-    v_step = effective_ccf_v_step_for_fit(v)
+    v_step = float(v[1] - v[0])
     rv_bis, err_bis = fit_ccf_rv_bisector(v, ccf, v_step)
     rv_g, err_g = fit_ccf_rv(v, ccf, v_step)
     assert abs(rv_bis - true_rv) < 1.0

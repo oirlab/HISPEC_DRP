@@ -350,6 +350,8 @@ def test_stellar_rv_primitive_recovers_rv_per_chunk_synthetic(spectrograph):
         do_fibers=["1"],
         do_orders=orders,
         chunk_width_vel="order",
+        # The lines are 50 km/s wide, so the CCF needs a broad grid (±500 km/s about 0).
+        vel_half_window=500_000.0,
         debug_ccf=False,
     )
     assert result is not None

@@ -9,7 +9,7 @@ import numpy as np
 from tests.utils import make_ramp_model
 from hispecdrp.simulations.simulate_cals import make_stage0_cals
 
-def test_save_result_primitive(tmp_path, datadir):
+def test_save_result_primitive(tmp_path):
     
     shape = (100, 100)
 
@@ -88,7 +88,7 @@ def test_save_result_primitive(tmp_path, datadir):
     assert result_model._filepath is None
 
 
-def test_save_result_pipeline(tmp_path, datadir):
+def test_save_result_pipeline(tmp_path):
     
     np.random.seed(12345)
     
