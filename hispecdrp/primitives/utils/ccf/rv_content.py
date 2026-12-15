@@ -1,4 +1,4 @@
-"""Photon-limited RV content and Doppler wavelength mapping for spectra."""
+"""Computes the photon-limited RV content of a spectrum."""
 from __future__ import annotations
 
 import numpy as np
