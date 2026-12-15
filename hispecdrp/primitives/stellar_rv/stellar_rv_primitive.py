@@ -13,15 +13,10 @@ from astropy.stats import mad_std
 
 from ..base_primitive import BasePrimitive
 from ... import datamodels
-from ...datamodels.dqflags import DQ_FLAGS
-from ...datamodels.extensions import RVCCF_CCF_ELEM_DTYPE
-from ...utils.physical_constants import C_M_S
 
 from ..utils.ccf.rv_combine_utils import combine_rvs_median_mad
 
-from ...utils.parallelization_utils import resolve_numba_threads
 from ..utils.ccf.ccf_utils import run_ccf_line_mask_for_fiber
-from ...utils.spectral_template_utils import resolve_stellar_template_to_log_micron
 from ..utils.ccf.line_masks import LineMask, filter_lines, make_line_mask_from_template
 from ..utils.spectral_utils import get_fiber_spectrum
 
@@ -343,8 +338,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
 
     def get_stellar_template(
-        self,
-        model : datamodels.L2Model | None = None
+        self, *args, **kwargs,
     ) -> tuple[np.ndarray, np.ndarray]:
         raise NotImplementedError("Not implemented yet")
         #return template_wave, template_flux
@@ -585,7 +579,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         return rvccf_table
 
 
-    def run_algorithm_template():
+    def run_algorithm_template(self, *args, **kwargs):
         raise NotImplementedError("Not implemented yet")
         #
 

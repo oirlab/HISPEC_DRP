@@ -34,8 +34,6 @@ def combine_rvs_median_mad(
     rv_valid = rvs[valid]
     median_rv = float(np.nanmedian(rv_valid))
     mad_rv = mad_std(rv_valid, ignore_nan=True)
-    if mad_rv <= 0:
-        mad_rv = np.nanstd(rv_valid)
     # Per-chunk threshold: MAD floor keeps mutually consistent points; larger
     # formal σ widens the gate so noisy chunks are not rejected on scatter alone.
     thresh = float(outlier_sigma) * np.maximum(float(mad_rv), np.asarray(rv_errs, dtype=np.float64))

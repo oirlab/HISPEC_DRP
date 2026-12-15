@@ -27,7 +27,7 @@ Velocities are **m s\\ :sup:`−1`** unless a function states otherwise.
 See :mod:`hispecdrp.primitives.utils.ccf` for full docstrings and references.
 """
 
-from .ccf import run_ccf_line_mask_for_fiber
+from .ccf.ccf_utils import run_ccf_line_mask_for_fiber
 from .ccf.line_masks import LineMask, restrict_mask_to_chunk
 
 from .ccf.rv_combine_utils import combine_rvs_median_mad
