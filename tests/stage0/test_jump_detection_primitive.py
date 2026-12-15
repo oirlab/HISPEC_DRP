@@ -1,99 +1,66 @@
-"""Tests for jump detection primitives.
-"""
-from hispecdrp import datamodels
-from hispecdrp.simulations import create_ramp
-from hispecdrp import jump_detection_difference
-from hispecdrp import jump_detection_jwst
+"""Tests for ``JumpDetectionPrimitive``."""
+
 import numpy as np
 
-def test_jump_detection_primitive(tmp_path):
+from hispecdrp import JumpDetectionPrimitive
+from hispecdrp import datamodels
+from tests.utils import make_ramp_model
+
+
+def test_jump_detection_primitive():
+    """Checks that both methods flag exactly the injected jumps, and that neither flags anything at a very high threshold."""
     np.random.seed(12345)
 
-    slope = 10
-    ny,nx = 10,10
-    source = np.full((ny,nx), slope, dtype=np.float32)
+    Nrows, Ncols = 10, 10
+    source = np.full((Nrows, Ncols), 10, dtype=np.float32)
+    gain_model = datamodels.GainModel(gain=np.ones((Nrows, Ncols), dtype=np.float32))
+    rn_model = datamodels.ReadNoiseModel(rn=np.full((Nrows, Ncols), 10.0, dtype=np.float32))
 
-    gain_val = 1.0
-    read_noise_val = 10.0
-
-    gain_data = np.ones((ny, nx), dtype=np.float32) * gain_val
-    read_noise_data = np.ones((ny, nx), dtype=np.float32) * read_noise_val
-
-    ramp_data = create_ramp(
-        source, readtime=1.0, n_reads=16,
-        gain=gain_val, flat = 1, dark = 0, bias = 1000,
-        kTC_noise = 50, read_noise=read_noise_val, poisson_noise=True, convert_to_uint16 = True,
-        nonlin_coeffs=None, clip_ramps = False
+    ramp_model = make_ramp_model(
+        source=source,
+        readtime=1.0,
+        n_reads=16,
+        gain=1.0,
+        flat=1,
+        dark=0,
+        bias=1000,
+        kTC_noise=50,
+        read_noise=10.0,
+        poisson_noise=True,
+        convert_to_uint16=True,
+        nonlin_coeffs=None,
+        clip_ramps=False,
     )
-    ramp_model = datamodels.RampModel(
-        data=ramp_data['data'],
-        dq_raw=ramp_data['dq_raw'],
-        meta=ramp_data['meta']
-    )
 
-    # Modify rows to insert a jump of 100 on specified reads in pixel at specified column
-    # Also, create a comparison array with JUMP_DET flag set
+    # Add jumps of 100 DN, starting at the given read, to the given pixels, and mark them in the expected dq_raw.
     jump_val = 100
     reads = [2, 8, 2, 5]
     rows = [5, 5, 2, 4]
     cols = [5, 5, 6, 7]
-    dq_comp = np.zeros(ramp_model.dq_raw.shape, dtype=np.uint8)
+    expected_dq_raw = np.zeros(ramp_model.dq_raw.shape, dtype=np.uint8)
     for read, row, col in zip(reads, rows, cols):
         ramp_model.data[read:, row, col] += jump_val
-        dq_comp[read, row, col] = np.uint8(datamodels.DQ_FLAGS['JUMP_DET'])
+        expected_dq_raw[read, row, col] = np.uint8(datamodels.DQ_FLAGS['JUMP_DET'])
 
-    dq_pixel = np.zeros((ny,nx), dtype=np.uint32)
-
-    # At this threshold, both methods should work
-    thresh = 6.0
-
-    jump_detection_jwst(
-        ramp_model.data, 
-        ramp_model.dq_raw, 
-        dq_pixel, 
-        gain=gain_data,
-        rdnoise=read_noise_data,
-        rejection_threshold=thresh
+    model_result = JumpDetectionPrimitive.call(
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='jwst', rejection_threshold=6.0
     )
+    np.testing.assert_array_equal(model_result.dq_raw, expected_dq_raw)
 
-    np.testing.assert_array_equal(dq_comp, ramp_model.dq_raw)
+    model_result = JumpDetectionPrimitive.call(
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='tpd', rejection_threshold=5.0
+    )
+    np.testing.assert_array_equal(model_result.dq_raw, expected_dq_raw)
 
-    # Reinitialize the dq_raw array
-    ramp_model.dq_raw = np.zeros(ramp_model.data.shape, dtype=np.uint8)
+    # At this threshold, no jumps are found.
+    no_jumps = np.zeros(ramp_model.dq_raw.shape, dtype=np.uint8)
 
-    thresh = 5.0
+    model_result = JumpDetectionPrimitive.call(
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='jwst', rejection_threshold=100.0
+    )
+    np.testing.assert_array_equal(model_result.dq_raw, no_jumps)
 
-    jump_detection_difference(ramp_model.data, 
-                              ramp_model.dq_raw, 
-                              dq_pixel, 
-                              gain=gain_data,
-                              rdnoise=read_noise_data,
-                              rejection_threshold=thresh)
-
-    np.testing.assert_array_equal(dq_comp, ramp_model.dq_raw)
-
-    # At this threshold, no jumps should be identified
-    thresh = 100.0
-    dq_comp = np.zeros(ramp_model.dq_raw.shape, dtype=np.uint8)
-    ramp_model.dq_raw = np.zeros(ramp_model.data.shape, dtype=np.uint8)
-
-    jump_detection_jwst(ramp_model.data, 
-                            ramp_model.dq_raw, 
-                            dq_pixel, 
-                            gain=gain_data,
-                            rdnoise=read_noise_data,
-                            rejection_threshold=thresh)
-
-    np.testing.assert_array_equal(dq_comp, ramp_model.dq_raw)
-
-    # Reinitialize the dq_raw array
-    ramp_model.dq_raw = np.zeros(ramp_model.data.shape, dtype=np.uint8)
-
-    jump_detection_difference(ramp_model.data, 
-                              ramp_model.dq_raw, 
-                              dq_pixel, 
-                              gain=gain_data,
-                              rdnoise=read_noise_data,
-                              rejection_threshold=thresh)
-
-    np.testing.assert_array_equal(dq_comp, ramp_model.dq_raw)
+    model_result = JumpDetectionPrimitive.call(
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='tpd', rejection_threshold=100.0
+    )
+    np.testing.assert_array_equal(model_result.dq_raw, no_jumps)

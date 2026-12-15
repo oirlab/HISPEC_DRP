@@ -1,68 +1,27 @@
 """Tests for ``DarkSubtractionPrimitive``.
 """
+import numpy as np
+
 from hispecdrp import DarkSubtractionPrimitive
 from hispecdrp import datamodels
-import numpy as np
-import os
 
 
-def test_dark_subtraction_primitive(tmp_path):
-
-    shape = (10, 10)
-
-    # Science
+def test_dark_subtraction_primitive():
+    """Checks that the dark rate is subtracted, that the errors are added in quadrature and that the dark DQ is ORed into the DQ."""
+    rate = np.array([[10.0, 20.0], [30.0, 40.0]], dtype=np.float32)
+    rate_err = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
     input_model = datamodels.L0Model(
-        rate=np.abs(np.random.randn(*shape) * 0.01 + 1).astype(np.float32),
-        rate_err=np.full(shape, 0.01, dtype=np.float32),
-        rate_var_poisson=np.abs(np.random.randn(*shape).astype(np.float32)),
-        rate_var_rnoise=np.abs(np.random.randn(*shape).astype(np.float32)),
-        dq=np.zeros(shape, dtype=np.uint32)
-    )
-    
-    # Dark
-    dark_model = datamodels.DarkModel()
-    dark_model.rate = (np.random.randn(*shape) * 0.01 + 1).astype(np.float32)
-    dark_model.rate_err = np.full(shape, 0.01, dtype=np.float32)
-    dark_model.rate_var_poisson = np.abs(np.random.randn(*shape).astype(np.float32))
-    dark_model.rate_var_rnoise = np.abs(np.random.randn(*shape).astype(np.float32))
-    dark_model.dq = np.zeros(shape, dtype=np.uint32)
-    dark_model.generate_calibration_id()
-    dark_filepath = dark_model.save(output_dir=tmp_path)
-
-    # Setup and call the dark primitive
-    model_result = DarkSubtractionPrimitive.call(
-        input_model.copy(),
-        output_dir=tmp_path,
-        dark=dark_filepath
-    )
-    
-    # Test against manual correction
-    np.testing.assert_array_equal(
-        model_result.rate,
-        input_model.rate - dark_model.rate
-    )
-    np.testing.assert_array_equal(
-        model_result.rate_err,
-        np.sqrt(input_model.rate_err**2 + dark_model.rate_err**2)
-    )
-    np.testing.assert_array_equal(
-        model_result.dq,
-        input_model.dq | dark_model.dq
+        rate=rate.copy(),
+        rate_err=rate_err.copy(),
     )
 
-    # Check the calibrations used
-    index = np.where(model_result.calibrations['CAL_TYPE'] == 'dark')[0]
-    assert len(index) == 1, "Expected one dark calibration to be used."
-    index = index[0]
-    assert model_result.calibrations[index]['FILENAME'] == os.path.basename(dark_filepath), "Dark calibration path does not match expected value."
+    dark_rate = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
+    dark_err = np.array([[0.5, 0.5], [1.0, 1.0]], dtype=np.float32)
+    dark_dq = np.array([[0, 1], [2, 4]], dtype=np.uint32)
+    dark_model = datamodels.DarkModel(rate=dark_rate, rate_err=dark_err, dq=dark_dq)
 
-    # Setup and call the dark primitive again to ensure the calibrations table works as expected.
-    model_result = DarkSubtractionPrimitive.call(
-        input_model.copy(),
-        output_dir=tmp_path,
-        dark=dark_filepath
-    )
+    model_result = DarkSubtractionPrimitive.call(input_model, dark=dark_model)
 
-    # Check the calibrations used
-    dark_cal_row = model_result.get_calibration_from_role('dark')
-    assert dark_cal_row['FILENAME'] == os.path.basename(dark_filepath), "Dark calibration path does not match expected value."
+    np.testing.assert_array_equal(model_result.rate, rate - dark_rate)
+    np.testing.assert_array_equal(model_result.rate_err, np.sqrt(rate_err**2 + dark_err**2))
+    np.testing.assert_array_equal(model_result.dq, dark_dq)

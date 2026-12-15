@@ -1,52 +1,30 @@
-"""Unit tests for the saturation check primitive."""
+"""Tests for ``CheckSaturationPrimitive``."""
 
 import numpy as np
-import pytest
 
+from hispecdrp import CheckSaturationPrimitive
 from hispecdrp import datamodels
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
-from hispecdrp.primitives.saturation.saturation_primitive import CheckSaturationPrimitive
 
 
 def test_saturation_primitive():
-    """CheckSaturationPrimitive flags pixels at or above saturation threshold."""
-    n_reads, ny, nx = 4, 6, 6
+    """Checks that reads at or above the saturation threshold are flagged from the first saturated read on, and that the saturation DQ is ORed into the DQ."""
+    Nreads, Nrows, Ncols = 4, 2, 2
     sat_thresh_value = 1000
 
-    # Ramp: one pixel (1, 1) exceeds threshold at read 2 onward
-    ramp_data = np.ones((n_reads, ny, nx), dtype=np.uint16) * 100
-    ramp_data[2:, 1, 1] = sat_thresh_value + 10  # saturated from read 2
-    dq_raw = np.zeros((n_reads, ny, nx), dtype=np.uint8)
-    dq = np.zeros((ny, nx), dtype=np.uint32)
-    meta = {
-        "instrument_name": "HISPEC",
-        "datetime_obs": "2024-01-01T00:00:00",
-        "mjd_start": 60320.0,
-    }
-    ramp_model = datamodels.RampModel(
-        data=ramp_data.copy(),
-        dq_raw=dq_raw.copy(),
-        dq=dq.copy(),
-        meta=meta,
-    )
-    ramp_model.meta.filename = "simulated_ramp.fits"
+    # Ramps of 100 DN, except pixel (1, 1), which goes above the threshold from read 2 on.
+    ramp_data = np.full((Nreads, Nrows, Ncols), 100, dtype=np.uint16)
+    ramp_data[2:, 1, 1] = sat_thresh_value + 10
+    ramp_model = datamodels.RampModel(data=ramp_data.copy())
 
-    # Saturation calibration: uniform threshold (SAT_THRESH is UInt16)
-    sat_map_u16 = np.full((ny, nx), sat_thresh_value, dtype=np.uint16)
-    sat_dq = np.zeros((ny, nx), dtype=np.uint32)
-    saturation_model = datamodels.SaturationModel(
-        sat_thresh=sat_map_u16,
-        dq=sat_dq,
-    )
+    sat_thresh = np.full((Nrows, Ncols), sat_thresh_value, dtype=np.uint16)
+    sat_dq = np.array([[0, 1], [0, 0]], dtype=np.uint32)
+    saturation_model = datamodels.SaturationModel(sat_thresh=sat_thresh, dq=sat_dq)
 
-    out = CheckSaturationPrimitive.call(ramp_model, saturation=saturation_model)
-    assert out is not None
-    assert out.data.shape == (n_reads, ny, nx)
-    assert out.dq_raw.shape == (n_reads, ny, nx)
-    # Primitive sets SATURATED/DO_NOT_USE only in dq_raw (per-read), not in the 2D dq
-    saturated_u8 = np.uint8(DQ_FLAGS["SATURATED"])
-    do_not_use_u8 = np.uint8(DQ_FLAGS["DO_NOT_USE"])
-    dq_raw_pixel = out.dq_raw[:, 1, 1]
-    assert np.any((dq_raw_pixel & saturated_u8) != 0) or np.any(
-        (dq_raw_pixel & do_not_use_u8) != 0
-    ), "Pixel (1,1) should be flagged in dq_raw (saturated from read 2)"
+    model_result = CheckSaturationPrimitive.call(ramp_model, saturation=saturation_model)
+
+    # Pixel (1, 1) is flagged SATURATED and DO_NOT_USE from read 2 on, and nothing else is flagged.
+    expected_dq_raw = np.zeros((Nreads, Nrows, Ncols), dtype=np.uint8)
+    expected_dq_raw[2:, 1, 1] = DQ_FLAGS["SATURATED"] | DQ_FLAGS["DO_NOT_USE"]
+    np.testing.assert_array_equal(model_result.dq_raw, expected_dq_raw)
+    np.testing.assert_array_equal(model_result.dq, sat_dq)
