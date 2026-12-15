@@ -11,7 +11,7 @@ def get_cache_dir() -> str:
 
     The root is the ``HISPECDRP_CACHE`` environment variable when it is set, and
     ``<astropy cache>/hispecdrp`` otherwise. It holds the subdirectories
-    ``calibrations/``, ``phoenix/``, ``test_data/`` and ``test_cal_db/``.
+    ``calibrations/``, ``phoenix/``, ``test_data/``, ``test_cal_db/`` and ``test_calibrations/``.
 
     Returns
     -------
