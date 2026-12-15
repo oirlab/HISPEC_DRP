@@ -11,8 +11,7 @@ HDF PSF stamps are large (``~256×256`` oversampled). Full-order assembly of
 every stamp weight for all ``4096`` spectral samples can exceed 16 GB. Prefer:
 
 - ``pix_range=(lo, hi)`` for windowed extracts (readiness / fidelity),
-- ``psf_rel_threshold`` to crop near-zero stamp wings,
-- a single process-wide HDF cache (see ``e2e_pipeline.clear_hdf_model_cache``).
+- ``psf_rel_threshold`` to crop near-zero stamp wings.
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 from scipy import sparse
-from scipy.interpolate import PchipInterpolator
 from scipy.sparse.linalg import factorized
 
 
@@ -82,7 +80,6 @@ def _emit_oriented_deposit_weights(
 
 def crop_psf_stamp(
     stamp: np.ndarray,
-    *,
     rel_threshold: float = 1.0e-2,
 ) -> tuple[np.ndarray, float, float]:
     """
@@ -160,13 +157,6 @@ def deposit_psf_to_oriented(
                         det_oriented[orow, ocol] += val * wy * wx
 
 
-def _psf_oversample(block: dict, pixelsize: float) -> float:
-    spacing = float(block.get("psf_data_spacing", pixelsize))
-    if spacing <= 0.0:
-        return 1.0
-    return float(pixelsize) / spacing
-
-
 def _nearest_psf_index(psfw: np.ndarray, lam: float) -> int:
     return int(np.argmin(np.abs(psfw - float(lam))))
 
@@ -174,7 +164,6 @@ def _nearest_psf_index(psfw: np.ndarray, lam: float) -> int:
 def forward_psf_deposit_oriented(
     spec: np.ndarray,
     wave: np.ndarray,
-    *,
     fx_native,
     fy_native,
     psfw: np.ndarray,
@@ -231,7 +220,6 @@ def extract_spectrum_spectroperfectionism(
     rate: np.ndarray,
     rate_var: np.ndarray,
     wave: np.ndarray,
-    *,
     fx_native,
     fy_native,
     psfw: np.ndarray,
@@ -454,59 +442,3 @@ def extract_spectrum_spectroperfectionism(
         "n_stamps": int(len(needed)),
         "n_coo": int(n_coo),
     }
-
-
-def extract_order_spectroperfectionism_from_hdf(
-    rate: np.ndarray,
-    rate_var: np.ndarray,
-    *,
-    spectrograph: str,
-    fiber: int,
-    order: int,
-    wave: np.ndarray | None = None,
-    spectral_bandwidth: int | None = None,
-    pix_range: tuple[int, int] | None = None,
-    psf_rel_threshold: float = 1.0e-2,
-    rate_dq: np.ndarray | None = None,
-) -> dict[str, np.ndarray]:
-    """SP extract one echelle order using HDF PSF stamps + deposit-inverse WAVE."""
-    from ...simulations.e2e_pipeline import (
-        _load_hdf_model_data,
-        get_sim_hdf_trace_grids,
-    )
-
-    spectrograph = str(spectrograph).upper()
-    fiber = int(fiber)
-    order = int(order)
-    _, model_data = _load_hdf_model_data(spectrograph)
-    pixelsize = float(model_data.get("pixelsize", 1.0))
-    nx = int(model_data.get("nx", rate.shape[0]))
-    block = model_data[f"fiber_{fiber}"][order]
-    ow = np.asarray(block["xy_wavelengths"], dtype=np.float64)
-    ox = np.asarray(block["x"], dtype=np.float64)
-    oy = np.asarray(block["y"], dtype=np.float64)
-    psfw = np.asarray(block["psf_wavelengths"], dtype=np.float64)
-    psf_stamps = block["psf_stamps"]
-    oversample = _psf_oversample(block, pixelsize)
-    fx = PchipInterpolator(ow, ox, extrapolate=True)
-    fy = PchipInterpolator(ow, oy, extrapolate=True)
-
-    if wave is None:
-        grids = get_sim_hdf_trace_grids(spectrograph)
-        wave = np.asarray(grids[fiber][order]["wavelength"], dtype=np.float64)
-
-    return extract_spectrum_spectroperfectionism(
-        rate,
-        rate_var,
-        wave,
-        fx_native=fx,
-        fy_native=fy,
-        psfw=psfw,
-        psf_stamps=psf_stamps,
-        oversample=oversample,
-        nx_native=nx,
-        spectral_bandwidth=spectral_bandwidth,
-        pix_range=pix_range,
-        psf_rel_threshold=psf_rel_threshold,
-        rate_dq=rate_dq,
-    )

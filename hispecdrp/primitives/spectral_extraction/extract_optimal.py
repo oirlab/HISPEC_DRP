@@ -1,4 +1,4 @@
-"""Optimal spectral extraction (Horne), with optional iso-λ shear."""
+"""Optimal spectral extraction (Horne)."""
 
 from __future__ import annotations
 
@@ -6,60 +6,10 @@ from numba import njit
 import numpy as np
 
 from ...datamodels.dqflags import DQ_FLAGS
+from ..utils.stats import get_noiseless_errors
 from .extraction_utils import get_extraction_window
 
 DO_NOT_USE = DQ_FLAGS["DO_NOT_USE"]
-
-
-@njit(nogil=True, parallel=False, cache=True)
-def _interp_spectral_sample(
-    arr: np.ndarray,
-    x_frac: float,
-    y: int,
-    orders_are_vertical: bool,
-) -> float:
-    """Linear interpolate ``arr`` along the spectral axis at cross-disp ``y``."""
-    if orders_are_vertical:
-        n_spec = arr.shape[0]
-        if x_frac <= 0.0:
-            return float(arr[0, y])
-        if x_frac >= n_spec - 1:
-            return float(arr[n_spec - 1, y])
-        i0 = int(np.floor(x_frac))
-        t = x_frac - i0
-        return float((1.0 - t) * arr[i0, y] + t * arr[i0 + 1, y])
-    n_spec = arr.shape[1]
-    if x_frac <= 0.0:
-        return float(arr[y, 0])
-    if x_frac >= n_spec - 1:
-        return float(arr[y, n_spec - 1])
-    i0 = int(np.floor(x_frac))
-    t = x_frac - i0
-    return float((1.0 - t) * arr[y, i0] + t * arr[y, i0 + 1])
-
-
-@njit(nogil=True, parallel=False, cache=True)
-def _nearest_dq_sample(
-    dq: np.ndarray,
-    x_frac: float,
-    y: int,
-    orders_are_vertical: bool,
-) -> np.uint32:
-    if orders_are_vertical:
-        n_spec = dq.shape[0]
-        i0 = int(np.floor(x_frac + 0.5))
-        if i0 < 0:
-            i0 = 0
-        if i0 > n_spec - 1:
-            i0 = n_spec - 1
-        return np.uint32(dq[i0, y])
-    n_spec = dq.shape[1]
-    i0 = int(np.floor(x_frac + 0.5))
-    if i0 < 0:
-        i0 = 0
-    if i0 > n_spec - 1:
-        i0 = n_spec - 1
-    return np.uint32(dq[y, i0])
 
 
 def extract_spectrum_optimal(
@@ -80,17 +30,9 @@ def extract_spectrum_optimal(
     dq_output: np.ndarray | None = None,
     mid_time_output: np.ndarray | None = None,
     orders_are_vertical: bool = True,
-    shear: np.ndarray | None = None,
 ) -> dict:
     """
     Optimal spectral extraction.
-
-    Parameters
-    ----------
-    shear : np.ndarray | None
-        Optional iso-λ shear ``∂(spectral)/∂(cross-disp)`` per spectral sample
-        (same length as ``trace_positions``). When set, data/profile are sampled
-        along ``x' = x + shear[x] * (y - y_c)`` before the Horne sum.
     """
     ny, nx = input_data.shape
     if pix_range is None:
@@ -115,6 +57,10 @@ def extract_spectrum_optimal(
     if input_mid_time is None:
         input_mid_time = np.zeros((ny, nx), dtype=np.float64)
 
+    # Noiseless input: weight every pixel equally, and give the output zero errors below.
+    valid = np.isfinite(input_data) & ((input_dq & DO_NOT_USE) == 0)
+    input_err, noiseless = get_noiseless_errors(input_err, 1.0, valid=valid)
+
     if spec_output is None:
         spec_output = np.full(npix, np.nan, dtype=data_dtype)
     if err_output is None:
@@ -128,60 +74,30 @@ def extract_spectrum_optimal(
     if mid_time_output is None:
         mid_time_output = np.full(npix, np.nan, dtype=input_mid_time.dtype)
 
-    trace_positions = np.asarray(trace_positions, dtype=np.float64)
-    if shear is None:
-        shear_arr = np.zeros(trace_positions.shape[0], dtype=np.float64)
-        use_shear = False
-    else:
-        shear_arr = np.asarray(shear, dtype=np.float64)
-        if shear_arr.shape[0] != trace_positions.shape[0]:
-            raise ValueError(
-                "shear must match trace_positions length "
-                f"({shear_arr.shape[0]} != {trace_positions.shape[0]})"
-            )
-        use_shear = bool(np.any(np.isfinite(shear_arr) & (np.abs(shear_arr) > 1.0e-12)))
+    _extract_optimal_numba(
+        input_data=input_data,
+        input_err=input_err,
+        input_dq=input_dq,
+        input_var_rnoise=input_var_rnoise,
+        input_var_poisson=input_var_poisson,
+        input_mid_time=input_mid_time,
+        trace_positions=np.asarray(trace_positions, dtype=np.float64),
+        profile=profile,
+        extraction_aperture=extraction_aperture,
+        pix_range=pix_range,
+        spec_output=spec_output,
+        err_output=err_output,
+        var_rnoise_output=var_rnoise_output,
+        var_poisson_output=var_poisson_output,
+        dq_output=dq_output,
+        mid_time_output=mid_time_output,
+        orders_are_vertical=orders_are_vertical,
+    )
 
-    if use_shear:
-        _extract_optimal_sheared_numba(
-            input_data=np.asarray(input_data, dtype=np.float64),
-            input_err=np.asarray(input_err, dtype=np.float64),
-            input_dq=np.asarray(input_dq, dtype=np.uint32),
-            input_var_rnoise=np.asarray(input_var_rnoise, dtype=np.float64),
-            input_var_poisson=np.asarray(input_var_poisson, dtype=np.float64),
-            input_mid_time=np.asarray(input_mid_time, dtype=np.float64),
-            trace_positions=trace_positions,
-            profile=np.asarray(profile, dtype=np.float64),
-            shear=shear_arr,
-            extraction_aperture=float(extraction_aperture),
-            pix_range=pix_range,
-            spec_output=spec_output.astype(np.float64, copy=False),
-            err_output=err_output.astype(np.float64, copy=False),
-            var_rnoise_output=var_rnoise_output.astype(np.float64, copy=False),
-            var_poisson_output=var_poisson_output.astype(np.float64, copy=False),
-            dq_output=dq_output,
-            mid_time_output=mid_time_output.astype(np.float64, copy=False),
-            orders_are_vertical=orders_are_vertical,
-        )
-    else:
-        _extract_optimal_numba(
-            input_data=input_data,
-            input_err=input_err,
-            input_dq=input_dq,
-            input_var_rnoise=input_var_rnoise,
-            input_var_poisson=input_var_poisson,
-            input_mid_time=input_mid_time,
-            trace_positions=trace_positions,
-            profile=profile,
-            extraction_aperture=extraction_aperture,
-            pix_range=pix_range,
-            spec_output=spec_output,
-            err_output=err_output,
-            var_rnoise_output=var_rnoise_output,
-            var_poisson_output=var_poisson_output,
-            dq_output=dq_output,
-            mid_time_output=mid_time_output,
-            orders_are_vertical=orders_are_vertical,
-        )
+    if noiseless:
+        err_output[np.isfinite(err_output)] = 0.0
+        var_rnoise_output[np.isfinite(var_rnoise_output)] = 0.0
+        var_poisson_output[np.isfinite(var_poisson_output)] = 0.0
 
     return dict(
         spec=spec_output,
@@ -350,92 +266,6 @@ def _extract_optimal_numba(
             T = input_mid_time[window_inds, x].copy()
 
         M_in = np.ones(D.size, dtype=np.bool_)
-        spec, err, var_rn, var_p, dq, mid = _horne_accumulate(
-            D, D_var, D_var_poisson, D_var_rnoise, D_dq, P, T, W, M_in
-        )
-        spec_output[x] = spec
-        err_output[x] = err
-        var_rnoise_output[x] = var_rn
-        var_poisson_output[x] = var_p
-        dq_output[x] = dq
-        mid_time_output[x] = mid
-
-
-@njit(nogil=True, parallel=False, cache=True)
-def _extract_optimal_sheared_numba(
-    input_data: np.ndarray,
-    input_err: np.ndarray,
-    input_dq: np.ndarray,
-    input_var_rnoise: np.ndarray,
-    input_var_poisson: np.ndarray,
-    input_mid_time: np.ndarray,
-    trace_positions: np.ndarray,
-    profile: np.ndarray,
-    shear: np.ndarray,
-    extraction_aperture: float,
-    pix_range: tuple,
-    spec_output: np.ndarray,
-    err_output: np.ndarray,
-    var_rnoise_output: np.ndarray,
-    var_poisson_output: np.ndarray,
-    dq_output: np.ndarray,
-    mid_time_output: np.ndarray,
-    orders_are_vertical: bool = True,
-):
-    n_cross = input_data.shape[1] if orders_are_vertical else input_data.shape[0]
-
-    for x in range(pix_range[0], pix_range[1] + 1):
-        yc = trace_positions[x]
-        window_inds, W = get_extraction_window(yc, extraction_aperture, n_cross)
-        if len(window_inds) == 0 or np.sum(W) <= 0.0:
-            spec_output[x] = np.nan
-            err_output[x] = np.nan
-            var_rnoise_output[x] = np.nan
-            var_poisson_output[x] = np.nan
-            dq_output[x] = DO_NOT_USE
-            mid_time_output[x] = np.nan
-            continue
-
-        s = shear[x]
-        if not np.isfinite(s):
-            s = 0.0
-
-        nwin = len(window_inds)
-        D = np.empty(nwin, dtype=np.float64)
-        D_err = np.empty(nwin, dtype=np.float64)
-        D_var_poisson = np.empty(nwin, dtype=np.float64)
-        D_var_rnoise = np.empty(nwin, dtype=np.float64)
-        D_dq = np.empty(nwin, dtype=np.uint32)
-        P = np.empty(nwin, dtype=np.float64)
-        T = np.empty(nwin, dtype=np.float64)
-        M_in = np.ones(nwin, dtype=np.bool_)
-
-        for k in range(nwin):
-            y = int(window_inds[k])
-            x_frac = float(x) + s * (float(y) - float(yc))
-            D[k] = _interp_spectral_sample(
-                input_data, x_frac, y, orders_are_vertical
-            )
-            D_err[k] = _interp_spectral_sample(
-                input_err, x_frac, y, orders_are_vertical
-            )
-            D_var_poisson[k] = _interp_spectral_sample(
-                input_var_poisson, x_frac, y, orders_are_vertical
-            )
-            D_var_rnoise[k] = _interp_spectral_sample(
-                input_var_rnoise, x_frac, y, orders_are_vertical
-            )
-            P[k] = _interp_spectral_sample(
-                profile, x_frac, y, orders_are_vertical
-            )
-            T[k] = _interp_spectral_sample(
-                input_mid_time, x_frac, y, orders_are_vertical
-            )
-            D_dq[k] = _nearest_dq_sample(
-                input_dq, x_frac, y, orders_are_vertical
-            )
-
-        D_var = D_err * D_err
         spec, err, var_rn, var_p, dq, mid = _horne_accumulate(
             D, D_var, D_var_poisson, D_var_rnoise, D_dq, P, T, W, M_in
         )
