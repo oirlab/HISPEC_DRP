@@ -16,7 +16,8 @@ class RampModel(DataModel):
             dtype=np.uint16 | np.float32,
             shape=('N_READS', 'DETECTOR_SIZE_Y', 'DETECTOR_SIZE_X'),
             title='Raw UTR data.',
-            units='DN'
+            units='DN',
+            default=0,
         ),
         **DQ_RAW,
         **DQ_L0,

@@ -51,8 +51,7 @@ properties:
   n_reads:
     title: "Number of reads in the exposure"
     fits_keyword: NREADS
-    type: number
-    default: 1
+    type: integer
     merge_rule: sum
     include_ancestors: true
     source: ICS

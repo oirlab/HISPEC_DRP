@@ -34,8 +34,8 @@ import numpy as np
 # about "bias" being special; (2) each symbol's own independent source, if
 # it has one (DETECTOR_SIZE_Y/X fall back to the constructor's `shape=`
 # override, then config.DETECTOR_SIZE; N_ORDERS to
-# meta.order_start/order_end; N_FIBERS to config.num_fibers). N_READS has
-# no independent source -- it's only ever resolvable via inference.
+# meta.order_start/order_end; N_FIBERS to config.num_fibers; N_READS to
+# meta.n_reads).
 
 
 # Common Image HDUs

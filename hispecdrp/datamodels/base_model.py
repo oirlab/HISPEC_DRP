@@ -1015,8 +1015,7 @@ class DataModel:
         auto-init ``model.ktc``, ``model.dq``, etc. on that same model --
         nothing is hardcoded about "bias" being special; *any* extension
         whose declared shape shares a symbol with another can inform it, as
-        long as it's actually been set. Also the only source ``N_READS`` (no
-        independent resolver -- see :meth:`_resolve_shape_axis`) ever has.
+        long as it's actually been set.
         """
         inferred = {}
         for extname, info in self.EXTENSIONS.items():
@@ -1067,8 +1066,9 @@ class DataModel:
         ``DETECTOR_SIZE_X`` fall back to the constructor's ``shape=``
         override, then :attr:`default_detector_size`; ``N_ORDERS`` to
         ``meta.order_start``/``order_end``; ``N_FIBERS`` to
-        ``config.num_fibers``. ``N_READS`` and any other symbol with no
-        independent source are only ever resolvable via ``inferred``. ``ANY``
+        ``config.num_fibers``; ``N_READS`` to ``meta.n_reads``. Any other
+        symbol with no independent source is only ever resolvable via
+        ``inferred``. ``ANY``
         is never resolvable at all, by design.
         """
         if isinstance(axis, int):
@@ -1090,6 +1090,8 @@ class DataModel:
             return abs(end - start) + 1
         if axis == 'N_FIBERS':
             return self.config.num_fibers
+        if axis == 'N_READS':
+            return self.meta.n_reads
         return None
 
     def _resolve_shape(self, shape_spec) -> tuple[int, ...] | None:
