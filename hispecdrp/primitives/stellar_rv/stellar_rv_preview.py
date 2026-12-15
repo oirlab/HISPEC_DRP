@@ -34,43 +34,12 @@ document.head.appendChild(style);
 
 def create_stellar_rv_preview(primitive) -> None:
     """
-    Makes the preview page of the fiber with the starlight.
+    Makes the preview page of the fiber with the starlight: the RV of every chunk, and the CCF, spectrum and bisector of the active chunk, which a slider picks.
 
     The page is built from the fiber's ``rvccf_fib{fiber}`` and ``rvccfavg_fib{fiber}`` tables on
-    the output model (:func:`make_preview_figure`). With ``primitive.save_preview`` it is written
-    next to the output file as ``*_preview.html``. With ``primitive.show_preview`` it is opened in
-    the browser. The path and the figure are stored in ``primitive._output['preview']``.
-    """
-    output_model = primitive._output["output"]
-    do_fibers, _ = primitive.get_do_traces(output_model, do_fibers=primitive.do_fibers, do_orders=primitive.do_orders)
-    fiber = do_fibers[0]
-    table = getattr(output_model, f"rvccf_fib{fiber}")
-    avg_table = getattr(output_model, f"rvccfavg_fib{fiber}")
-
-    title = f"Stellar RV (fiber {fiber}, {primitive.method})"
-    if output_model.meta.filename is not None:
-        title += f" — {output_model.meta.filename}"
-    fig = make_preview_figure(primitive, output_model, fiber, table, avg_table, title)
-
-    base_path = output_model.get_output_path(output_dir=primitive.output_dir, suffix=primitive.suffix)
-    output_path_html = base_path.replace(".fits", "_preview.html")
-
-    if primitive.save_preview:
-        fig.write_html(output_path_html, include_plotlyjs="cdn", post_script=_ANGLE_SLIDER_LABELS_JS)
-        logger.info(f"Wrote the stellar RV preview {output_path_html}")
-
-    if primitive.show_preview:
-        show_figure(fig, post_script=_ANGLE_SLIDER_LABELS_JS)
-
-    primitive._output["preview"] = {
-        "html": output_path_html,
-        "fig": fig,
-    }
-
-
-def make_preview_figure(primitive, model, fiber, table, avg_table, title: str) -> go.Figure:
-    """
-    Returns the preview figure of one fiber: the RV of every chunk, and the CCF, spectrum and bisector of the active chunk, which a slider picks.
+    the output model. With ``primitive.save_preview`` it is written next to the output file as
+    ``*_preview.html``. With ``primitive.show_preview`` it is opened in the browser. The path and
+    the figure are stored in ``primitive._output['preview']``.
 
     The top left panel shows the RV of every chunk against its wavelength, relative to the fiber's
     RV. The chunks used in the fiber's RV (INLIER 1) are filled blue circles and the others are open
@@ -94,29 +63,23 @@ def make_preview_figure(primitive, model, fiber, table, avg_table, title: str) -
     the function that computed the BIS in the table.
 
     Each slider position is labeled with the chunk's order (``m=``) and wavelength in microns.
-    The labels are angled by a script that the page must be written with (see
-    :func:`create_stellar_rv_preview`).
+    The labels are angled by a script that the page is written and shown with.
 
     Parameters
     ----------
     primitive : StellarRVCCFPrimitive
-        The primitive that made the tables.
-    model : L2Model
-        The output model, which holds the spectrum.
-    fiber : str
-        The fiber of the tables.
-    table : astropy.table.Table
-        The ``RVCCF_FIB*`` table of the fiber, with one row per chunk.
-    avg_table : astropy.table.Table
-        The one-row ``RVCCFAVG_FIB*`` table of the fiber.
-    title : str
-        The title of the figure.
-
-    Returns
-    -------
-    plotly.graph_objects.Figure
-        The figure.
+        The primitive that made the tables, whose output model holds the tables and the spectrum.
     """
+    model = primitive._output["output"]
+    do_fibers, _ = primitive.get_do_traces(model, do_fibers=primitive.do_fibers, do_orders=primitive.do_orders)
+    fiber = do_fibers[0]
+    table = getattr(model, f"rvccf_fib{fiber}")
+    avg_table = getattr(model, f"rvccfavg_fib{fiber}")
+
+    title = f"Stellar RV (fiber {fiber}, {primitive.method})"
+    if model.meta.filename is not None:
+        title += f" — {model.meta.filename}"
+
     rv_fiber = avg_table["RV"][0]
     rv_fiber_err = avg_table["RV_ERR"][0]
 
@@ -303,4 +266,18 @@ def make_preview_figure(primitive, model, fiber, table, avg_table, title: str) -
     fig.update_yaxes(title_text="Flux", row=3, col=1)
     fig.update_xaxes(title_text="Bisector velocity (m/s)", row=3, col=2)
     fig.update_yaxes(title_text="Depth fraction", autorange="reversed", row=3, col=2)
-    return fig
+
+    base_path = model.get_output_path(output_dir=primitive.output_dir, suffix=primitive.suffix)
+    output_path_html = base_path.replace(".fits", "_preview.html")
+
+    if primitive.save_preview:
+        fig.write_html(output_path_html, include_plotlyjs="cdn", post_script=_ANGLE_SLIDER_LABELS_JS)
+        logger.info(f"Wrote the stellar RV preview {output_path_html}")
+
+    if primitive.show_preview:
+        show_figure(fig, post_script=_ANGLE_SLIDER_LABELS_JS)
+
+    primitive._output["preview"] = {
+        "html": output_path_html,
+        "fig": fig,
+    }
