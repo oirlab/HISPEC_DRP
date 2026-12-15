@@ -8,7 +8,6 @@ import numpy as np
 from hispecdrp.utils.physical_constants import C_M_S
 from ....utils.parallelization_utils import njit
 
-from .ccf_common import _velocity_grid_from_window
 from ..cubic_spline import (
     cubic_spline_build,
     cubic_spline_eval_scalar_arrays,
@@ -21,20 +20,20 @@ __all__ = [
 
 
 @njit(cache=True, nogil=True)
-def _doppler_shift_scalar(lam: float, vel: float, zb: float) -> float:
-    return lam * (1.0 + vel / C_M_S) / (1.0 + zb)
+def _doppler_shift_scalar(lam: float, vel: float, vel_bc: float) -> float:
+    return lam * (1.0 + vel / C_M_S) / (1.0 + vel_bc / C_M_S)
 
 
 @njit(cache=True, nogil=True)
 def _interp_var_linear(wave: np.ndarray, var: np.ndarray, xq: float) -> float:
-    """Linearly interpolate variance at ``xq``; non-positive values yield ``+inf``."""
+    """Linearly interpolates the variance at ``xq``. Negative values yield ``+inf``; zero, for noiseless spectra, is kept."""
     n = wave.shape[0]
     if xq <= wave[0]:
         v = var[0]
-        return v if v > 0.0 else np.inf
+        return v if v >= 0.0 else np.inf
     if xq >= wave[n - 1]:
         v = var[n - 1]
-        return v if v > 0.0 else np.inf
+        return v if v >= 0.0 else np.inf
     i = int(np.searchsorted(wave, xq, side="left"))
     if i <= 0:
         i = 1
@@ -42,7 +41,7 @@ def _interp_var_linear(wave: np.ndarray, var: np.ndarray, xq: float) -> float:
     x1 = wave[i]
     v0 = var[i - 1]
     v1 = var[i]
-    if v0 <= 0.0 or v1 <= 0.0:
+    if v0 < 0.0 or v1 < 0.0:
         return np.inf
     t = (xq - x0) / (x1 - x0)
     return v0 * (1.0 - t) + v1 * t
@@ -54,7 +53,7 @@ def _line_flux_spline(
     line_left: float,
     line_right: float,
     vel: float,
-    zb: float,
+    vel_bc: float,
     lo_bound: float,
     hi_bound: float,
     spec_spline_cache_xk: np.ndarray,
@@ -72,8 +71,8 @@ def _line_flux_spline(
     ``[lo_bound, hi_bound]``.
     """
     if line_right > line_left:
-        lo = _doppler_shift_scalar(line_left, vel, zb)
-        hi = _doppler_shift_scalar(line_right, vel, zb)
+        lo = _doppler_shift_scalar(line_left, vel, vel_bc)
+        hi = _doppler_shift_scalar(line_right, vel, vel_bc)
         if lo < lo_bound or hi > hi_bound:
             return np.nan
         integral = cubic_spline_integrate_scalar_arrays(
@@ -86,7 +85,7 @@ def _line_flux_spline(
             hi,
         )
         return integral / (hi - lo)
-    center = _doppler_shift_scalar(line_center, vel, zb)
+    center = _doppler_shift_scalar(line_center, vel, vel_bc)
     if center < lo_bound or center > hi_bound:
         return np.nan
     return cubic_spline_eval_scalar_arrays(
@@ -106,7 +105,7 @@ def _line_lands_in_spectrum(
     line_right: float,
     line_weight: float,
     vel: float,
-    zb: float,
+    vel_bc: float,
     wave: np.ndarray,
     spec_var: np.ndarray,
     lo_bound: float,
@@ -129,7 +128,7 @@ def _line_lands_in_spectrum(
         line_left,
         line_right,
         vel,
-        zb,
+        vel_bc,
         lo_bound,
         hi_bound,
         spec_spline_cache_xk,
@@ -140,11 +139,11 @@ def _line_lands_in_spectrum(
     )
     if not np.isfinite(flux_spl):
         return False
-    line_center_shifted = _doppler_shift_scalar(line_center, vel, zb)
+    line_center_shifted = _doppler_shift_scalar(line_center, vel, vel_bc)
 
     if use_variance:
         var = _interp_var_linear(wave, spec_var, line_center_shifted)
-        if not (var > 0.0) or not np.isfinite(var):
+        if not np.isfinite(var):
             return False
     return True
 
@@ -164,7 +163,7 @@ def _compute_ccf_spline(
     line_rights: np.ndarray,
     line_weights: np.ndarray,
     vel_grid: np.ndarray,
-    zb: float,
+    vel_bc: float,
     use_variance: bool,
     line_set_velocity: float,
     freeze_line_set: bool,
@@ -185,7 +184,7 @@ def _compute_ccf_spline(
     spectrum at another trial velocity contribute :math:`F=0` (and no variance).
 
     When ``freeze_line_set`` is False, membership and :math:`\\sum w` are recomputed
-    at each trial velocity (used for broad scout searches without an input RV).
+    at each trial velocity.
 
     Catalog ``w_j`` only — not :math:`w/\\sigma^2`.
     """
@@ -211,7 +210,7 @@ def _compute_ccf_spline(
                 line_rights[idx_line],
                 line_weights[idx_line],
                 line_set_velocity,
-                zb,
+                vel_bc,
                 wave,
                 spec_var,
                 lo_bound,
@@ -257,7 +256,7 @@ def _compute_ccf_spline(
                 line_lefts[idx_line],
                 line_rights[idx_line],
                 vel,
-                zb,
+                vel_bc,
                 lo_bound,
                 hi_bound,
                 spec_spline_cache_xk,
@@ -270,12 +269,12 @@ def _compute_ccf_spline(
                 # Frozen set: out-of-spectrum lines contribute F=0 (W unchanged).
                 continue
 
-            line_center_shifted = _doppler_shift_scalar(line_center, vel, zb)
+            line_center_shifted = _doppler_shift_scalar(line_center, vel, vel_bc)
             if use_variance:
                 # The variance is read at the line center for tophat lines too, which
                 # overestimates the variance of the mean over a wide tophat.
                 var = _interp_var_linear(wave, spec_var, line_center_shifted)
-                if not (var > 0.0) or not np.isfinite(var):
+                if not np.isfinite(var):
                     continue
                 w = line_weight
                 num += flux_spl * w
@@ -299,10 +298,7 @@ def _compute_ccf_spline(
             ccf_val = num / denom
             ccf_out[idx_vel] = ccf_val
             if use_variance:
-                if var_acc > 0.0:
-                    ccf_err_out[idx_vel] = math.sqrt(var_acc) / denom
-                else:
-                    ccf_err_out[idx_vel] = np.nan
+                ccf_err_out[idx_vel] = math.sqrt(var_acc) / denom
             else:
                 ccf_err_out[idx_vel] = (
                     math.sqrt(ccf_val) if ccf_val > 0.0 else np.nan
@@ -319,22 +315,21 @@ def compute_ccf_spline(
     spec_dq: np.ndarray,
     line_centers: np.ndarray,
     line_weights: np.ndarray,
-    vel_window: float | None = None,
-    vel_step: float | None = None,
-    zb: float = 0.0,
-    vsys: float = 0.0,
+    vel_grid: np.ndarray,
+    vel_bc: float = 0.0,
     use_variance: bool = True,
-    vel_grid: np.ndarray | None = None,
     line_set_velocity: float | None = None,
     line_lefts: np.ndarray | None = None,
     line_rights: np.ndarray | None = None,
+    spline: tuple | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Cross-correlates a spectrum with mask lines read from a cubic spline of the spectrum.
 
     Each mask line has the weight ``line_weights[j]``. At trial velocity ``v`` a rest
     wavelength is Doppler-mapped as
-    :math:`\\lambda_{\\rm obs} = \\lambda_{\\rm rest}(1+v/c)/(1+z_b)`, and the flux comes
+    :math:`\\lambda_{\\rm obs} = \\lambda_{\\rm rest}(1+v/c)/(1+v_{\\rm bc}/c)`, with the
+    barycentric velocity ``vel_bc`` in m/s, and the flux comes
     from a **not-a-knot cubic spline** through the good pixels (``dq=0``). A delta line
     reads the spline at its shifted center. When ``line_lefts`` and ``line_rights`` give a
     line a finite width, the line takes the mean of the spline over its shifted edges, from
@@ -344,13 +339,19 @@ def compute_ccf_spline(
     ``line_lefts`` and ``line_rights`` default to ``line_centers``, which makes every line a
     delta.
 
+    ``spline`` is the spline of the spectrum from
+    :func:`~hispecdrp.primitives.utils.cubic_spline.cubic_spline_build` on its good pixels. A
+    caller that computes the CCFs of many lines on the same spectrum passes it to build the spline
+    once. If None, it is built here.
+
     When ``line_set_velocity`` is finite (the input / prior RV; use ``0`` when the
     caller wants rest-frame membership), the contributing line set is frozen there
     and :math:`W=\\sum_j w_j` over that set is fixed for the whole velocity grid.
     Members of the set that fall outside at another trial ``v`` contribute
     :math:`F=0` rather than being dropped from ``W``. When ``line_set_velocity`` is
-    ``None``, membership and ``W`` are recomputed at each trial velocity (needed for
-    broad scout searches before a prior RV exists).
+    ``None``, membership and ``W`` are recomputed at each trial velocity.
+
+    The CCF is computed at each velocity of ``vel_grid`` (m/s).
 
     The CCF is :math:`\\sum_j w_j F_j\\,/\\,W` (catalog weights; not inverse-variance
     reweighted), with
@@ -370,14 +371,7 @@ def compute_ccf_spline(
     line_lefts = np.asarray(line_lefts, dtype=np.float64).ravel()
     line_rights = np.asarray(line_rights, dtype=np.float64).ravel()
 
-    if vel_grid is not None:
-        vel_grid_out = np.asarray(vel_grid, dtype=np.float64).ravel()
-    elif vel_window is not None and vel_step is not None:
-        vel_grid_out = _velocity_grid_from_window(vel_window, vel_step, vsys)
-    else:
-        raise ValueError(
-            "compute_ccf_spline: provide vel_grid or both vel_window and vel_step"
-        )
+    vel_grid_out = np.asarray(vel_grid, dtype=np.float64).ravel()
 
     freeze_line_set = (
         line_set_velocity is not None and np.isfinite(float(line_set_velocity))
@@ -393,7 +387,9 @@ def compute_ccf_spline(
             np.full(n_vels, np.nan, dtype=np.float64),
         )
 
-    xk, a, b, c, d = cubic_spline_build(wave[good], spec[good])
+    if spline is None:
+        spline = cubic_spline_build(wave[good], spec[good])
+    xk, a, b, c, d = spline
     vel_grid = vel_grid_out
     n_vels = vel_grid.size
     ccf_out = np.full(n_vels, np.nan, dtype=np.float64)
@@ -413,7 +409,7 @@ def compute_ccf_spline(
         line_rights,
         line_weights,
         vel_grid,
-        float(zb),
+        float(vel_bc),
         use_variance,
         v_line_set,
         freeze_line_set,

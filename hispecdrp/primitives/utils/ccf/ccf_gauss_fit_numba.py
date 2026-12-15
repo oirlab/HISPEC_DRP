@@ -360,7 +360,7 @@ def _lm_gauss_fixed_baseline(
 
 @njit(cache=True)
 def _window_gauss_fit(
-    v_grid: np.ndarray,
+    vel_grid: np.ndarray,
     ccf: np.ndarray,
     ccf_err: np.ndarray,
     use_err: bool,
@@ -371,10 +371,10 @@ def _window_gauss_fit(
     min_points: int,
 ) -> tuple[float, float, float, float, bool]:
     """Fit Gaussian in ``|v-center|<=hw``. Returns ``(mu, mu_err, amp, sig, ok)``."""
-    n = v_grid.size
+    n = vel_grid.size
     m = 0
     for i in range(n):
-        vi = v_grid[i]
+        vi = vel_grid[i]
         if np.isfinite(vi) and np.isfinite(ccf[i]) and abs(vi - center) <= hw:
             m += 1
     if m < min_points:
@@ -384,7 +384,7 @@ def _window_gauss_fit(
     ww = np.empty(m, dtype=np.float64)
     j = 0
     for i in range(n):
-        vi = v_grid[i]
+        vi = vel_grid[i]
         yi = ccf[i]
         if not (np.isfinite(vi) and np.isfinite(yi)):
             continue
@@ -474,7 +474,7 @@ def _window_gauss_fit(
 
 @njit(cache=True)
 def _fit_one_ccf_row(
-    v_grid: np.ndarray,
+    vel_grid: np.ndarray,
     ccf: np.ndarray,
     ccf_err: np.ndarray,
     use_err: bool,
@@ -491,13 +491,13 @@ def _fit_one_ccf_row(
     Internal LM runs in **km s⁻¹** (Astropy ``fit_ccf_rv`` convention) for Hessian
     conditioning on broad ±500 km/s grids.
     """
-    n = v_grid.size
+    n = vel_grid.size
     if ccf.size != n or n < min_points:
         return np.nan, np.nan, False
 
     n_fin = 0
     for i in range(n):
-        if np.isfinite(v_grid[i]) and np.isfinite(ccf[i]):
+        if np.isfinite(vel_grid[i]) and np.isfinite(ccf[i]):
             n_fin += 1
     if n_fin < min_points:
         return np.nan, np.nan, False
@@ -505,7 +505,7 @@ def _fit_one_ccf_row(
     # Work in km/s for the fitter.
     v_k = np.empty(n, dtype=np.float64)
     for i in range(n):
-        v_k[i] = v_grid[i] * 0.001
+        v_k[i] = vel_grid[i] * 0.001
     seed_k = seed_m_s * 0.001 if np.isfinite(seed_m_s) else np.nan
     pass1_hw_k = pass1_hw_m_s * 0.001
     pass2_hw_k = pass2_hw_m_s * 0.001
@@ -590,7 +590,7 @@ def _fit_one_ccf_row(
 
 @njit(parallel=True, cache=True)
 def _fit_ccf_rv_rows_numba_impl(
-    v_grid: np.ndarray,
+    vel_grid: np.ndarray,
     ccf_rows: np.ndarray,
     ccf_err_rows: np.ndarray,
     use_err: bool,
@@ -608,7 +608,7 @@ def _fit_ccf_rv_rows_numba_impl(
     n_chunk = ccf_rows.shape[0]
     for i in prange(n_chunk):
         rv, rv_err, ok = _fit_one_ccf_row(
-            v_grid,
+            vel_grid,
             ccf_rows[i],
             ccf_err_rows[i],
             use_err,
@@ -626,9 +626,8 @@ def _fit_ccf_rv_rows_numba_impl(
 
 
 def fit_ccf_rv_rows_numba(
-    v_grid_m_s: np.ndarray,
+    vel_grid: np.ndarray,
     ccf_rows: np.ndarray,
-    *,
     ccf_err_rows: np.ndarray | None = None,
     gaussian_seed_mean_m_s: float | None = None,
     pass1_half_width_m_s: float = 800_000.0,
@@ -644,7 +643,7 @@ def fit_ccf_rv_rows_numba(
 
     Parameters
     ----------
-    v_grid_m_s :
+    vel_grid :
         Shared velocity grid (m s⁻¹), shape ``(n_v,)``.
     ccf_rows :
         CCF values, shape ``(n_chunk, n_v)``, **peak-up** (absorption as positive lobe).
@@ -654,7 +653,7 @@ def fit_ccf_rv_rows_numba(
         Optional discrete-peak seed center (m s⁻¹).
     pix_size_m_s :
         Detector pixel width in velocity (m s⁻¹). When set, ``σ_μ`` is inflated
-        by ``√nsp`` with ``nsp = max(pix_size / Δv_grid, 1)`` so oversampled
+        by ``√nsp`` with ``nsp = max(pix_size / Δvel_grid, 1)`` so oversampled
         CCF bins that share pixels are not treated as independent.
     max_cores :
         Numba thread cap for ``prange``.
@@ -664,13 +663,13 @@ def fit_ccf_rv_rows_numba(
     rv, rv_err, ok :
         Arrays length ``n_chunk`` (``ok`` is int64 0/1).
     """
-    vg = np.ascontiguousarray(np.asarray(v_grid_m_s, dtype=np.float64).ravel())
+    vg = np.ascontiguousarray(np.asarray(vel_grid, dtype=np.float64).ravel())
     rows = np.ascontiguousarray(np.asarray(ccf_rows, dtype=np.float64))
     if rows.ndim != 2:
         raise ValueError("ccf_rows must be 2-D (n_chunk, n_v)")
     n_chunk, n_v = rows.shape
     if int(vg.size) != int(n_v):
-        raise ValueError("v_grid_m_s length must match ccf_rows.shape[1]")
+        raise ValueError("vel_grid length must match ccf_rows.shape[1]")
 
     use_err = False
     if ccf_err_rows is not None:

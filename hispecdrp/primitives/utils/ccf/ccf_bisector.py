@@ -10,19 +10,108 @@ from astropy.stats import mad_std
 from numba import njit
 from scipy.interpolate import CubicSpline
 
-from .ccf_common import (
-    _ccf_background_sigma_clipped_median,
-    _ccf_background_sigma_clipped_median_dv_weighted,
-    _ccf_rv_err_numeric_floor,
-    effective_ccf_v_step_for_fit,
-)
-
 __all__ = [
     "CCFBisectorConfig",
     "calc_bisector_inverse_slope",
     "fit_ccf_rv_bisector",
     "_refine_ccf_rv_bisector_after_gaussian_fit",
 ]
+
+
+def _ccf_rv_err_numeric_floor(v_step_m_s: float) -> float:
+    """Minimum positive RV uncertainty (m/s) for numerical stability only."""
+    vs = float(abs(v_step_m_s)) if math.isfinite(v_step_m_s) else 1.0
+    return max(1.0e-9 * max(vs, 1.0e-30), 1.0e-12)
+
+
+def _ccf_trapezoid_dv_weights_m_s(v_m_s: np.ndarray) -> np.ndarray:
+    """Trapezoid Δv weights (m/s) for a sorted velocity grid."""
+    v = np.asarray(v_m_s, dtype=np.float64).ravel()
+    n = int(v.size)
+    w = np.zeros(n, dtype=np.float64)
+    if n == 0:
+        return w
+    if n == 1:
+        w[0] = 1.0
+        return w
+    w[0] = max(float(v[1] - v[0]), 0.0)
+    w[-1] = max(float(v[-1] - v[-2]), 0.0)
+    if n > 2:
+        w[1:-1] = 0.5 * np.maximum(v[2:] - v[:-2], 0.0)
+    return w
+
+
+def _ccf_weighted_median(y: np.ndarray, weights: np.ndarray) -> float:
+    """Weighted median of ``y`` with non-negative ``weights``."""
+    yy = np.asarray(y, dtype=np.float64).ravel()
+    ww = np.asarray(weights, dtype=np.float64).ravel()
+    ok = np.isfinite(yy) & np.isfinite(ww) & (ww > 0.0)
+    if not np.any(ok):
+        return float("nan")
+    yy = yy[ok]
+    ww = ww[ok]
+    order = np.argsort(yy)
+    ys = yy[order]
+    cs = np.cumsum(ww[order])
+    mid = 0.5 * float(cs[-1])
+    return float(ys[int(np.searchsorted(cs, mid))])
+
+
+def _ccf_background_sigma_clipped_median_dv_weighted(
+    v_m_s: np.ndarray,
+    y: np.ndarray,
+    n_sigma: float = 3.0,
+    max_iter: int = 8,
+    min_keep: int = 5,
+) -> float:
+    """
+    Continuum level with trapezoid-Δv weights.
+
+    Weighting by Δv restores a wing-dominated baseline on non-uniform grids and
+    matches uniform-grid behaviour when spacing is constant.
+    """
+    v = np.asarray(v_m_s, dtype=np.float64).ravel()
+    yy = np.asarray(y, dtype=np.float64).ravel()
+    if v.size != yy.size or v.size == 0:
+        return float(np.nanmedian(yy)) if yy.size else float("nan")
+    order = np.argsort(v)
+    v = v[order]
+    yy = yy[order]
+    ok = np.isfinite(v) & np.isfinite(yy)
+    v = v[ok]
+    yy = yy[ok]
+    n = int(yy.size)
+    if n == 0:
+        return float("nan")
+    if n < 3:
+        return float(np.median(yy))
+    w = _ccf_trapezoid_dv_weights_m_s(v)
+    med = _ccf_weighted_median(yy, w)
+    if not math.isfinite(med):
+        return float(np.median(yy))
+    for _ in range(max_iter):
+        resid = yy - med
+        # Weight-aware MAD: median of |resid| with same weights
+        mad = _ccf_weighted_median(np.abs(resid), w)
+        sig = 1.4826 * float(mad) if math.isfinite(mad) else float("nan")
+        if not math.isfinite(sig) or sig <= 0.0:
+            sig = float(np.std(yy))
+        if not math.isfinite(sig) or sig <= 0.0:
+            break
+        thr = float(n_sigma) * sig
+        keep = np.abs(resid) <= thr
+        n_kept = int(np.count_nonzero(keep))
+        if n_kept < max(min_keep, max(3, n // 4)):
+            break
+        if n_kept == n:
+            break
+        yy = yy[keep]
+        w = w[keep]
+        n = n_kept
+        med = _ccf_weighted_median(yy, w)
+        if not math.isfinite(med):
+            break
+    return float(med)
 
 @njit(cache=True, nogil=True)
 def _interp_x_at_y(x0: float, y0: float, x1: float, y1: float, y: float) -> float:
@@ -519,9 +608,8 @@ def _ccf_bisector_wing_velocity_uncertainty_m_s(
     y_peak_up: np.ndarray,
     i_lo: int,
     target: float,
-    *,
-    y_err: np.ndarray | None = None,
     v_step_m_s: float,
+    y_err: np.ndarray | None = None,
 ) -> float:
     """
     Approximate 1σ uncertainty (m/s) on a bisector wing crossing.
@@ -595,9 +683,8 @@ def _ccf_bisector_cut_m_s(
     i_peak: int,
     depth_frac: float,
     peak_amp: float,
-    *,
-    y_err: np.ndarray | None = None,
     v_step_m_s: float,
+    y_err: np.ndarray | None = None,
 ) -> tuple[float, float, float, float, float] | None:
     """
     Bisector midpoint at one depth percentile.
@@ -624,10 +711,9 @@ def _ccf_bisector_cut_m_s(
 
 
 def fit_ccf_rv_bisector(
-    v_grid_m_s: np.ndarray,
+    vel_grid: np.ndarray,
     ccf: np.ndarray,
     v_step_m_s: float,
-    *,
     ccf_err: np.ndarray | None = None,
     config: CCFBisectorConfig | None = None,
     return_diagnostics: bool = False,
@@ -654,13 +740,12 @@ def fit_ccf_rv_bisector(
 
     Parameters
     ----------
-    v_grid_m_s : np.ndarray
+    vel_grid : np.ndarray
         Velocity samples (m/s), need not be uniform.
     ccf : np.ndarray
         CCF values on the same grid.
     v_step_m_s : float
-        Effective finest velocity spacing (m/s) for uncertainty floors; use
-        :func:`effective_ccf_v_step_for_fit` on ``v_grid_m_s``.
+        The step of the velocity grid in m/s, used for uncertainty floors.
     ccf_err : np.ndarray or None, optional
         Per-sample CCF uncertainty for wing-crossing error propagation.
     config : CCFBisectorConfig or None, optional
@@ -682,7 +767,7 @@ def fit_ccf_rv_bisector(
         Present when ``return_diagnostics=True``.
     """
     cfg = config or CCFBisectorConfig()
-    vg = np.asarray(v_grid_m_s, dtype=np.float64).ravel()
+    vg = np.asarray(vel_grid, dtype=np.float64).ravel()
     y0 = np.asarray(ccf, dtype=np.float64).ravel()
     ok = np.isfinite(vg) & np.isfinite(y0)
     if int(np.sum(ok)) < 5:
@@ -702,12 +787,10 @@ def fit_ccf_rv_bisector(
 
     baseline = _ccf_background_sigma_clipped_median_dv_weighted(v_m_s, y)
     if not math.isfinite(baseline):
-        baseline = _ccf_background_sigma_clipped_median(y)
-    if not math.isfinite(baseline):
         baseline = float(np.nanmedian(y))
     y_rel = y - baseline
     n = int(v_m_s.size)
-    v_step = float(v_step_m_s) if math.isfinite(v_step_m_s) and v_step_m_s > 0 else effective_ccf_v_step_for_fit(v_m_s)
+    v_step = float(v_step_m_s) if math.isfinite(v_step_m_s) and v_step_m_s > 0 else float(v_m_s[1] - v_m_s[0])
 
     if (
         gaussian_seed_mean_m_s is not None
@@ -943,10 +1026,9 @@ def fit_ccf_rv_bisector(
         return rv, rv_err, diag
     return rv, rv_err
 def _refine_ccf_rv_bisector_after_gaussian_fit(
-    v_grid_m_s: np.ndarray,
+    vel_grid: np.ndarray,
     ccf: np.ndarray,
     vstep: float,
-    *,
     ccf_err: np.ndarray | None = None,
     config: CCFBisectorConfig | None = None,
     gaussian_seed_mean_m_s: float | None = None,
@@ -964,10 +1046,10 @@ def _refine_ccf_rv_bisector_after_gaussian_fit(
     v_step_eff = (
         float(vstep)
         if math.isfinite(vstep) and vstep > 0
-        else effective_ccf_v_step_for_fit(v_grid_m_s)
+        else float(vel_grid[1] - vel_grid[0])
     )
     rv_b, err_b, diag = fit_ccf_rv_bisector(
-        v_grid_m_s,
+        vel_grid,
         ccf,
         v_step_eff,
         ccf_err=ccf_err,

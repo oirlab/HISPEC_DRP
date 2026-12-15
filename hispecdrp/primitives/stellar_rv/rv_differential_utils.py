@@ -43,7 +43,6 @@ MATCHED_LINE_DIFF_KW: dict[str, Any] = {
 def match_rvccf_rows_by_wavelength(
     tbl_a,
     tbl_b,
-    *,
     match_half_m_s: float = MATCHED_LINE_DIFF_KW["match_half_m_s"],
 ) -> dict[str, np.ndarray]:
     """
@@ -163,7 +162,6 @@ def ccf_peak_velocity_m_s(ccf, v_min: float, v_step: float) -> float:
 def line_passes_hard_qc(
     rv_m_s: float,
     rv_err_m_s: float,
-    *,
     center_m_s: float,
     ccf_peak_m_s: float | None = None,
     max_rv_err_m_s: float = MATCHED_LINE_DIFF_KW["max_rv_err_m_s"],
@@ -186,7 +184,6 @@ def line_passes_hard_qc(
 def estimate_matched_line_differential_rv(
     tbl_a,
     tbl_b,
-    *,
     inject_a_m_s: float,
     inject_b_m_s: float,
     match_half_m_s: float = MATCHED_LINE_DIFF_KW["match_half_m_s"],

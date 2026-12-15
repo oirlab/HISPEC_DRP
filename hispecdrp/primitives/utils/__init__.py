@@ -14,11 +14,11 @@ function states otherwise.
 ``CCFFitConfig``
     Gaussian CCF fit configuration.
 
-``LineMask`` (from :mod:`hispecdrp.primitives.utils.line_masks`)
+``LineMask`` (from :mod:`hispecdrp.primitives.utils.ccf.line_masks`)
     Line mask: line centers in microns and weights. Use :meth:`~LineMask.load` for
     ``.mask.fits`` files.
 
-``fit_ccf_rv``, ``dv_per_pixel_m_s``, ``continuum_normalize``
+``fit_ccf_rv``, ``delta_vel_per_pixel``, ``continuum_normalize``
     Gaussian fit to a CCF, rough per-pixel Δv, optional continuum division before CCF.
 
 ``masked_ccf_rv``, ``rv_per_chunks``, ``process_one_order_rvs``, ``process_orders_rvs_numba_parallel``, ``flat_chunk_echelle_orders``
@@ -28,33 +28,22 @@ function states otherwise.
     Median/MAD outlier mask and inverse-variance weighted mean on chunk RVs
     (implemented in :mod:`hispecdrp.primitives.stellar_rv.rv_combine_utils`).
 
-``restrict_mask_to_chunk``, ``pixel_edges_from_wavelength``
-    Chunk restriction and pixel edges (from :mod:`hispecdrp.utils.line_mask_utils`).
+``restrict_mask_to_chunk``
+    Chunk restriction (from :mod:`hispecdrp.primitives.utils.ccf.line_masks`).
 
-``DEFAULT_PACKAGED_LINE_MASK_BASENAME``, ``packaged_default_line_mask_path``
-    The packaged lte049 BT-Settl line mask (see ``hispecdrp/data/ccf_masks/``).
-
-``run_ccf_line_mask_for_fiber``, ``build_ccf_preview_dict``, ``doppler_paint_lanczos``
-    Line-mask CCF driver for one fiber (``StellarRVCCFPrimitive(algorithm="line_mask")``),
-    Plotly preview payload builder, and science-matching Lanczos Doppler paint (from
-    :mod:`hispecdrp.primitives.utils.lanczos`).
+``run_ccf_line_mask_for_fiber``, ``build_ccf_preview_dict``
+    Line-mask CCF driver for one fiber (``StellarRVCCFPrimitive(algorithm="line_mask")``) and
+    Plotly preview payload builder.
 
 See :mod:`hispecdrp.primitives.utils.ccf` for full docstrings and references.
 """
-
-from hispecdrp.utils.line_mask_utils import (
-    DEFAULT_PACKAGED_LINE_MASK_BASENAME,
-    packaged_default_line_mask_path,
-    pixel_edges_from_wavelength,
-    restrict_mask_to_chunk,
-)
 
 from .ccf import (
     CCFBisectorConfig,
     CCFFitConfig,
     build_ccf_preview_dict,
     continuum_normalize,
-    dv_per_pixel_m_s,
+    delta_vel_per_pixel,
     fit_ccf_rv,
     fit_ccf_rv_bisector,
     flat_chunk_echelle_orders,
@@ -64,13 +53,7 @@ from .ccf import (
     run_ccf_line_mask_for_fiber,
     rv_per_chunks,
 )
-from .line_masks import LineMask
-from .lanczos import (
-    doppler_paint_lagrange,
-    doppler_paint_lanczos,
-    prepare_template_for_doppler_paint,
-    template_min_resolution_for_doppler_paint,
-)
+from .ccf.line_masks import LineMask, restrict_mask_to_chunk
 
 from ..stellar_rv.rv_combine_utils import combine_rvs_median_mad, weighted_mean_rv
 
@@ -79,22 +62,15 @@ from .gaia_query import *
 __all__ = [
     "CCFBisectorConfig",
     "CCFFitConfig",
-    "DEFAULT_PACKAGED_LINE_MASK_BASENAME",
     "LineMask",
     "combine_rvs_median_mad",
     "continuum_normalize",
-    "doppler_paint_lanczos",
-    "doppler_paint_lagrange",
-    "prepare_template_for_doppler_paint",
-    "template_min_resolution_for_doppler_paint",
-    "dv_per_pixel_m_s",
+    "delta_vel_per_pixel",
     "fit_ccf_rv",
     "fit_ccf_rv_bisector",
     "flat_chunk_echelle_orders",
     "build_ccf_preview_dict",
     "masked_ccf_rv",
-    "packaged_default_line_mask_path",
-    "pixel_edges_from_wavelength",
     "process_one_order_rvs",
     "process_orders_rvs_numba_parallel",
     "restrict_mask_to_chunk",

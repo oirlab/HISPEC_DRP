@@ -4,11 +4,10 @@ from __future__ import annotations
 import numpy as np
 
 from hispecdrp.utils.physical_constants import C_M_S
-from ....utils.parallelization_utils import njit, prange
+from ....utils.parallelization_utils import njit
 
 __all__ = [
     "compute_rv_content",
-    "doppler_shift_from_barycenter",
 ]
 
 
@@ -67,33 +66,6 @@ def _gradient(y: np.ndarray, x: np.ndarray, edge_order: int = 1) -> np.ndarray:
             + (2.0 * hm1 + hm2) / (hm1 * (hm2 + hm1)) * y[n - 1]
         )
 
-    return out
-
-
-@njit(cache=True, nogil=True, parallel=True)
-def doppler_shift_from_barycenter(
-    wave: np.ndarray,
-    vel: float,
-    zb: float,
-) -> np.ndarray:
-    """
-    Map rest-frame wavelength(s) to the observed frame at trial velocity ``vel``.
-
-    Applies :math:`\\lambda_{\\rm obs} = \\lambda_{\\rm rest} (1 + v/c) / (1 + z_b)`.
-
-    ``wave`` must be a 1-D ``float64`` array. Non-finite ``zb`` or ``1 + z_b = 0`` are
-    treated as ``z_b = 0``. The element loop uses ``prange`` so callers can compose this
-    inside other parallel Numba kernels.
-    """
-    zb_eff = zb
-    zb1 = 1.0 + zb_eff
-    if not np.isfinite(zb1) or zb1 == 0.0:
-        zb_eff = 0.0
-    factor = (1.0 + vel / C_M_S) / (1.0 + zb_eff)
-    n = wave.shape[0]
-    out = np.empty(n, dtype=np.float64)
-    for i in prange(n):
-        out[i] = wave[i] * factor
     return out
 
 

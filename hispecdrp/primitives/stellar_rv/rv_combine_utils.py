@@ -26,7 +26,6 @@ def combine_rvs_median_mad(
     rvs: np.ndarray,
     rv_errs: np.ndarray,
     outlier_sigma: float = 4.0,
-    *,
     center_m_s: float | None = None,
 ) -> tuple[np.ndarray, float, float]:
     """
@@ -93,7 +92,6 @@ def combine_rv_estimates_median_mad_weighted(
     rvs: np.ndarray,
     rv_errs: np.ndarray,
     outlier_sigma: float = 4.0,
-    *,
     center_m_s: float | None = None,
     rv_err_inflation: float = DEFAULT_CHUNK_RV_ERR_INFLATION,
 ) -> tuple[float, float, np.ndarray, float, float]:
@@ -178,7 +176,6 @@ def combine_stellar_rv_chunk_estimates(
     rvs: np.ndarray,
     rv_errs: np.ndarray,
     outlier_sigma: float = 4.0,
-    *,
     chunk_rv_max_abs_m_s: float = DEFAULT_CHUNK_RV_MAX_ABS_M_S,
     chunk_rv_prior_m_s: float | None = None,
     chunk_rv_prior_half_width_m_s: float | None = None,

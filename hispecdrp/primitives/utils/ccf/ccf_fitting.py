@@ -5,12 +5,7 @@ import math
 import numpy as np
 from hispecdrp.primitives.line_fitting.fit_lines import SIGMA_TO_FWHM, fit_line_gauss
 
-from .ccf_bisector import (
-    CCFBisectorConfig,
-    calc_bisector_inverse_slope,
-    fit_ccf_rv_bisector,
-)
-from .ccf_common import effective_ccf_v_step_for_fit
+from .ccf_bisector import calc_bisector_inverse_slope
 
 __all__ = ["CCFMetrics", "calc_ccf_metrics"]
 
@@ -21,9 +16,7 @@ class CCFMetrics:
     Results of a CCF Gaussian fit plus bisector analysis.
 
     ``rv`` / ``rv_err`` come from the Gaussian line fit (peak location, width, and
-    amplitude) and are the pipeline chunk / aggregate RV. ``bis_rv`` / ``bis_rv_err``
-    are the **absolute** bisector radial velocity from NEID-style weighted percentile
-    cuts (diagnostic only). ``bis`` / ``bis_err`` are the Queloz et al. (2001)
+    amplitude) and are the pipeline chunk / aggregate RV. ``bis`` / ``bis_err`` are the Queloz et al. (2001)
     bisector-inverse-slope (``v_shallow - v_core``) and its uncertainty.
     ``bis_shallow`` / ``bis_core`` (and ``bisector`` / ``bis_levels``) come from the
     same Queloz construction.
@@ -37,8 +30,6 @@ class CCFMetrics:
     fwhm_err: float
     offset: float
     offset_err: float
-    bis_rv: float | None
-    bis_rv_err: float | None
     bis: float | None = None
     bis_err: float | None = None
     bis_shallow: float | None = None
@@ -49,8 +40,6 @@ class CCFMetrics:
     bisector: np.ndarray | None = None
     bis_quant_shallow: tuple[float, float] | None = None
     bis_quant_core: tuple[float, float] | None = None
-    # NEID-style ``fit_ccf_rv_bisector`` diagnostics (cuts, ``bis_m_s``, …) when available.
-    bisector_diagnostics: dict | None = None
 
     @property
     def sigma(self) -> float:
@@ -78,8 +67,6 @@ class CCFMetrics:
             "fwhm_err": self.fwhm_err,
             "offset": self.offset,
             "offset_err": self.offset_err,
-            "bis_rv": self.bis_rv,
-            "bis_rv_err": self.bis_rv_err,
             "bis": self.bis,
             "bis_err": self.bis_err,
         }
@@ -145,9 +132,10 @@ def _calc_rverr_from_ccf(
     Returns
     -------
     float
-        Estimated 1-sigma RV uncertainty in m/s. Returns 0.0 if the
-        inputs don't support a calculation (too few points, bad window,
-        non-positive errors, non-positive tophat_width, etc.).
+        Estimated 1-sigma RV uncertainty in m/s. It is 0.0 when all the
+        CCF errors in the window are zero (a noiseless CCF), and 0.0 or NaN
+        when the inputs don't support a calculation (too few points, bad
+        window, negative or non-finite errors).
     """
 
     # Ensure correct shapes
@@ -207,6 +195,9 @@ def _calc_rverr_from_ccf(
     # Check again that we have enough valid points
     if vel_window.size < 3:
         return np.nan
+    # A noiseless CCF has zero errors, and so zero RV error
+    if np.all(ccf_err_window == 0):
+        return 0.0
     if np.any(ccf_err_window <= 0) or np.any(~np.isfinite(ccf_err_window)):
         return np.nan
 
@@ -231,6 +222,7 @@ def _calc_rverr_from_ccf(
 def calc_ccf_metrics(
     vel_grid: np.ndarray,
     ccf: np.ndarray,
+    mu_guess: float,
     ccf_err: np.ndarray | None = None,
     pix_size: float | None = None,
     absorption: bool = False,
@@ -239,19 +231,15 @@ def calc_ccf_metrics(
     bis_quant_shallow: tuple[float, float] | None = (0.10, 0.40),
     bis_quant_core: tuple[float, float] | None = (0.55, 0.90),
     override_rv_err_fisher: bool = True,
-    mu_guess: float | None = None,
 ) -> CCFMetrics:
     """
     Fit a Gaussian to a CCF and (by default) run full bisector analysis.
 
     Always computes the Gaussian peak (``rv``, ``fwhm``, ``contrast``, ``offset``) so
     the CCF width and amplitude are available; ``rv`` / ``rv_err`` are the pipeline
-    chunk RV. When ``calc_bis`` is True, also:
-
-    1. Queloz BIS construction → ``bis`` / ``bis_err`` (slope ``v_shallow - v_core``),
-       plus ``bis_shallow`` / ``bis_core`` / ``bisector`` / ``bis_levels``.
-    2. NEID-style weighted-percentile bisector RV → ``bis_rv`` / ``bis_rv_err``
-       (absolute bisector RV diagnostic; not used as the pipeline final RV).
+    chunk RV. When ``calc_bis`` is True, it also computes the Queloz BIS ``bis`` /
+    ``bis_err`` (slope ``v_shallow - v_core``), plus ``bis_shallow`` / ``bis_core`` /
+    ``bisector`` / ``bis_levels``.
 
     Parameters
     ----------
@@ -259,6 +247,9 @@ def calc_ccf_metrics(
         Array of velocity trial values for the CCF.
     ccf : ndarray
         Array of CCF values corresponding to `vel_grid`.
+    mu_guess : float
+        The starting velocity of the Gaussian fit in m/s, from the inputs (the center
+        of the velocity grid).
     ccf_err : ndarray, optional
         Array of 1-sigma uncertainties on the CCF values.
     absorption : bool, optional
@@ -266,8 +257,7 @@ def calc_ccf_metrics(
     pix_size : float, optional
         Size of a pixel in the velocity grid (m/s) to account for oversampling the CCF.
     calc_bis : bool, optional
-        Whether to run Queloz BIS diagnostics and the absolute bisector RV refine.
-        Default True.
+        Whether to compute the Queloz BIS. Default True.
     n_levels_bis : int, optional
         Number of levels to use for the Queloz bisector curve. Default 100.
     bis_quant_shallow : tuple[float, float], optional
@@ -281,10 +271,6 @@ def calc_ccf_metrics(
     override_rv_err_fisher : bool, optional
         Whether to override the RV error from the Gaussian fit with the Fisher
         information estimate. Default True.
-    mu_guess : float or None, optional
-        Velocity seed (m/s) for the Gaussian fit. When omitted, uses the discrete
-        argmax/argmin of ``ccf``. Pass the scout / prominence center on multi-line
-        mask CCFs so a secondary extremum in a wide window does not steal the seed.
 
     Returns
     -------
@@ -292,18 +278,11 @@ def calc_ccf_metrics(
         Fully populated Gaussian + bisector metrics when ``calc_bis`` is True.
     """
 
-    # Index of the peak (emission line) or trough (absorption line) in the CCF
-    if mu_guess is not None and math.isfinite(float(mu_guess)):
-        mu_guess_v = float(mu_guess)
-    else:
-        idx_mu = np.argmax(ccf) if not absorption else np.argmin(ccf)
-        mu_guess_v = float(vel_grid[idx_mu])
-
     # Default CCF error (use |ccf|: stored mask CCFs are often entirely negative)
     if ccf_err is None:
         ccf_err = np.sqrt(np.maximum(np.abs(ccf), 1e-30))
 
-    # Oversample correction (naive)
+    # Oversample correction (naive), for the bisector errors
     if pix_size is not None:
         delta_vel = vel_grid[1] - vel_grid[0]
         nsp = max(pix_size / delta_vel, 1.0)
@@ -311,12 +290,12 @@ def calc_ccf_metrics(
     else:
         ccf_err_eff = ccf_err
 
-    # Fit CCF with gaussian
+    # Fit CCF with an unweighted gaussian; the errors only set rv_err below
     fit_result = fit_line_gauss(
         vel_grid,
         ccf,
-        ccf_err_eff,
-        mu_guess=mu_guess_v,
+        None,
+        mu_guess=mu_guess,
         background_poly_deg=0,
         absorption=absorption,
     )
@@ -334,8 +313,6 @@ def calc_ccf_metrics(
     else:
         rv_err = fit_result.mu_err
 
-    bis_rv = None
-    bis_rv_err = None
     bis = None
     bis_err = None
     bis_shallow = None
@@ -344,7 +321,6 @@ def calc_ccf_metrics(
     bis_core_err = None
     bis_levels = None
     bisector = None
-    bisector_diagnostics = None
 
     if calc_bis:
         # Queloz BIS: first return is the *slope* (v_shallow - v_core), not absolute RV.
@@ -369,91 +345,6 @@ def calc_ccf_metrics(
             bis = float(_bis_slope)
         if math.isfinite(float(_bis_slope_err)):
             bis_err = float(_bis_slope_err)
-        # Absolute bisector RV (refined peak). Prefer the caller ``mu_guess`` when the
-        # Gaussian center has wandered far: on broad, shallow mask CCFs an emission
-        # Gaussian with a flat continuum often drifts by several km/s, and seeding
-        # the bisector there reintroduces injected→recovered tilt.
-        v_step = (
-            float(pix_size)
-            if pix_size is not None and math.isfinite(float(pix_size)) and float(pix_size) > 0.0
-            else float(effective_ccf_v_step_for_fit(vel_grid))
-        )
-        bis_seed = float(fit_result.mu)
-        if (
-            mu_guess is not None
-            and math.isfinite(float(mu_guess))
-            and math.isfinite(bis_seed)
-            and abs(bis_seed - mu_guess_v) > 2000.0
-        ):
-            bis_seed = mu_guess_v
-        rv_b, err_b, bisector_diagnostics = fit_ccf_rv_bisector(
-            vel_grid,
-            ccf,
-            v_step,
-            ccf_err=ccf_err_eff,
-            return_diagnostics=True,
-            gaussian_seed_mean_m_s=bis_seed,
-        )
-        if not isinstance(bisector_diagnostics, dict):
-            bisector_diagnostics = None
-        if math.isfinite(float(rv_b)):
-            bis_rv = float(rv_b)
-            cut_err = (
-                float(err_b)
-                if err_b is not None and math.isfinite(float(err_b)) and float(err_b) > 0.0
-                else float("nan")
-            )
-            fisher_err = (
-                float(rv_err)
-                if rv_err is not None and math.isfinite(float(rv_err)) and float(rv_err) > 0.0
-                else float("nan")
-            )
-            # Cut-weighted formal σ (numerator) can sit near ~0.3 Δv on coarse grids;
-            # Fisher on the same CCF can be optimistic when ``ccf_err`` is tiny. The
-            # geometric mean tracks injected→recovered scatter (~m/s) better than
-            # either extreme alone.
-            if math.isfinite(cut_err) and math.isfinite(fisher_err):
-                bis_rv_err = float(math.sqrt(cut_err * fisher_err))
-            elif math.isfinite(cut_err):
-                bis_rv_err = cut_err
-            elif math.isfinite(fisher_err):
-                bis_rv_err = fisher_err
-            # Re-apply the bisector velocity-grid floor after combining with Fisher:
-            # geomean can undershoot that floor and break residual ≤ 3×RV_ERR coverage.
-            vstep_floor_frac = float(CCFBisectorConfig().rv_err_min_vstep_fraction)
-            if (
-                bis_rv_err is not None
-                and math.isfinite(float(bis_rv_err))
-                and vstep_floor_frac > 0.0
-                and math.isfinite(v_step)
-                and float(v_step) > 0.0
-            ):
-                bis_rv_err = max(float(bis_rv_err), vstep_floor_frac * float(v_step))
-        elif (
-            bisector is not None
-            and np.size(bisector) > 0
-            and np.any(np.isfinite(bisector))
-        ):
-            # Fallback: mean Queloz bisector midpoint curve (absolute velocities).
-            bis_rv = float(np.nanmean(np.asarray(bisector, dtype=np.float64)))
-        elif (
-            bis_shallow is not None
-            and bis_core is not None
-            and math.isfinite(float(bis_shallow))
-            and math.isfinite(float(bis_core))
-        ):
-            bis_rv = 0.5 * (float(bis_shallow) + float(bis_core))
-
-    if (
-        bis is None
-        and isinstance(bisector_diagnostics, dict)
-        and bisector_diagnostics.get("bis_m_s") is not None
-        and math.isfinite(float(bisector_diagnostics["bis_m_s"]))
-    ):
-        bis = float(bisector_diagnostics["bis_m_s"])
-        be = bisector_diagnostics.get("bis_err_m_s")
-        if be is not None and math.isfinite(float(be)):
-            bis_err = float(be)
 
     return CCFMetrics(
         contrast=fit_result.amplitude,
@@ -464,8 +355,6 @@ def calc_ccf_metrics(
         fwhm_err=fit_result.fwhm_err,
         offset=fit_result.background_coeffs[0],
         offset_err=fit_result.background_coeffs_err[0],
-        bis_rv=bis_rv,
-        bis_rv_err=bis_rv_err,
         bis=bis,
         bis_err=bis_err,
         bis_shallow=bis_shallow,
@@ -476,5 +365,4 @@ def calc_ccf_metrics(
         bisector=bisector,
         bis_quant_shallow=bis_quant_shallow,
         bis_quant_core=bis_quant_core,
-        bisector_diagnostics=bisector_diagnostics,
     )

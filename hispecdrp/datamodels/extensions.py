@@ -522,8 +522,11 @@ RVCCF_HDU = TABLE_HDU({
     'BERVW' : np.float64,  # flux-weighted barycentric correction (km/s)
     'RV' : np.float64,  # chunk RV (m/s)
     'RV_ERR' : np.float64,  # chunk RV uncertainty (m/s)
+    'WEIGHT' : np.float64,  # summed mask weight of the lines in the chunk (line mask only)
     'ORDER' : np.int16,  # echelle order of the chunk
     'WAVELENGTH' : np.float64,  # chunk center wavelength (µm)
+    'WL_LO' : np.float64,  # lowest wavelength of the chunk's pixels (µm)
+    'WL_HI' : np.float64,  # highest wavelength of the chunk's pixels (µm)
     'RESOLUTION' : np.float64,  # resolving power R = λ/Δλ
     'TELL_ABS' : np.float64,  # telluric absorption metric
     'BIS' : np.float64,  # Queloz bisector inverse slope (m/s)
