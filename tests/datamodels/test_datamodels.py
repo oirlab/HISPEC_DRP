@@ -10,7 +10,7 @@ _DEFAULT_META = {
     'exposure_type' : 'SPEC',
 }
 
-def test_model_meta(tmp_path):
+def test_model_meta():
 
     model = datamodels.L1Model(meta=_DEFAULT_META)
 
@@ -31,7 +31,7 @@ def test_model_meta(tmp_path):
     else:
         raise RuntimeError("Invalid metadata was set.")
 
-def test_primary_extensions(tmp_path):
+def test_primary_extensions():
 
     for model_class in datamodels.MODEL_REGISTER.values():
         
