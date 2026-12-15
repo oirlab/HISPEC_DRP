@@ -3,7 +3,9 @@ Lanczos interpolation of sampled spectra.
 
 The interpolation runs in pixel-index space on a sorted wavelength grid, so it handles mildly
 irregular spacing. An order of ``1`` is linear interpolation, and an order ``a >= 2`` uses the
-Lanczos-*a* windowed sinc, renormalized near the edges of the grid. The line-mask CCF in
+Lanczos-*a* windowed sinc, renormalized near the edges of the grid.
+:func:`get_lanczos_integral_weights` gives the mean of the interpolant over an interval from the
+exact integral of the kernel. The line-mask CCF in
 :mod:`~hispecdrp.primitives.utils.ccf.ccf_utils` uses this kernel.
 """
 from __future__ import annotations
@@ -13,18 +15,16 @@ import math
 import numpy as np
 
 from ...utils.parallelization_utils import njit
+from .linear_interp import get_linear_integral_weights
 
 __all__ = [
-    "MAX_LANCZOS_ORDER",
     "evaluate_lanczos_kernel",
     "get_fractional_pixel_index",
+    "get_lanczos_integral_weights",
     "get_lanczos_weights",
     "interpolate_lanczos",
     "interpolate_lanczos_with_variance",
 ]
-
-# The largest Lanczos order *a*; the stencil spans up to ``2*a`` pixels.
-MAX_LANCZOS_ORDER = 8
 
 
 @njit(cache=True, inline="always")
@@ -81,19 +81,15 @@ def interpolate_lanczos(
 
     An ``order`` of ``1`` interpolates linearly between the bracketing samples. An ``order``
     of 2 or more uses the Lanczos-*a* windowed sinc in pixel-index space with ``a = order``,
-    renormalizing the truncated kernel near the edges. The order is clamped to
-    ``[1, MAX_LANCZOS_ORDER]``, and ``xq`` outside ``[x[0], x[n-1]]`` returns the end sample.
+    renormalizing the truncated kernel near the edges. An ``xq`` outside ``[x[0], x[n-1]]``
+    returns the end sample.
     """
     if n <= 0:
         return np.nan
     if n == 1:
         return float(y[0])
 
-    o = int(order)
-    if o < 1:
-        o = 1
-    if o > MAX_LANCZOS_ORDER:
-        o = MAX_LANCZOS_ORDER
+    o = order
 
     if xq <= float(x[0]):
         return float(y[0])
@@ -165,11 +161,7 @@ def interpolate_lanczos_with_variance(
             return np.nan, np.nan
         return float(y[0]), es * es
 
-    o = int(order)
-    if o < 1:
-        o = 1
-    if o > MAX_LANCZOS_ORDER:
-        o = MAX_LANCZOS_ORDER
+    o = order
 
     if xq <= float(x[0]):
         es = float(e_sig[0])
@@ -253,11 +245,7 @@ def get_lanczos_weights(
         out_L[0] = 1.0
         return 0, 1
 
-    o = int(order)
-    if o < 1:
-        o = 1
-    if o > MAX_LANCZOS_ORDER:
-        o = MAX_LANCZOS_ORDER
+    o = order
 
     if xq <= float(x[0]):
         out_L[0] = 1.0
@@ -304,4 +292,134 @@ def get_lanczos_weights(
     inv = 1.0 / wsum
     for m in range(k):
         out_L[m] *= inv
+    return i0, k
+
+
+@njit(cache=True, nogil=True)
+def _sine_integral(x: float) -> float:
+    """
+    Returns the sine integral Si(x), the integral of sin(t)/t from 0 to x, to machine precision.
+
+    It sums the power series for ``|x| <= 2`` and evaluates the continued fraction of the
+    exponential integral E1(i|x|) by the modified Lentz method above that (Press et al.,
+    *Numerical Recipes*, 3rd ed., §6.8.2).
+    """
+    t = abs(x)
+    if t == 0.0:
+        return 0.0
+    if t <= 2.0:
+        # Si(t) = sum over k of (-1)^k t^(2k+1) / ((2k+1) (2k+1)!)
+        term = t
+        si = t
+        k = 0
+        while True:
+            k += 1
+            term *= -t * t / ((2 * k) * (2 * k + 1))
+            add = term / (2 * k + 1)
+            si += add
+            if abs(add) < 1e-17 * abs(si):
+                break
+    else:
+        # E1(it) as a continued fraction; then Si(t) = π/2 + Im(e^{-it} × the fraction)
+        b = complex(1.0, t)
+        c = 1.0 / 1e-300
+        d = 1.0 / b
+        h = d
+        i = 1
+        while True:
+            i += 1
+            a = -float((i - 1) * (i - 1))
+            b += 2.0
+            d = 1.0 / (a * d + b)
+            c = b + a / c
+            step = c * d
+            h *= step
+            if abs(step.real - 1.0) + abs(step.imag) < 1e-16:
+                break
+        h = complex(math.cos(t), -math.sin(t)) * h
+        si = 0.5 * math.pi + h.imag
+    return si if x > 0.0 else -si
+
+
+@njit(cache=True, nogil=True)
+def _integrate_lanczos_kernel(x: float, a: float) -> float:
+    """
+    Returns the exact integral of the Lanczos-*a* kernel ``sinc(s) sinc(s/a)`` from 0 to ``x``.
+
+    The kernel is 0 for ``|s| >= a``, so the integral stays at its value at ``±a`` beyond that.
+    With ``u = πx``, ``k1 = 1 - 1/a`` and ``k2 = 1 + 1/a``, the integral is
+    ``a / (2π) × (-2 sin(u) sin(u/a) / u + k2 Si(k2 u) - k1 Si(k1 u))``.
+    """
+    if x > a:
+        x = a
+    if x < -a:
+        x = -a
+    if x == 0.0:
+        return 0.0
+    u = math.pi * x
+    k1 = 1.0 - 1.0 / a
+    k2 = 1.0 + 1.0 / a
+    return a / (2.0 * math.pi) * (
+        -2.0 * math.sin(u) * math.sin(u / a) / u + k2 * _sine_integral(k2 * u) - k1 * _sine_integral(k1 * u)
+    )
+
+
+@njit(cache=True, nogil=True)
+def get_lanczos_integral_weights(
+    lo: float,
+    hi: float,
+    x: np.ndarray,
+    n: int,
+    order: int,
+    out_w: np.ndarray,
+) -> tuple[int, int]:
+    """
+    Writes into ``out_w`` the weights of the samples whose weighted sum is the mean of their interpolant from ``lo`` to ``hi``.
+
+    The samples are at the ascending abscissae ``x[:n]``, and ``lo < hi`` must lie within
+    ``[x[0], x[n-1]]``. An ``order`` of 1 gives the exact mean of the linear interpolant
+    (:func:`~hispecdrp.primitives.utils.linear_interp.get_linear_integral_weights`).
+
+    An ``order`` of 2 or more uses the Lanczos-*a* kernel with ``a = order``, in the same
+    pixel-index space as :func:`interpolate_lanczos`. The weight of each sample is the exact
+    integral of its kernel over ``[lo, hi]``, from :func:`_integrate_lanczos_kernel`, summed over
+    the pixel intervals in which the pixel index is linear in ``x``. The weights are then divided
+    by their sum, as :func:`interpolate_lanczos` divides its kernel values by theirs, so a
+    constant spectrum keeps its value. As ``hi - lo`` goes to 0, the weights become those of
+    :func:`interpolate_lanczos` at that point.
+
+    The weights go in ``out_w[0:k]`` for the samples ``s … s+k-1``, and the function returns
+    ``(s, k)``. It returns ``(-1, 0)`` when ``out_w`` is too short or the weights sum to 0.
+    """
+    if order == 1:
+        return get_linear_integral_weights(lo, hi, x, n, out_w)
+    a = float(order)
+    j_lo = min(max(int(np.searchsorted(x[:n], lo, side="right")) - 1, 0), n - 2)
+    j_hi = min(max(int(np.searchsorted(x[:n], hi, side="left")) - 1, 0), n - 2)
+    i0 = max(j_lo - order + 1, 0)
+    i1 = min(j_hi + order, n - 1)
+    k = i1 - i0 + 1
+    if k > out_w.shape[0]:
+        return -1, 0
+    out_w[:k] = 0.0
+    for j in range(j_lo, j_hi + 1):
+        x0 = x[j]
+        dx = x[j + 1] - x0
+        lam_a = max(lo, x0)
+        lam_b = min(hi, x[j + 1])
+        if lam_b <= lam_a or dx == 0.0:
+            continue
+        # Within this interval the pixel index is j + (λ - x[j]) / dx, so dλ = dx dp
+        p_a = j + (lam_a - x0) / dx
+        p_b = j + (lam_b - x0) / dx
+        for m in range(k):
+            i = i0 + m
+            out_w[m] += dx * (_integrate_lanczos_kernel(p_b - i, a) - _integrate_lanczos_kernel(p_a - i, a))
+    total = 0.0
+    for m in range(k):
+        total += out_w[m]
+    if total == 0.0:
+        return -1, 0
+    for m in range(k):
+        out_w[m] /= total
     return i0, k

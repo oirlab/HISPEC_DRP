@@ -52,6 +52,7 @@ __all__ = [
     "LineMask",
     "correct_line_mask_rvbias",
     "drop_lines_off_usable_pixels",
+    "drop_order_edge_lines",
     "filter_blended_lines",
     "filter_lines",
     "find_stellar_lines",
@@ -68,7 +69,7 @@ MAX_BERV_M_S = 31.0e3
 
 # Number of pixels at each end of an echelle order that the line-mask CCF treats as off the
 # detector: a line that reaches into them is dropped (see drop_lines_off_usable_pixels and
-# ccf_utils.drop_order_edge_lines), and so is a line-by-line chunk whose band reaches into them. The
+# drop_order_edge_lines), and so is a line-by-line chunk whose band reaches into them. The
 # blaze calibration rolls off over the first 5 and last 3 pixels of each order, which leaves the
 # blaze-corrected flux there too high.
 ORDER_EDGE_PIXELS = 8
@@ -551,6 +552,49 @@ def drop_lines_off_usable_pixels(line_mask: LineMask, wave: np.ndarray, good: np
     last = last.clip(0, len(wave) - 1)
     all_usable = n_unusable[last + 1] == n_unusable[first]
     return line_mask[on_order & all_usable]
+
+
+def drop_order_edge_lines(
+    mask_lines: LineMask,
+    w_good_min: float,
+    w_good_max: float,
+    v_min_m_s: float,
+    v_max_m_s: float,
+    vel_bc: float,
+    line_width_m_s: float,
+) -> LineMask:
+    """
+    Returns the lines of an order's mask that stay inside the order's usable wavelength range at
+    every velocity of the CCF grid.
+
+    A line is kept only if its full width, shifted to the lowest and to the highest velocity of the
+    grid, lies within ``[w_good_min, w_good_max]``. A line that runs off the order somewhere on the
+    grid would add to the CCF at some velocities and not at others, which puts a step in the CCF.
+    This holds for every ``chunk_width_vel``.
+
+    Parameters
+    ----------
+    mask_lines : LineMask
+        The order's mask lines, with rest-frame centers in microns.
+    w_good_min, w_good_max : float
+        The usable wavelength range of the order in microns.
+    v_min_m_s, v_max_m_s : float
+        The lowest and highest velocities of the CCF grid in m/s.
+    vel_bc : float
+        The barycentric velocity in m/s; a line at velocity ``v`` is observed at
+        ``center * (1 + v / c) / (1 + vel_bc / c)``.
+    line_width_m_s : float
+        The full width of each line in m/s (0 for delta lines).
+
+    Returns
+    -------
+    LineMask
+        The lines that stay inside the order.
+    """
+    half_width = 0.5 * line_width_m_s / scipy.constants.c
+    lowest = mask_lines.centers * (1.0 - half_width) * (1.0 + v_min_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
+    highest = mask_lines.centers * (1.0 + half_width) * (1.0 + v_max_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
+    return mask_lines[(lowest >= w_good_min) & (highest <= w_good_max)]
 
 
 def restrict_mask_to_chunk(line_mask: LineMask, w_min_um: float, w_max_um: float, v_min_m_s: float, v_max_m_s: float, vel_bc: float = 0.0) -> LineMask:

@@ -13,8 +13,8 @@ import numpy as np
 from astropy.table import Table
 
 from hispecdrp.utils.physical_constants import C_M_S
-from ..lanczos import MAX_LANCZOS_ORDER, get_lanczos_weights, interpolate_lanczos
-from .line_masks import ORDER_EDGE_PIXELS, LineMask, restrict_mask_to_chunk
+from ..lanczos import get_lanczos_integral_weights, get_lanczos_weights, interpolate_lanczos
+from .line_masks import ORDER_EDGE_PIXELS, LineMask, drop_order_edge_lines, restrict_mask_to_chunk
 from ....utils.parallelization_utils import (
     njit,
     numba_thread_scope,
@@ -23,87 +23,10 @@ from ....utils.parallelization_utils import (
 from ..spectral_utils import doppler_shift_wave
 from ..cubic_spline import cubic_spline_build
 from .ccf_spline import compute_ccf_spline
+from .ccf_fitting import calc_ccf_metrics
 
 
 logger = logging.getLogger(__name__)
-
-# =============================================================================
-# Module constants (algorithm IDs, line-mask CCF defaults, coarse velocity grid)
-# =============================================================================
-
-# Stellar-RV :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
-# ``algorithm`` values that use mask-line CCF (see callers for membership tests).
-STELLAR_RV_LINE_MASK_ALGORITHMS: frozenset[str] = frozenset({"line_mask"})
-
-# Width (km/s) of the band of spectrum centered on each mask line when ``chunk_width_vel="LBL"``.
-# Each line's chunk is its Voronoi cell between neighboring lines, cut down to this band.
-LBL_BAND_WIDTH_VEL = 15.0
-
-
-def drop_order_edge_lines(
-    mask_lines: LineMask,
-    w_good_min: float,
-    w_good_max: float,
-    v_min_m_s: float,
-    v_max_m_s: float,
-    vel_bc: float,
-    line_width_m_s: float,
-) -> LineMask:
-    """
-    Returns the lines of an order's mask that stay inside the order's usable wavelength range at
-    every velocity of the CCF grid.
-
-    A line is kept only if its full width, shifted to the lowest and to the highest velocity of the
-    grid, lies within ``[w_good_min, w_good_max]``. A line that runs off the order somewhere on the
-    grid would add to the CCF at some velocities and not at others, which puts a step in the CCF.
-    This holds for every ``chunk_width_vel``.
-
-    Parameters
-    ----------
-    mask_lines : LineMask
-        The order's mask lines, with rest-frame centers in microns.
-    w_good_min, w_good_max : float
-        The usable wavelength range of the order in microns.
-    v_min_m_s, v_max_m_s : float
-        The lowest and highest velocities of the CCF grid in m/s.
-    vel_bc : float
-        The barycentric velocity in m/s; a line at velocity ``v`` is observed at
-        ``center * (1 + v / c) / (1 + vel_bc / c)``.
-    line_width_m_s : float
-        The full width of each line in m/s (0 for delta lines).
-
-    Returns
-    -------
-    LineMask
-        The lines that stay inside the order.
-    """
-    half_width = 0.5 * line_width_m_s / C_M_S
-    lowest = mask_lines.centers * (1.0 - half_width) * (1.0 + v_min_m_s / C_M_S) / (1.0 + vel_bc / C_M_S)
-    highest = mask_lines.centers * (1.0 + half_width) * (1.0 + v_max_m_s / C_M_S) / (1.0 + vel_bc / C_M_S)
-    return mask_lines[(lowest >= w_good_min) & (highest <= w_good_max)]
-
-# Weight buffer length for :func:`~hispecdrp.primitives.utils.lanczos.get_lanczos_weights`.
-_MAX_PIXEL_INTERP_STENCIL = 2 * MAX_LANCZOS_ORDER
-
-from .ccf_fitting import calc_ccf_metrics
-
-# Number of evenly spaced points at which :func:`_calc_mask_ccf_chunks_numba` reads the
-# interpolated (Lanczos or linear) spectrum inside a tophat mask line; their mean is the line's flux.
-TOPHAT_MASK_CCF_SEGMENT_SAMPLES = 8
-
-# Fractional padding on the ``LBL`` band **full width** for line-mask line-window spectral
-# pixels (symmetric about predicted observed line λ at ``ccf_input_velocity``).
-LINE_MASK_LINE_WINDOW_SPEC_REL_PAD = 0.02
-
-
-def _make_velocity_grid(v_min: float, v_max: float, v_step: float) -> np.ndarray:
-    """
-    Returns the uniform velocity grid of a CCF, from ``v_min`` to ``v_max`` in steps of ``v_step``.
-
-    All three are in m/s. The grid includes ``v_max`` when the range is a whole number of steps.
-    """
-    return np.arange(v_min, v_max + v_step * 0.5, v_step, dtype=np.float64)
-
 
 # =============================================================================
 # Line-mask chunking: echelle spans, observed λ windows, mask restriction helpers
@@ -139,70 +62,6 @@ def get_order_chunk_count(w_min_um: float, w_max_um: float, chunk_width_vel: flo
     if span_vel <= width:
         return 1
     return int(math.ceil(span_vel / width))
-
-
-def line_mask_chunk_restrict_velocity_range_m_s(
-    wl_lo_um: float,
-    wl_hi_um: float,
-    v_prior_m_s: float,
-    v_span_lo: float,
-    v_span_hi: float,
-) -> tuple[float, float]:
-    """
-    Velocity bounds for :func:`~hispecdrp.primitives.utils.ccf.line_masks.restrict_mask_to_chunk` on one line-window chunk.
-
-    Combines the pipeline prior ``v_prior_m_s`` (``ccf_input_velocity``) with the chunk
-    wavelength span :math:`[\\lambda_{\\rm lo},\\lambda_{\\rm hi}]` via
-    :math:`\\Delta v \\approx c\\,(\\lambda_{\\rm hi}-\\lambda_{\\rm lo})/\\bar\\lambda`,
-    intersected with ``[v_span_lo, v_span_hi]`` (already the tightened coarse span when
-    line-window mode is active).
-    """
-    lam_m = 0.5 * (float(wl_lo_um) + float(wl_hi_um))
-    d_lam = float(wl_hi_um) - float(wl_lo_um)
-    span = float(v_span_hi) - float(v_span_lo)
-    floor_pad = max(500.0, 0.02 * span) if math.isfinite(span) and span > 0.0 else 500.0
-    if lam_m > 0.0 and d_lam > 0.0 and math.isfinite(lam_m) and math.isfinite(d_lam):
-        dv = C_M_S * d_lam / lam_m
-        pad = max(floor_pad, 2.0 * dv) if math.isfinite(dv) else floor_pad
-    else:
-        pad = floor_pad
-    v_lo = max(float(v_span_lo), float(v_prior_m_s) - pad)
-    v_hi = min(float(v_span_hi), float(v_prior_m_s) + pad)
-    if not math.isfinite(v_lo) or not math.isfinite(v_hi) or v_hi <= v_lo:
-        return float(v_span_lo), float(v_span_hi)
-    return float(v_lo), float(v_hi)
-
-
-def mask_line_window_spectrum_band_um(
-    wl_center_um: float,
-    band_width_vel: float,
-    w_min_um: float,
-    w_max_um: float,
-    rel_pad: float | None = None,
-) -> tuple[float, float]:
-    """
-    Returns the observed-frame interval (µm) of spectrum pixels used for one line in line-by-line chunking.
-
-    The band is centered on ``wl_center_um`` (the predicted observed mask-line λ at the chunking
-    velocity). Its total width is ``band_width_vel`` (km/s) times ``(1 + rel_pad)``, converted
-    to µm at ``wl_center_um``, and it is clipped to the echelle pixel support
-    ``[w_min_um, w_max_um]``.
-    """
-    wc = float(wl_center_um)
-    wsz = wc * float(band_width_vel) / (C_M_S / 1000.0)
-    if not math.isfinite(wsz) or wsz <= 0.0:
-        raise ValueError("mask_line_window_spectrum_band_um: band_width_vel must be finite and > 0")
-    rp = float(rel_pad) if rel_pad is not None else float(LINE_MASK_LINE_WINDOW_SPEC_REL_PAD)
-    if not math.isfinite(rp) or rp < 0.0:
-        rp = 0.0
-    half = 0.5 * wsz * (1.0 + rp)
-    w0 = float(w_min_um)
-    w1 = float(w_max_um)
-    lo = max(w0, wc - half)
-    hi = min(w1, wc + half)
-    if hi <= lo:
-        return wc, wc
-    return float(lo), float(hi)
 
 
 def build_line_mask_chunk_wavelength_intervals_line_by_line(
@@ -359,7 +218,6 @@ def _calc_mask_ccf_chunks_numba(
     n_line_arr: np.ndarray,
     compute_line_std: bool,
     pixel_interp_order: int,
-    tophat_segment_samples: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Chunk-batched mask CCF(v) with parallelism over chunks.
@@ -370,9 +228,9 @@ def _calc_mask_ccf_chunks_numba(
 
     **Tophat segment model (finite width):** each mask entry has rest edges
     :math:`[\\lambda_{\\rm lo},\\lambda_{\\rm hi}]`. At trial velocity the observed segment is
-    shifted by the same factor as above. The segment’s contribution is approximated by
-    averaging :math:`F\\cdot\\mathrm{SN}` over ``tophat_segment_samples`` uniformly spaced
-    points inside the shifted segment.
+    shifted by the same factor as above. The segment's flux is the mean of the interpolated
+    spectrum over the shifted segment, from the exact integral of the interpolant
+    (:func:`~hispecdrp.primitives.utils.lanczos.get_lanczos_integral_weights`).
 
     For each velocity, let :math:`x_j = F_j\\,\\mathrm{SN}_j` at each contributing line
     (interpolated on pixel centers). Accumulate :math:`\\sum_j w_j x_j` and
@@ -436,11 +294,11 @@ def _calc_mask_ccf_chunks_numba(
         centers = wave_2d[ic, :n_pix]
         chunk_lo = centers[0]
         chunk_hi = centers[n_pix - 1]
-        lag_L_buf = np.empty(_MAX_PIXEL_INTERP_STENCIL, dtype=np.float64)
+        # The Lanczos weights of one sample, up to 2 * pixel_interp_order of them
+        lag_L_buf = np.empty(2 * pixel_interp_order, dtype=np.float64)
+        # The integral weights of one tophat segment, at most one per pixel of the chunk
+        tophat_w_buf = np.empty(n_pix, dtype=np.float64)
         coef_pix = np.zeros(n_pix, dtype=np.float64)
-        n_samp = int(tophat_segment_samples)
-        if n_samp < 1:
-            n_samp = 1
         for i_v in range(n_v):
             sh = (1.0 + vel_grid[i_v] / C_M_S) / zb1
             total = 0.0
@@ -475,24 +333,21 @@ def _calc_mask_ccf_chunks_numba(
                         lam_hi = chunk_hi
                     if lam_hi <= lam_lo:
                         continue
-                    acc = 0.0
-                    n_ok = 0
-                    for t0 in range(n_samp):
-                        frac = (t0 + 0.5) / float(n_samp)
-                        lam0 = lam_lo + frac * (lam_hi - lam_lo)
-                        fv = interpolate_lanczos(
-                            lam0, centers, s_use_2d[ic, :], n_pix, pixel_interp_order
-                        )
-                        snv = interpolate_lanczos(
-                            lam0, centers, sn_2d[ic, :], n_pix, pixel_interp_order
-                        )
-                        if not (np.isfinite(fv) and np.isfinite(snv)):
-                            continue
-                        acc += fv * snv
-                        n_ok += 1
-                    if n_ok <= 0:
+                    # The mean of the interpolated spectrum over the segment, from the exact
+                    # integral of the interpolant
+                    s_t, k_t = get_lanczos_integral_weights(
+                        lam_lo, lam_hi, centers, n_pix, pixel_interp_order, tophat_w_buf
+                    )
+                    if s_t < 0:
                         continue
-                    xj = acc / float(n_ok)
+                    fv = 0.0
+                    snv = 0.0
+                    for t in range(k_t):
+                        fv += tophat_w_buf[t] * s_use_2d[ic, s_t + t]
+                        snv += tophat_w_buf[t] * sn_2d[ic, s_t + t]
+                    if not (np.isfinite(fv) and np.isfinite(snv)):
+                        continue
+                    xj = fv * snv
                 else:
                     # Zero-width line (delta): sample at the shifted center.
                     lam0 = lam_rest * sh
@@ -550,27 +405,20 @@ def _calc_mask_ccf_chunks_numba(
                                 lam_hi = chunk_hi
                             if lam_hi <= lam_lo:
                                 continue
-                            # Average coefficient contributions across segment samples.
-                            for t0 in range(n_samp):
-                                frac = (t0 + 0.5) / float(n_samp)
-                                lam0 = lam_lo + frac * (lam_hi - lam_lo)
-                                s_l, k_l = get_lanczos_weights(
-                                    lam0,
-                                    centers,
-                                    n_pix,
-                                    pixel_interp_order,
-                                    lag_L_buf,
-                                )
-                                if s_l < 0 or k_l <= 0:
-                                    continue
-                                snv = interpolate_lanczos(
-                                    lam0, centers, sn_2d[ic, :], n_pix, pixel_interp_order
-                                )
-                                if not np.isfinite(snv):
-                                    continue
-                                pref = (wj * inv_w * snv) / float(n_samp)
-                                for t in range(k_l):
-                                    coef_pix[s_l + t] += pref * lag_L_buf[t]
+                            # The same integral weights as the flux of the segment
+                            s_t, k_t = get_lanczos_integral_weights(
+                                lam_lo, lam_hi, centers, n_pix, pixel_interp_order, tophat_w_buf
+                            )
+                            if s_t < 0:
+                                continue
+                            snv = 0.0
+                            for t in range(k_t):
+                                snv += tophat_w_buf[t] * sn_2d[ic, s_t + t]
+                            if not np.isfinite(snv):
+                                continue
+                            pref = wj * inv_w * snv
+                            for t in range(k_t):
+                                coef_pix[s_t + t] += pref * tophat_w_buf[t]
                         else:
                             lam0 = lam_rest * sh
                             if lam0 < chunk_lo or lam0 > chunk_hi:
@@ -679,11 +527,11 @@ def rv_per_chunks_line_mask(
         restricted per chunk via :func:`~hispecdrp.primitives.utils.ccf.line_masks.restrict_mask_to_chunk`.
     chunk_width_vel : float or str
         How the order is chunked. ``"LBL"`` gives one chunk per mask line (requires finite
-        ``line_mask_line_chunk_v_center_m_s``): the line's Voronoi cell cut down to a band of
-        :data:`LBL_BAND_WIDTH_VEL` about the line's predicted λ. ``"order"`` gives one chunk
+        ``line_mask_line_chunk_v_center_m_s``): the line's Voronoi cell cut down to the band its center
+        covers over ``vel_grid``, its predicted λ plus or minus the grid's half width. ``"order"`` gives one chunk
         for the whole order. A number is the largest chunk width in km/s.
     vel_grid : np.ndarray
-        The uniform velocity grid of the CCF in m/s, from :func:`_make_velocity_grid`. Its span
+        The uniform velocity grid of the CCF in m/s, from :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_velocity_grid`. Its span
         also sets which mask lines each chunk uses
         (:func:`~hispecdrp.primitives.utils.ccf.line_masks.restrict_mask_to_chunk`).
     vel_bc : float, optional
@@ -855,26 +703,18 @@ def rv_per_chunks_line_mask(
             in_voronoi = (w >= lam_lo) & (w <= lam_hi) & np.isfinite(s) & np.isfinite(e) & (~d)
         else:
             in_voronoi = (w >= lam_lo) & (w < lam_hi) & np.isfinite(s) & np.isfinite(e) & (~d)
-        band_lo = float(lam_lo)
-        band_hi = float(lam_hi)
-        v_span_lo_um = float(lam_lo)
-        v_span_hi_um = float(lam_hi)
         if use_line_chunks:
-            band_lo, band_hi = mask_line_window_spectrum_band_um(
-                float(wl_center),
-                LBL_BAND_WIDTH_VEL,
-                -np.inf,
-                np.inf,
-            )
+            # The band the line's center covers over the velocity grid: its predicted λ at the
+            # grid center plus or minus the grid's half width
+            band_half_width = wl_center * 0.5 * (vr_hi - vr_lo) / C_M_S
+            band_lo = wl_center - band_half_width
+            band_hi = wl_center + band_half_width
             if band_lo < w_good_min or band_hi > w_good_max:
                 continue
             in_band = (w >= band_lo) & (w <= band_hi) & np.isfinite(s) & np.isfinite(e) & (~d)
             in_chunk = in_voronoi & in_band
             if int(np.sum(in_chunk)) < int(min_good_pixels):
                 in_chunk = in_voronoi
-                v_span_lo_um, v_span_hi_um = float(lam_lo), float(lam_hi)
-            else:
-                v_span_lo_um, v_span_hi_um = float(band_lo), float(band_hi)
         else:
             in_chunk = in_voronoi
 
@@ -893,22 +733,12 @@ def rv_per_chunks_line_mask(
 
         # Restrict mask lines so we don't waste time on lines that cannot land in this
         # chunk for any trial velocity in the search range.
-        if use_line_chunks:
-            v_r_lo, v_r_hi = line_mask_chunk_restrict_velocity_range_m_s(
-                v_span_lo_um,
-                v_span_hi_um,
-                v_prior_m_s=float(line_mask_line_chunk_v_center_m_s),
-                v_span_lo=vr_lo,
-                v_span_hi=vr_hi,
-            )
-        else:
-            v_r_lo, v_r_hi = vr_lo, vr_hi
         mask_c = restrict_mask_to_chunk(
             mask_lines,
             float(np.nanmin(w_c)),
             float(np.nanmax(w_c)),
-            v_min_m_s=v_r_lo,
-            v_max_m_s=v_r_hi,
+            v_min_m_s=vr_lo,
+            v_max_m_s=vr_hi,
             vel_bc=vel_bc,
         )
         if len(mask_c) == 0:
@@ -1031,7 +861,6 @@ def rv_per_chunks_line_mask(
                 n_line_arr,
                 True,
                 interp_order,
-                int(TOPHAT_MASK_CCF_SEGMENT_SAMPLES),
             )
         # σ_CCF for the centroid: flux-propagated interpolator SE (σ_meas), not
         # line-to-line depth scatter.
@@ -1124,8 +953,6 @@ def rv_per_chunks_line_mask(
 # =============================================================================
 # Line-mask per-fiber driver
 # =============================================================================
-
-
 
 
 def run_ccf_line_mask_for_fiber(

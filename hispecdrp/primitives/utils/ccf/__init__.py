@@ -22,10 +22,7 @@ from ..cubic_spline import (
     cubic_spline_eval,
     cubic_spline_eval_scalar,
 )
-from .ccf_utils import (
-    TOPHAT_MASK_CCF_SEGMENT_SAMPLES,
-    run_ccf_line_mask_for_fiber,
-)
+from .ccf_utils import run_ccf_line_mask_for_fiber
 
 __all__ = [
     "compute_ccf_spline",
@@ -34,5 +31,4 @@ __all__ = [
     "cubic_spline_eval",
     "cubic_spline_eval_scalar",
     "run_ccf_line_mask_for_fiber",
-    "TOPHAT_MASK_CCF_SEGMENT_SAMPLES",
 ]

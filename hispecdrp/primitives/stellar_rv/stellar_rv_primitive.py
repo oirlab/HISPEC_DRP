@@ -25,12 +25,7 @@ from .rv_combine_utils import (
 )
 
 from ...utils.parallelization_utils import resolve_numba_threads
-from ..utils.ccf.ccf_utils import (
-    _make_velocity_grid,
-    get_order_chunk_count,
-    run_ccf_line_mask_for_fiber,
-    STELLAR_RV_LINE_MASK_ALGORITHMS,
-)
+from ..utils.ccf.ccf_utils import run_ccf_line_mask_for_fiber
 from ...utils.spectral_template_utils import resolve_stellar_template_to_log_micron
 from ..utils.ccf.line_masks import LineMask, filter_lines, make_line_mask_from_template
 from ..utils.spectral_utils import get_fiber_spectrum
@@ -107,10 +102,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
         **Default:** ``"spline"``. **Mask algorithm only:** how the spectrum is interpolated
         between pixels. ``"lanczos"`` uses Lanczos-3 and ``"linear"`` uses linear interpolation,
         both in :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._calc_mask_ccf_chunks_numba`.
-        A tophat line takes the mean of the interpolated spectrum over 8 points inside it.
         ``"spline"`` uses one cubic spline through the usable pixels of each order
-        (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`). A tophat
-        line takes the exact mean of the spline over it, from the integral of the spline. With
+        (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`). With all
+        three, a tophat line takes the mean of the interpolated spectrum over it, from the exact
+        integral of the interpolant. With
         all three, the RV of each chunk comes from one Gaussian fit to its CCF with
         :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`.
     mask_blend_separation : float
@@ -152,9 +147,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
         **Default:** ``"lbl"``. How each order is cut into **chunks** that each give one RV. The
         strings are case-insensitive.
         ``"lbl"`` or None (line by line) gives every mask line its own chunk: the line's Voronoi cell in
-        observed λ (halfway to the neighboring lines, at ``ccf_input_velocity``), cut down to a
-        band of :data:`~hispecdrp.primitives.utils.ccf.ccf_utils.LBL_BAND_WIDTH_VEL` (15 km/s)
-        centered on the line; see
+        observed λ (halfway to the neighboring lines, at ``ccf_input_velocity``), cut down to the
+        band the line covers over the CCF grid, its predicted λ plus or minus ``vel_half_window``; see
         :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_line_mask_chunk_wavelength_intervals_line_by_line`.
         It needs a center velocity (``ccf_input_velocity`` or the Gaia RV) and the ``line_mask``
         algorithm; the ``template`` algorithm uses ``"order"`` in its place. ``"order"`` makes
@@ -503,11 +497,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
         ``vel_half_window`` to the center plus ``vel_half_window``, in steps of ``vel_step``.
         """
         center = self.get_initial_velocity(model)
-        return _make_velocity_grid(
-            center - self.vel_half_window,
-            center + self.vel_half_window,
-            self.vel_step,
-        )
+        # The half step makes the grid include center + vel_half_window when the window is a whole number of steps
+        return np.arange(center - self.vel_half_window, center + self.vel_half_window + 0.5 * self.vel_step, self.vel_step)
 
 
     def get_barycentric_velocity(self, model) -> float:
