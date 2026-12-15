@@ -30,10 +30,6 @@ from ..utils.ccf.ccf_utils import (
     get_order_chunk_count,
     run_ccf_line_mask_for_fiber,
     STELLAR_RV_LINE_MASK_ALGORITHMS,
-    build_ccf_preview_dict,
-    flat_chunk_echelle_orders,
-    masked_ccf_rv,
-    process_orders_rvs_numba_parallel,
 )
 from ...utils.spectral_template_utils import resolve_stellar_template_to_log_micron
 from ..utils.ccf.line_masks import LineMask, filter_lines, make_line_mask_from_template
@@ -110,14 +106,13 @@ class StellarRVCCFPrimitive(BasePrimitive):
     mask_interp : str
         **Default:** ``"spline"``. **Mask algorithm only:** how the spectrum is interpolated
         between pixels. ``"lanczos"`` uses Lanczos-3 and ``"linear"`` uses linear interpolation,
-        both in :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._calc_mask_ccf_chunks_numba`,
-        and RVs come from Gaussian fits with
-        :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.fit_ccf_rv`. A tophat line takes the
-        mean of the interpolated spectrum over 8 points inside it. ``"spline"`` uses one cubic
-        spline through the usable pixels of each order
-        (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`), and RVs
-        come from :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`. A tophat
-        line takes the exact mean of the spline over it, from the integral of the spline.
+        both in :func:`~hispecdrp.primitives.utils.ccf.ccf_utils._calc_mask_ccf_chunks_numba`.
+        A tophat line takes the mean of the interpolated spectrum over 8 points inside it.
+        ``"spline"`` uses one cubic spline through the usable pixels of each order
+        (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`). A tophat
+        line takes the exact mean of the spline over it, from the integral of the spline. With
+        all three, the RV of each chunk comes from one Gaussian fit to its CCF with
+        :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`.
     mask_blend_separation : float
         **Default:** ``0.0``. **Mask algorithm only:** the distance in km/s within which another
         mask line can blend a line, before ``2 vsini`` is added. A line is rejected when a line

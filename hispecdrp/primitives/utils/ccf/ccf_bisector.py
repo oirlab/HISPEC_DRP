@@ -14,7 +14,6 @@ __all__ = [
     "CCFBisectorConfig",
     "calc_bisector_inverse_slope",
     "fit_ccf_rv_bisector",
-    "_refine_ccf_rv_bisector_after_gaussian_fit",
 ]
 
 
@@ -1025,42 +1024,4 @@ def fit_ccf_rv_bisector(
     if return_diagnostics:
         return rv, rv_err, diag
     return rv, rv_err
-def _refine_ccf_rv_bisector_after_gaussian_fit(
-    vel_grid: np.ndarray,
-    ccf: np.ndarray,
-    vstep: float,
-    ccf_err: np.ndarray | None = None,
-    config: CCFBisectorConfig | None = None,
-    gaussian_seed_mean_m_s: float | None = None,
-) -> tuple[float | None, float | None, dict | None]:
-    """
-    Bisector RV after :func:`fit_ccf_rv` (NEID-style weighted percentile cuts).
-
-    Pass ``gaussian_seed_mean_m_s`` (Gaussian CCF center) so the bisector peak is
-    taken near that velocity rather than a global ``argmax`` that can lock onto a
-    window edge.
-
-    Returns ``(None, None, diag)`` when bisector fitting fails; ``diag`` may still
-    carry ``ok=False`` and cut metadata for previews.
-    """
-    v_step_eff = (
-        float(vstep)
-        if math.isfinite(vstep) and vstep > 0
-        else float(vel_grid[1] - vel_grid[0])
-    )
-    rv_b, err_b, diag = fit_ccf_rv_bisector(
-        vel_grid,
-        ccf,
-        v_step_eff,
-        ccf_err=ccf_err,
-        config=config,
-        return_diagnostics=True,
-        gaussian_seed_mean_m_s=gaussian_seed_mean_m_s,
-    )
-    if not isinstance(diag, dict) or not diag.get("ok") or not math.isfinite(float(rv_b)):
-        return None, None, diag if isinstance(diag, dict) else None
-    err_out: float | None = None
-    if err_b is not None and math.isfinite(float(err_b)) and float(err_b) > 0.0:
-        err_out = float(err_b)
-    return float(rv_b), err_out, diag
 
