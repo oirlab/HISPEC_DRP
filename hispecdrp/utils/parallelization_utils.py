@@ -63,7 +63,7 @@ def _arraytonumpy(shared_array, shape=None, dtype=None):
     numpy_array = np.frombuffer(buf, dtype=np_dtype)
     # numpy_array = np.frombuffer(shared_array.get_obj(), dtype=dtype)
     if shape is not None:
-        numpy_array.shape = shape
+        numpy_array = numpy_array.reshape(shape, copy=False)
 
     return numpy_array
 

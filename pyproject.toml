@@ -46,7 +46,7 @@ classifiers = [
 
 dependencies = [
   # numba>=0.66 is required for NumPy 2.4+; older numba raises ImportError at import.
-  "numpy>=2.0",
+  "numpy>=2.1",
   "scipy",
   "matplotlib",
   "astropy",
