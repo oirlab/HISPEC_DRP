@@ -73,7 +73,6 @@ def twomass_ab_to_vega(mag_ab: float, band: str) -> float:
 
 
 def resolve_twomass_mag_ab(
-    *,
     mag_ab: float | None = None,
     mag_vega: float | None = None,
     filter_band: str | None = None,

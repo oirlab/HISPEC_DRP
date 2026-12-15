@@ -40,7 +40,6 @@ def normalize_downloaded_calibration_path(
 
 def ensure_calibration_on_disk(
     path: str | None,
-    *,
     expected_filename: str | None = None,
     cal_record: dict[str, Any] | None = None,
     min_bytes: int = MIN_CALIBRATION_BYTES,

@@ -1003,7 +1003,6 @@ def plot_2d_posterior(
     likelihoods,
     gains_init,
     rns_init,
-    *,
     aspect=0.4,
     vmin=-20,
     vmax=0,

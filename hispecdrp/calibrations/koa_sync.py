@@ -21,7 +21,6 @@ __all__ = [
 
 def verify_koa_calibrations(
     spectrograph: str = "BSPEC",
-    *,
     connect_remote: bool = True,
     sync_remote: bool = True,
     download_missing: bool = True,
@@ -111,7 +110,6 @@ def verify_koa_calibrations(
 
 def _verify_koa_calibrations_once(
     spectrograph: str = "BSPEC",
-    *,
     connect_remote: bool = True,
     sync_remote: bool = True,
     download_missing: bool = True,
@@ -306,7 +304,6 @@ def _koa_cache_has_db(cache_dir: str | os.PathLike[str]) -> bool:
 
 def _discover_koa_cache_sources(
     dest: str,
-    *,
     extra: Sequence[str | os.PathLike[str]] | None = None,
 ) -> list[str]:
     """Candidate seed caches, richest first (by FITS count), excluding ``dest``."""
@@ -349,7 +346,6 @@ def _discover_koa_cache_sources(
 
 def seed_koa_calibration_cache(
     dest: str | os.PathLike[str] | None = None,
-    *,
     sources: Sequence[str | os.PathLike[str]] | None = None,
     min_fits: int = 1,
     force: bool = False,
@@ -474,7 +470,6 @@ def _is_recoverable_remote_error(exc: BaseException) -> bool:
 
 def ensure_koa_calibrations(
     spectrograph: str = "BSPEC",
-    *,
     cache_dir: str | os.PathLike[str] | None = None,
     seed_sources: Sequence[str | os.PathLike[str]] | None = None,
     ignore_missing_cal_types: list[str] | tuple[str, ...] | None = None,

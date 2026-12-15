@@ -21,7 +21,6 @@ def _psf_oversample(block: Mapping[str, Any], pixelsize: float) -> float:
 
 def lsf_1d_from_psf_stamp(
     stamp: np.ndarray,
-    *,
     oversample: float,
     half_width_pix: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -61,7 +60,6 @@ def lsf_1d_from_psf_stamp(
 
 def lsf_library_from_psf_fiber_block(
     fiber_block: Mapping[Any, Any],
-    *,
     pixelsize: float = 1.0,
 ) -> dict[int, dict[str, Any]]:
     """
@@ -131,7 +129,6 @@ def convolve_order_spectrum_gaussian_lsf(
     wave: np.ndarray,
     flux: np.ndarray,
     sigma_pix: np.ndarray,
-    *,
     num_sigma: float = 5.0,
 ) -> np.ndarray:
     """
@@ -176,7 +173,6 @@ def convolve_l2_with_gaussian_lsf(
     wave_2d: np.ndarray,
     flux_2d: np.ndarray,
     sigma_pix_2d: np.ndarray,
-    *,
     num_sigma: float = 5.0,
 ) -> np.ndarray:
     """

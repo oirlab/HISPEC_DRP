@@ -29,7 +29,6 @@ logger = logging.getLogger(__name__)
 
 def run(
     target_dir: str,
-    *,
     origin: str = "LOCAL",
     upload: bool = True,
     dry_run: bool = False,

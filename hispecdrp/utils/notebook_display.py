@@ -47,7 +47,6 @@ def _ensure_directory_server(directory: str) -> int:
 
 def display_html_file(
     path: str,
-    *,
     height: int = 900,
     width: str | int = "100%",
 ) -> Any:

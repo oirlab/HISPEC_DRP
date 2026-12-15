@@ -143,7 +143,6 @@ class LogConfig:
 
     def __init__(
         self,
-        *,
         level=None,
         enable_stdout=None,
         enable_file=None,

@@ -117,7 +117,6 @@ def _convolve_telluric_with_gaussian_lsf(
     telluric_trans,
     fiber_wave,
     lsf_model,
-    *,
     fiber_number,
     order,
     kernel_size_sigma=5.0,

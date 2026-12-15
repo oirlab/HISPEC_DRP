@@ -113,7 +113,6 @@ def _print_local_store_summary(store: HISPECCalibrationStore) -> None:
 
 def get_master_calibrations(
     meta: dict | None = None,
-    *,
     instrument_name: str | None = None,
     instrument_era: str = "0.0.1",
     spectrograph: str = "RSPEC",
@@ -242,7 +241,6 @@ def get_master_calibrations(
 
 
 def run(
-    *,
     instrument_name: str | None = None,
     connect_remote: bool = True,
     sync_only: bool = False,

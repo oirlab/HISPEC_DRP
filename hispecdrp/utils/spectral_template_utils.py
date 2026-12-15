@@ -113,7 +113,6 @@ def load_btsettl_spectrum(
     wl_max_um: float = 3.0,
     mag_ab: float | None = None,
     filter_band: str | None = None,
-    *,
     from_air: bool = True,
 ):
     """
