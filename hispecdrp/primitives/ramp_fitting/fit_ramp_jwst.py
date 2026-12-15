@@ -320,13 +320,13 @@ def _fit_ramps_worker(args : tuple) -> tuple:
     gain_np = _arraytonumpy(shared_gain, shared_gain_shape, dtype=mp_float_type)
     dark_np = _arraytonumpy(shared_dark, shared_dark_shape, dtype=mp_float_type)
     rdnoise_np = _arraytonumpy(shared_read_noise, shared_read_noise_shape, dtype=mp_float_type)
-    start_times_np = _arraytonumpy(shared_start_times, shared_start_times_shape, dtype=mp_float_type)
+    start_times_np = _arraytonumpy(shared_start_times, shared_start_times_shape, dtype=ctypes.c_double)
 
     slope_image_np = _arraytonumpy(shared_slope_image, shared_slope_image_shape, dtype=mp_float_type)
     slope_errors_np = _arraytonumpy(shared_slope_errors, shared_slope_errors_shape, dtype=mp_float_type)
     var_poisson_image_np = _arraytonumpy(shared_var_poisson_image, shared_var_poisson_image_shape, dtype=mp_float_type)
     var_rnoise_image_np = _arraytonumpy(shared_var_rnoise_image, shared_var_rnoise_image_shape, dtype=mp_float_type)
-    mid_times_np = _arraytonumpy(shared_mid_times, shared_mid_times_shape, dtype=mp_float_type)
+    mid_times_np = _arraytonumpy(shared_mid_times, shared_mid_times_shape, dtype=ctypes.c_double)
 
     results = []
     for row in range(block_start, block_end):
@@ -506,18 +506,19 @@ def fit_ramps_jwst(
     else:
         dq_image_np[:] = dq
 
-    start_times_mp = RawArray(mp_float_type, nx * ny)
+    # Start and mid times are MJDs, which need float64: near MJD 60000, float32 values are 337.5 s apart.
+    start_times_mp = RawArray(ctypes.c_double, nx * ny)
     start_times_shape = (ny, nx)
-    start_times_np = _arraytonumpy(start_times_mp, start_times_shape, dtype=mp_float_type)
+    start_times_np = _arraytonumpy(start_times_mp, start_times_shape, dtype=ctypes.c_double)
     if start_times is None:
-        start_times_np[:] = np.zeros((ny, nx), dtype=np.float32)
+        start_times_np[:] = np.zeros((ny, nx), dtype=np.float64)
     else:
         start_times_np[:] = start_times
 
-    mid_times_mp = RawArray(mp_float_type, nx * ny)
+    mid_times_mp = RawArray(ctypes.c_double, nx * ny)
     mid_times_shape = (ny, nx)
-    mid_times_np = _arraytonumpy(mid_times_mp, mid_times_shape, dtype=mp_float_type)
-    mid_times_np[:] = np.zeros((ny, nx), dtype=np.float32)
+    mid_times_np = _arraytonumpy(mid_times_mp, mid_times_shape, dtype=ctypes.c_double)
+    mid_times_np[:] = np.zeros((ny, nx), dtype=np.float64)
 
     gain_mp = RawArray(mp_float_type, nx * ny)
     gain_shape = (ny, nx)
