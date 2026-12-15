@@ -21,9 +21,9 @@ class BiasSubtractionPrimitive(BasePrimitive):
     is useful to set the y-intercept term of the UTR data close to 0.
 
     This primitive applies the appropriate bias calibration to the
-    input data product. The bias frame is subtracted from the science data,
-    the associated uncertainties are propagated by adding errors in
-    quadrature, and data quality (DQ) flags are combined using a bitwise OR.
+    input data product. The bias frame is subtracted from every read of the
+    ramp, and the data quality (DQ) flags of the bias are combined with those
+    of the ramp using a bitwise OR.
 
     Parameters
     ----------
