@@ -27,11 +27,7 @@ Velocities are **m s\\ :sup:`−1`** unless a function states otherwise.
 See :mod:`hispecdrp.primitives.utils.ccf` for full docstrings and references.
 """
 
-from .ccf import (
-    CCFBisectorConfig,
-    fit_ccf_rv_bisector,
-    run_ccf_line_mask_for_fiber,
-)
+from .ccf import run_ccf_line_mask_for_fiber
 from .ccf.line_masks import LineMask, restrict_mask_to_chunk
 
 from ..stellar_rv.rv_combine_utils import combine_rvs_median_mad, weighted_mean_rv
@@ -39,10 +35,8 @@ from ..stellar_rv.rv_combine_utils import combine_rvs_median_mad, weighted_mean_
 from .gaia_query import *
 
 __all__ = [
-    "CCFBisectorConfig",
     "LineMask",
     "combine_rvs_median_mad",
-    "fit_ccf_rv_bisector",
     "restrict_mask_to_chunk",
     "run_ccf_line_mask_for_fiber",
     "weighted_mean_rv",
