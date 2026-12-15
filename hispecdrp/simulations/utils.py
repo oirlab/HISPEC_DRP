@@ -32,6 +32,66 @@ def _resolve_simulation_mjd_start(mjd_start: float | None) -> float:
     return float(DEFAULT_MJD_START)
 
 
+def _make_sim_meta(spectrograph: str, meta: dict | None) -> dict:
+    """
+    Returns the metadata of a simulated exposure of the given spectrograph, with the user's
+    ``meta`` on top.
+
+    The basics are the spectrograph, instrument, exposure type, order range of the spectrograph
+    and a fixed default ``mjd_start``. Any key of ``meta`` replaces them. When ``meta`` has a
+    ``target_gaia_id``, the Gaia and 2MASS target fields (``target_*``) are filled from the
+    catalogs, as a model does when it is created, and only those fields are copied back.
+    """
+    from .. import datamodels
+
+    all_orders = hispec_config.HISPECConfig.get_order_list(spectrograph)
+    out = {
+        "spectrograph": spectrograph,
+        "instrument_name": "HISPEC",
+        "exposure_type": "SPEC",
+        "order_start": all_orders[0],
+        "order_end": all_orders[-1],
+        "mjd_start": float(DEFAULT_MJD_START),
+    }
+    if meta is not None:
+        out.update(meta)
+    if out.get("target_gaia_id") is not None:
+        meta_model = datamodels.L0Model(meta=out)
+        for field in meta_model.meta.fields:
+            if field.startswith("target_") and meta_model.meta[field] is not None:
+                out[field] = meta_model.meta[field]
+    return out
+
+
+def _get_sim_berv(meta: dict, mjd_mid: float) -> float:
+    """
+    Returns the barycentric velocity (BERV) of a simulated exposure in m/s.
+
+    It is ``meta['target_barycentric_velocity']`` when that is set. Otherwise, for a target with
+    Gaia coordinates (``target_gaia_ra`` and ``target_gaia_dec``), it is the barycorrpy BERV at
+    ``mjd_mid`` from the telescope in ``meta['telescope']`` (Keck-II by default), computed the same
+    way as the barycenter correction primitive does. Otherwise it is 0.
+    """
+    from ..primitives.barycenter_correction.barycenter_corr import BarycorrpyStarData, calc_barycenter_corrections
+
+    if meta.get("target_barycentric_velocity") is not None:
+        return float(meta["target_barycentric_velocity"])
+    if meta.get("target_gaia_ra") is None or meta.get("target_gaia_dec") is None:
+        return 0.0
+    # The same defaults as get_barycorrpy_star_data.
+    star = BarycorrpyStarData(
+        ra=meta["target_gaia_ra"],
+        dec=meta["target_gaia_dec"],
+        epoch=meta.get("target_gaia_epoch") or 2016.5,
+        pm_ra=meta.get("target_gaia_rapm") or 0.0,
+        pm_dec=meta.get("target_gaia_decpm") or 0.0,
+        px=meta.get("target_gaia_px") or 0.0,
+        rvsys=meta.get("target_gaia_rvsys") or 0.0,
+    )
+    _, berv = calc_barycenter_corrections(mjd_mid, star, observatory=meta.get("telescope", "Keck-II"))
+    return float(np.ravel(berv)[0])
+
+
 def _load_template(template) -> tuple[Quantity, Quantity]:
     """
     Loads the stellar template and returns its wavelength and flux density, sorted by wavelength.

@@ -9,14 +9,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 from astropy.table import Table
 
-from ...primitives.utils.line_masks import LineMask
+from ...primitives.utils.ccf.line_masks import LineMask
 from ...utils.physical_constants import C_M_S
 
 
 def compute_line_bias_table(
     bias_rv_results: Sequence[Mapping[str, Any]],
     rezero_mask_path: str | Path,
-    *,
     match_half_m_s: float = 5000.0,
     bias_table_path: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -113,7 +112,6 @@ def write_bias_cull_histograms(
     mean_bias: np.ndarray,
     bias_abs_cut_m_s: float,
     out_png: str | Path,
-    *,
     show: bool = False,
 ) -> dict[str, Any]:
     """Write mean-bias and |mean-bias| histograms with the cull threshold marked."""
@@ -161,7 +159,6 @@ def write_bias_cull_histograms(
 def analyze_line_bias_and_plot(
     bias_rv_results: Sequence[Mapping[str, Any]],
     rezero_mask_path: str | Path,
-    *,
     bias_table_path: str | Path,
     hist_png: str | Path,
     bias_abs_cut_m_s: float,

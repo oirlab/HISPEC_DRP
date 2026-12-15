@@ -11,7 +11,6 @@ import numpy as np
 
 def plot_injected_vs_recovered_rv(
     l2_results: Mapping[str, Mapping[str, Any]],
-    *,
     systemic_rv_km_s: float,
     fiber: int = 1,
     title: str = "Barnard's star PRV: injected vs recovered",

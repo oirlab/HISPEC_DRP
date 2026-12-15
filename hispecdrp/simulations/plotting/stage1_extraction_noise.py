@@ -14,10 +14,6 @@ from scipy.stats import norm
 from ...datamodels import hispec_config
 from ...datamodels.dqflags import DQ_FLAGS
 from ...primitives.spectral_extraction.extract_optimal import extract_spectrum_optimal
-from ...primitives.spectral_extraction.extract_sheared_sp import (
-    extract_sheared_banded_ls,
-    forward_sheared_separable,
-)
 from ...primitives.spectral_extraction.extraction_utils import get_extraction_window
 from .stage0_rate_noise import DEFAULT_STAGE0_PULL_DQ_EXCLUDE, robust_gaussian_params
 
@@ -27,7 +23,6 @@ DO_NOT_USE = int(DQ_FLAGS["DO_NOT_USE"])
 def continuum_rate_from_spectral_smooth(
     rate: np.ndarray,
     trace_y: np.ndarray,
-    *,
     extraction_aperture: float,
     smooth_pix: int = 81,
 ) -> np.ndarray:
@@ -63,7 +58,6 @@ def continuum_rate_from_spectral_smooth(
 def build_profile_image(
     profile_rate: np.ndarray,
     trace_y: np.ndarray,
-    *,
     extraction_aperture: float,
 ) -> np.ndarray:
     """2-D raw profile image (same shape as rate) for optimal extraction."""
@@ -90,7 +84,6 @@ def truth_profile_row(
     truth_row: np.ndarray,
     window_inds: np.ndarray,
     W: np.ndarray,
-    *,
     floor: float = 1.0e-30,
 ) -> np.ndarray:
     """Normalized cross-dispersion profile from a noiseless rate row."""
@@ -101,6 +94,41 @@ def truth_profile_row(
     return p / denom
 
 
+def make_separable_model(
+    spec: np.ndarray,
+    profile_img: np.ndarray,
+    trace_y: np.ndarray,
+    extraction_aperture: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Returns the 2-D model of a 1-D spectrum spread over the extraction aperture, and the aperture mask.
+
+    Each spectral row ``x`` of the model is ``spec[x] * P * W / sum(P * W)`` over the aperture,
+    where ``P`` is the profile row (negative values set to 0) and ``W`` the aperture weights, the
+    same profile normalization as optimal extraction.
+    """
+    spec = np.asarray(spec, dtype=np.float64)
+    profile_img = np.asarray(profile_img, dtype=np.float64)
+    trace_y = np.asarray(trace_y, dtype=np.float64)
+    ny, nx = profile_img.shape
+    model = np.zeros((ny, nx), dtype=np.float64)
+    mask = np.zeros((ny, nx), dtype=bool)
+    for x in range(ny):
+        if not np.isfinite(trace_y[x]) or not np.isfinite(spec[x]):
+            continue
+        window_inds, W = get_extraction_window(float(trace_y[x]), float(extraction_aperture), nx)
+        if window_inds.size == 0:
+            continue
+        P = np.maximum(profile_img[x, window_inds], 0.0)
+        denom = float(np.sum(P * W))
+        if denom <= 0.0 or not np.isfinite(denom):
+            continue
+        pix_w = P * W / denom
+        model[x, window_inds] = spec[x] * pix_w
+        mask[x, window_inds] = pix_w > 0.0
+    return model, mask
+
+
 def extract_order_optimal(
     rate: np.ndarray,
     rate_err: np.ndarray,
@@ -109,39 +137,9 @@ def extract_order_optimal(
     var_poisson: np.ndarray,
     trace_y: np.ndarray,
     profile: np.ndarray,
-    *,
     extraction_aperture: float,
-    shear: np.ndarray | None = None,
-    method: str = "auto",
 ) -> dict[str, np.ndarray]:
-    """Optimal-extract one echelle order from a full 2-D L0 rate frame.
-
-    ``method``:
-
-    - ``'horne'``: classic / sheared-gather Horne
-    - ``'sheared_sp'``: banded LS inverse of the sheared scatter operator
-    - ``'auto'``: ``sheared_sp`` when ``shear`` is active, else ``horne``
-    """
-    method_l = str(method).strip().lower()
-    shear_arr = None if shear is None else np.asarray(shear, dtype=np.float64)
-    use_sp = method_l == "sheared_sp" or (
-        method_l == "auto"
-        and shear_arr is not None
-        and bool(np.any(np.isfinite(shear_arr) & (np.abs(shear_arr) > 1.0e-12)))
-    )
-    if use_sp:
-        rate_var = np.asarray(rate_err, dtype=np.float64) ** 2
-        return extract_sheared_banded_ls(
-            np.asarray(rate, dtype=np.float64),
-            rate_var,
-            np.asarray(profile, dtype=np.float64),
-            np.asarray(trace_y, dtype=np.float64),
-            extraction_aperture=float(extraction_aperture),
-            shear=shear_arr,
-            rate_dq=np.asarray(rate_dq, dtype=np.uint32),
-            do_not_use=DO_NOT_USE,
-        )
-
+    """Optimal-extracts (Horne) one echelle order from a full 2-D L0 rate frame and returns the extraction dict."""
     ny, nx = rate.shape
     mid = np.zeros((ny, nx), dtype=np.float64)
     return extract_spectrum_optimal(
@@ -155,7 +153,6 @@ def extract_order_optimal(
         profile=np.asarray(profile, dtype=np.float64),
         extraction_aperture=float(extraction_aperture),
         orders_are_vertical=True,
-        shear=shear_arr,
     )
 
 
@@ -164,32 +161,27 @@ def model_and_sigma_from_extract(
     spec_err: np.ndarray,
     trace_y: np.ndarray,
     profile_img: np.ndarray,
-    *,
     extraction_aperture: float,
     n_cross: int,
-    shear: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Build 2-D model, per-pixel σ, and aperture mask from a 1-D extraction.
 
-    Uses the same sheared scatter operator as :func:`forward_sheared_separable`
-    so extract+rebuild is an exact round-trip when extraction is the LS inverse.
+    Uses :func:`make_separable_model` for both the model and σ.
     """
     del n_cross  # shape taken from profile_img
-    model, mask = forward_sheared_separable(
+    model, mask = make_separable_model(
         spec,
         profile_img,
         trace_y,
         extraction_aperture=extraction_aperture,
-        shear=shear,
     )
     # Propagate 1-D formal error through the same linear operator (same weights).
-    sigma, _ = forward_sheared_separable(
+    sigma, _ = make_separable_model(
         np.asarray(spec_err, dtype=np.float64),
         profile_img,
         trace_y,
         extraction_aperture=extraction_aperture,
-        shear=shear,
     )
     return model, sigma, mask
 
@@ -198,13 +190,11 @@ def project_rate_onto_separable_model(
     rate: np.ndarray,
     profile_rate: np.ndarray,
     trace_y: np.ndarray,
-    *,
     extraction_aperture: float,
-    shear: np.ndarray | None = None,
     continuum_smooth_pix: int | None = 81,
 ) -> dict[str, Any]:
     """
-    Project a 2-D rate map onto the sheared separable model ``A f``.
+    Project a 2-D rate map onto the separable model ``A f``.
 
     Returns continuum ``profile``, extracted ``spec``, and noiseless model
     ``model = A f``.  ``rms(rate - model)`` is the irreducible Horne/SP model
@@ -236,15 +226,12 @@ def project_rate_onto_separable_model(
         trace_y,
         profile_img,
         extraction_aperture=extraction_aperture,
-        shear=shear,
-        method="auto",
     )
-    model, _mask = forward_sheared_separable(
+    model, _mask = make_separable_model(
         extracted["spec"],
         profile_img,
         trace_y,
         extraction_aperture=extraction_aperture,
-        shear=shear,
     )
     aperture = _mask
     diff = rate - model
@@ -272,11 +259,8 @@ def order_extraction_residuals(
     var_poisson: np.ndarray,
     profile_rate: np.ndarray,
     trace_y: np.ndarray,
-    *,
     extraction_aperture: float,
-    shear: np.ndarray | None = None,
     continuum_smooth_pix: int | None = None,
-    method: str = "auto",
 ) -> dict[str, Any]:
     """
     Optimal extract one order, subtract the profile model, return 2-D maps and pulls.
@@ -284,9 +268,6 @@ def order_extraction_residuals(
     ``profile_rate`` should be a **continuum-like** 2-D map (fiberflat rate or
     spectrally smoothed science rate). If ``continuum_smooth_pix`` is set, the
     map is re-smoothed along the spectral axis inside the aperture before use.
-    Optional ``shear`` enables iso-λ sheared extraction; with ``method='auto'``
-    this uses banded LS (``sheared_sp``) so extract+rebuild is an exact inverse
-    of the separable forward model.
     """
     rate = np.asarray(rate, dtype=np.float64)
     profile_rate = np.asarray(profile_rate, dtype=np.float64)
@@ -303,7 +284,6 @@ def order_extraction_residuals(
     profile_img = build_profile_image(
         profile_rate, trace_y, extraction_aperture=extraction_aperture
     )
-    shear_arr = None if shear is None else np.asarray(shear, dtype=np.float64)
     extracted = extract_order_optimal(
         rate,
         rate_err,
@@ -313,8 +293,6 @@ def order_extraction_residuals(
         trace_y,
         profile_img,
         extraction_aperture=extraction_aperture,
-        shear=shear_arr,
-        method=method,
     )
     spec = np.asarray(extracted["spec"], dtype=np.float64)
     spec_err = np.asarray(extracted["err"], dtype=np.float64)
@@ -328,7 +306,6 @@ def order_extraction_residuals(
         profile_img,
         extraction_aperture=extraction_aperture,
         n_cross=nx,
-        shear=shear_arr,
     )
     residual = rate - model
     rate_err_arr = np.asarray(rate_err, dtype=np.float64)
@@ -370,15 +347,12 @@ def order_extraction_residuals(
         "good_mask_pixel": good_pixel,
         "good_mask_spec": good_spec,
         "aperture_mask": aperture_mask,
-        "shear": shear_arr,
-        "method": method,
     }
 
 
 def extraction_pull_samples(
     pulls: np.ndarray,
     good_mask: np.ndarray,
-    *,
     dq: np.ndarray | None = None,
     dq_exclude_flags: int | None = DEFAULT_STAGE0_PULL_DQ_EXCLUDE,
 ) -> np.ndarray:
@@ -404,14 +378,12 @@ def collect_fiber_extraction_pulls(
     var_poisson: np.ndarray,
     profile_rate: np.ndarray,
     tracepos: np.ndarray,
-    *,
     spectrograph: str = "BSPEC",
     orders: list[int] | None = None,
     order_offset: int = 110,
     extraction_aperture: float = 8.0,
     error_mode: str = "both",
     store_maps_orders: list[int] | None = None,
-    shear: np.ndarray | None = None,
     continuum_smooth_pix: int | None = 81,
 ) -> dict[str, Any]:
     """Run per-order optimal extraction residuals and concatenate pulls.
@@ -422,8 +394,6 @@ def collect_fiber_extraction_pulls(
 
     ``profile_rate``:
         Continuum-like 2-D map (fiberflat / spectrally smoothed rate).
-    ``shear``:
-        Optional ``(n_orders, n_pix)`` iso-λ shear matching ``tracepos``.
     ``continuum_smooth_pix``:
         If set (>1), spectrally smooth ``profile_rate`` per order before use.
     ``store_maps_orders``:
@@ -443,24 +413,16 @@ def collect_fiber_extraction_pulls(
         if store_maps_orders is None
         else {int(o) for o in store_maps_orders}
     )
-    shear_arr = None if shear is None else np.asarray(shear, dtype=np.float64)
 
     all_pulls_pixel: list[np.ndarray] = []
     all_pulls_spec: list[np.ndarray] = []
     per_order: dict[int, dict[str, Any]] = {}
     n_orders = 0
-    shear_abs = []
     for od in orders:
         row = int(od) - int(order_offset)
         if row < 0 or row >= tracepos.shape[0]:
             continue
         trace_y = tracepos[row]
-        order_shear = None
-        if shear_arr is not None and row < shear_arr.shape[0]:
-            order_shear = shear_arr[row]
-            ok = np.isfinite(order_shear)
-            if np.any(ok):
-                shear_abs.append(float(np.mean(np.abs(order_shear[ok]))))
         result = order_extraction_residuals(
             rate,
             rate_err,
@@ -470,9 +432,7 @@ def collect_fiber_extraction_pulls(
             profile_rate,
             trace_y,
             extraction_aperture=extraction_aperture,
-            shear=order_shear,
             continuum_smooth_pix=continuum_smooth_pix,
-            method="auto",
         )
         n_orders += 1
         pulls_pix = extraction_pull_samples(
@@ -522,13 +482,11 @@ def collect_fiber_extraction_pulls(
         "n_pix": int(combined.size),
         "n_pix_pixel": int(pulls_pixel.size),
         "n_pix_spec": int(pulls_spec.size),
-        "mean_abs_shear": float(np.mean(shear_abs)) if shear_abs else 0.0,
     }
 
 
 def order_zoom_slice(
     trace_y: np.ndarray,
-    *,
     row_start: int = 1200,
     row_stop: int = 1400,
     col_margin: float = 12.0,
@@ -553,7 +511,6 @@ def plot_order_extraction_zoom_triptych(
     residual: np.ndarray,
     pulls: np.ndarray,
     good_mask: np.ndarray,
-    *,
     row_slice: slice,
     col_slice: slice,
     title: str,
@@ -632,7 +589,6 @@ def plot_order_extraction_zoom_triptych(
 
 def plot_extraction_pull_histogram(
     pulls: np.ndarray,
-    *,
     bins: int = 80,
     x_lim: float = 5.0,
     title: str | None = None,

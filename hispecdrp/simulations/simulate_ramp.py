@@ -17,10 +17,9 @@ from typing import Any
 import numpy as np
 
 from .. import datamodels
-from ..datamodels import hispec_config
 from .simulate_level0 import make_rate_map
 from .simulate_level1 import _select_calibration
-from .utils import _resolve_simulation_mjd_start
+from .utils import _get_sim_berv, _make_sim_meta, _resolve_simulation_mjd_start
 from .utr import create_ramp
 
 logger = logging.getLogger(__name__)
@@ -35,9 +34,8 @@ def simulate_ramp(
     mag_vega: float | None = None,
     filter_band: str | None = None,
     vel_star: float = 0.0,
-    vel_bc: float = 0.0,
     orders: list[int] | None = None,
-    mjd_start: float | None = None,
+    meta: dict | None = None,
     max_snr: float | None = None,
     n_reads: int | None = None,
     readtime: float = 1.7,
@@ -47,6 +45,14 @@ def simulate_ramp(
     sky_fiber: bool = False,
     etalon_fiber: bool = False,
     tellurics: bool = False,
+    gain: np.ndarray | float | bool | None = None,
+    flat: np.ndarray | float | bool | None = None,
+    bias: np.ndarray | float | bool | None = None,
+    ktc_noise: np.ndarray | float | bool | None = None,
+    dark: np.ndarray | float | bool | None = None,
+    read_noise: np.ndarray | float | bool | None = None,
+    nonlin_coeffs: np.ndarray | None = None,
+    poisson_noise: bool = True,
     seed: int | None = None,
 ) -> tuple[datamodels.RampModel, dict[str, datamodels.CalibrationModel]]:
     """
@@ -54,16 +60,24 @@ def simulate_ramp(
 
     The noiseless rate map comes from :func:`~hispecdrp.simulations.simulate_level0.make_rate_map`,
     so the star, sky and etalon are rendered exactly as in
-    :func:`~hispecdrp.simulations.simulate_level0.simulate_L0`. The gain, detector flat, bias, dark
-    and read noise are selected from the calibration DB, and :func:`make_ramp_from_rate_map` reads
-    the rate map out with them. A ramp always has Poisson, read and kTC noise. No nonlinearity is
-    applied, which matches the straight-line nonlinearity cal of the simulated cal DB.
+    :func:`~hispecdrp.simulations.simulate_level0.simulate_L0`, and :func:`make_ramp_from_rate_map`
+    reads it out. By default the gain, detector flat, bias, kTC noise, dark and read noise are
+    taken from the calibration DB, Poisson noise is added and no nonlinearity is applied, which
+    matches the straight-line nonlinearity cal of the simulated cal DB. Each of them can instead be
+    given as a value, or turned off.
 
     The length of the ramp is set by ``max_snr`` or by ``n_reads``; give exactly one of them. With
     ``max_snr``, the exposure time is chosen as in ``simulate_L0``, so the brightest pixel of fiber 1
     collects ``max_snr**2`` electrons, and the number of reads is rounded up to cover it. The signal
     collects between the first and the last read, so the exposure time is
     ``(n_reads - 1) * readtime``.
+
+    The star is Doppler shifted by ``vel_star`` and by the exposure's barycentric velocity (BERV),
+    which is written to ``meta.target_barycentric_velocity`` so Stage 2 uses the same value. The
+    BERV is ``meta['target_barycentric_velocity']`` if given. Otherwise, for a Gaia target, it is
+    computed with barycorrpy at the middle of the ramp when ``n_reads`` is given, and at
+    ``mjd_start`` with ``max_snr``, whose number of reads is only known after rendering. Otherwise
+    it is 0.
 
     Parameters
     ----------
@@ -77,13 +91,12 @@ def simulate_ramp(
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
     vel_star : float
         The stellar radial velocity in m/s.
-    vel_bc : float
-        The barycentric velocity in m/s.
     orders : list of int or None
         The echelle orders to simulate. The other orders are left dark. If None, all orders of the
         spectrograph are simulated.
-    mjd_start : float or None
-        The MJD of the first read. If None, a fixed default is used.
+    meta : dict or None
+        Metadata of the exposure, as for ``simulate_L0``. Its ``mjd_start`` is the MJD of the first
+        read.
     max_snr : float or None
         The Poisson SNR of the brightest fiber 1 pixel, which sets the number of reads. It can't be
         combined with ``n_reads``.
@@ -103,6 +116,33 @@ def simulate_ramp(
         Whether to render a simultaneous etalon in fiber 3.
     tellurics : bool
         Whether to apply telluric absorption. This is not implemented yet.
+    gain : np.ndarray, float, bool or None
+        The gain in e-/DN, as an (Nrows, Ncols) map or one value for every pixel. If None, the gain
+        of the calibration DB is used. If False, the gain is 1.
+    flat : np.ndarray, float, bool or None
+        The detector flat, as an (Nrows, Ncols) map or one value for every pixel. If None, the
+        detector flat of the calibration DB is used. If False, the flat is 1.
+    bias : np.ndarray, float, bool or None
+        The bias in DN, as an (Nrows, Ncols) map or one value for every pixel. If None, the bias of
+        the calibration DB is used. If False or 0, no bias is added, and any noise that takes a
+        read below 0 then raises an error when the reads are converted to uint16.
+    ktc_noise : np.ndarray, float, bool or None
+        The kTC noise of the first read in DN, as an (Nrows, Ncols) map or one value for every
+        pixel. If None, the kTC noise of the calibration DB's bias is used. If False or 0, no kTC
+        noise is added.
+    dark : np.ndarray, float, bool or None
+        The dark current in DN/s, as an (Nrows, Ncols) map or one value for every pixel. If None,
+        the dark of the calibration DB is used. If False or 0, no dark current is added.
+    read_noise : np.ndarray, float, bool or None
+        The read noise of each read in DN, as an (Nrows, Ncols) map or one value for every pixel.
+        If None, the read noise of the calibration DB is used. If False or 0, no read noise is
+        added.
+    nonlin_coeffs : np.ndarray or None
+        The polynomial, highest order first, that maps the linear signal in DN to the read signal
+        in DN, the same for every pixel. If None, no nonlinearity is applied. The calibration DB is
+        not used, because its nonlinearity cal holds the correction, not this polynomial.
+    poisson_noise : bool
+        Whether to add Poisson noise to the collected electrons and the dark current.
     seed : int or None
         The seed of the random number generator for the noise.
 
@@ -111,8 +151,9 @@ def simulate_ramp(
     ramp : RampModel
         The simulated ramp in DN, with shape (Nreads, Nrows, Ncols).
     cals : dict
-        The detector calibrations the ramp was made with: ``'gain'``, ``'detflat'``, ``'bias'``,
-        ``'dark'`` and ``'rn'``.
+        The detector calibrations taken from the calibration DB, among ``'gain'``, ``'detflat'``,
+        ``'bias'``, ``'dark'`` and ``'rn'``. A calibration is left out when every value it would
+        give is passed in or turned off.
     """
     spectrograph = spectrograph.upper()
 
@@ -126,6 +167,14 @@ def simulate_ramp(
     if readtime <= 0:
         raise ValueError(f"readtime must be positive, got {readtime}.")
 
+    # ---------------- Metadata and BERV ----------------
+    meta = _make_sim_meta(spectrograph, meta)
+    if n_reads is not None:
+        berv = _get_sim_berv(meta, meta["mjd_start"] + (n_reads - 1) * readtime / 2 / 86400)
+    else:
+        berv = _get_sim_berv(meta, meta["mjd_start"])
+    meta["target_barycentric_velocity"] = berv
+
     # ---------------- Noiseless rate map ----------------
     rate, peak_rate_fib1, object_fibers = make_rate_map(
         spectrograph=spectrograph,
@@ -134,9 +183,9 @@ def simulate_ramp(
         mag_vega=mag_vega,
         filter_band=filter_band,
         vel_star=vel_star,
-        vel_bc=vel_bc,
+        vel_bc=berv,
         orders=orders,
-        mjd_start=mjd_start,
+        meta=meta,
         wavesol=wavesol,
         blaze=blaze,
         throughput=throughput,
@@ -153,42 +202,64 @@ def simulate_ramp(
     exposure_time = (n_reads - 1) * readtime
 
     # ---------------- Metadata ----------------
-    all_orders = hispec_config.HISPECConfig.get_order_list(spectrograph)
-    mjd_start = _resolve_simulation_mjd_start(mjd_start)
-    meta = {
-        "spectrograph": spectrograph,
-        "instrument_name": "HISPEC",
-        "exposure_type": "SPEC",
-        "order_start": all_orders[0],
-        "order_end": all_orders[-1],
-        "mjd_start": mjd_start,
-        "mjd_mid": mjd_start + exposure_time / 2 / 86400,
-        "exposure_time": float(exposure_time),
-        "object_fiber1": object_fibers[1],
-        "object_fiber2": object_fibers[2],
-        "object_fiber3": object_fibers[3],
-        "filename": "simulated_ramp.fits",
-    }
+    meta["mjd_mid"] = meta["mjd_start"] + exposure_time / 2 / 86400
+    meta["exposure_time"] = float(exposure_time)
+    meta["object_fiber1"] = object_fibers[1]
+    meta["object_fiber2"] = object_fibers[2]
+    meta["object_fiber3"] = object_fibers[3]
+    meta.setdefault("filename", "simulated_ramp.fits")
 
     # ---------------- Detector calibrations ----------------
     from ..calibrations import BiasSelector, DarkSelector, DetectorFlatSelector, GainSelector, ReadNoiseSelector
 
+    # None takes the value from the calibration DB, and False turns the term off.
     meta_model = datamodels.RampModel(meta=meta)
-    cals = {
-        "gain": _select_calibration(meta_model, GainSelector()),
-        "detflat": _select_calibration(meta_model, DetectorFlatSelector()),
-        "bias": _select_calibration(meta_model, BiasSelector()),
-        "dark": _select_calibration(meta_model, DarkSelector()),
-        "rn": _select_calibration(meta_model, ReadNoiseSelector()),
-    }
+    cals = {}
+    if gain is None:
+        cals["gain"] = _select_calibration(meta_model, GainSelector())
+        gain = cals["gain"].gain
+    elif gain is False:
+        gain = 1.0
+    if flat is None:
+        cals["detflat"] = _select_calibration(meta_model, DetectorFlatSelector())
+        flat = cals["detflat"].flat
+    elif flat is False:
+        flat = 1.0
+    if bias is None or ktc_noise is None:
+        cals["bias"] = _select_calibration(meta_model, BiasSelector())
+    if bias is None:
+        bias = cals["bias"].bias
+    elif bias is False:
+        bias = 0.0
+    if ktc_noise is None:
+        ktc_noise = cals["bias"].ktc
+    elif ktc_noise is False:
+        ktc_noise = 0.0
+    if dark is None:
+        cals["dark"] = _select_calibration(meta_model, DarkSelector())
+        dark = cals["dark"].rate
+    elif dark is False:
+        dark = 0.0
+    if read_noise is None:
+        cals["rn"] = _select_calibration(meta_model, ReadNoiseSelector())
+        read_noise = cals["rn"].rn
+    elif read_noise is False:
+        read_noise = 0.0
 
     # ---------------- Ramp ----------------
     ramp = make_ramp_from_rate_map(
         rate=rate,
-        cals=cals,
         n_reads=n_reads,
         readtime=readtime,
         meta=meta,
+        gain=gain,
+        flat=flat,
+        bias=bias,
+        ktc_noise=ktc_noise,
+        dark=dark,
+        read_noise=read_noise,
+        nonlin_coeffs=nonlin_coeffs,
+        poisson_noise=poisson_noise,
         seed=seed,
     )
     return ramp, cals
@@ -196,26 +267,31 @@ def simulate_ramp(
 
 def make_ramp_from_rate_map(
     rate: np.ndarray,
-    cals: dict[str, datamodels.CalibrationModel],
     n_reads: int,
     readtime: float = 1.7,
     meta: dict | None = None,
+    gain: np.ndarray | float = 1.0,
+    flat: np.ndarray | float = 1.0,
+    bias: np.ndarray | float = 0.0,
+    ktc_noise: np.ndarray | float = 0.0,
+    dark: np.ndarray | float = 0.0,
+    read_noise: np.ndarray | float = 0.0,
+    nonlin_coeffs: np.ndarray | None = None,
+    poisson_noise: bool = True,
     seed: int | None = None,
 ) -> datamodels.RampModel:
     """
-    Reads a rate map out as a ramp with the given detector calibrations and returns it as a RampModel.
+    Reads a rate map out as a ramp with the given detector properties and returns it as a RampModel.
 
-    The rate map is in e-/s per pixel. The calibrations store the gain in e-/DN and the bias, kTC
-    noise, dark and read noise in DN, so they are converted to electrons for
-    :func:`~hispecdrp.simulations.utr.create_ramp`. Poisson, read and kTC noise are added, no
-    nonlinearity is applied, and the reads are clipped and rounded to uint16 as on the detector.
+    The rate map is in e-/s per pixel. The bias, kTC noise, dark and read noise are given in DN, as
+    the calibrations store them, so they are converted to electrons with the gain for
+    :func:`~hispecdrp.simulations.utr.create_ramp`. The defaults add only the signal, with Poisson
+    noise. The reads are clipped and rounded to uint16 as on the detector.
 
     Parameters
     ----------
     rate : np.ndarray
         The rate map in e-/s per pixel, with shape (Nrows, Ncols).
-    cals : dict
-        The detector calibrations ``'gain'``, ``'detflat'``, ``'bias'``, ``'dark'`` and ``'rn'``.
     n_reads : int
         The number of reads in the ramp.
     readtime : float
@@ -223,6 +299,23 @@ def make_ramp_from_rate_map(
     meta : dict or None
         The metadata of the ramp. The ``mjd_start`` in it is the time of the first read; if it is
         missing, a fixed default is used.
+    gain : np.ndarray or float
+        The gain in e-/DN, as an (Nrows, Ncols) map or one value for every pixel.
+    flat : np.ndarray or float
+        The detector flat, as an (Nrows, Ncols) map or one value for every pixel.
+    bias : np.ndarray or float
+        The bias in DN, as an (Nrows, Ncols) map or one value for every pixel.
+    ktc_noise : np.ndarray or float
+        The kTC noise of the first read in DN, as an (Nrows, Ncols) map or one value for every pixel.
+    dark : np.ndarray or float
+        The dark current in DN/s, as an (Nrows, Ncols) map or one value for every pixel.
+    read_noise : np.ndarray or float
+        The read noise of each read in DN, as an (Nrows, Ncols) map or one value for every pixel.
+    nonlin_coeffs : np.ndarray or None
+        The polynomial, highest order first, that maps the linear signal in DN to the read signal
+        in DN, the same for every pixel. If None, no nonlinearity is applied.
+    poisson_noise : bool
+        Whether to add Poisson noise to the collected electrons and the dark current.
     seed : int or None
         The seed of the random number generator for the noise.
 
@@ -235,19 +328,19 @@ def make_ramp_from_rate_map(
         meta = {}
     mjd_start = _resolve_simulation_mjd_start(meta.get("mjd_start"))
 
-    gain = np.asarray(cals["gain"].gain, dtype=np.float64)
+    gain = np.asarray(gain, dtype=np.float64)
     ramp_dict = create_ramp(
         source=np.asarray(rate, dtype=np.float32),
         readtime=readtime,
         n_reads=n_reads,
         gain=gain,
-        flat=cals["detflat"].flat,
-        bias=cals["bias"].bias * gain,
-        dark=cals["dark"].rate * gain,
-        read_noise=cals["rn"].rn * gain,
-        kTC_noise=cals["bias"].ktc * gain,
-        nonlin_coeffs=None,
-        poisson_noise=True,
+        flat=flat,
+        bias=np.asarray(bias, dtype=np.float64) * gain,
+        dark=np.asarray(dark, dtype=np.float64) * gain,
+        read_noise=np.asarray(read_noise, dtype=np.float64) * gain,
+        kTC_noise=np.asarray(ktc_noise, dtype=np.float64) * gain,
+        nonlin_coeffs=nonlin_coeffs,
+        poisson_noise=poisson_noise,
         mjd_start=mjd_start,
         convert_to_uint16=True,
         clip_ramps=True,
@@ -255,4 +348,6 @@ def make_ramp_from_rate_map(
     )
     ramp_meta = dict(meta)
     ramp_meta.update(ramp_dict["meta"])
+    # Without Poisson or read noise the ramp is noiseless, so ramp fitting gives it zero errors.
+    ramp_meta["noiseless"] = not poisson_noise and not np.any(read_noise)
     return datamodels.RampModel(data=ramp_dict["data"], dq_raw=ramp_dict["dq_raw"], meta=ramp_meta)

@@ -13,7 +13,6 @@ from matplotlib.backends.backend_pdf import PdfPages
 
 def write_per_order_rv_scan_report(
     out_dir: str | Path,
-    *,
     order_table: Table | None = None,
     order_csv: str | Path | None = None,
     fiber: int = 2,

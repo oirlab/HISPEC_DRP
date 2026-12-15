@@ -34,9 +34,15 @@ from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
 from .etalon import make_etalon_transmission
 from .simulate_level1 import _get_wavesol
-from .simulate_rate_map import SimulateRateMap
+from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 from .throughput import get_total_throughput
-from .utils import _FLUX_UNIT, _get_etalon_params, _load_template, _resolve_simulation_mjd_start
+from .utils import (
+    _FLUX_UNIT,
+    _get_etalon_params,
+    _get_sim_berv,
+    _load_template,
+    _make_sim_meta,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,9 +56,8 @@ def simulate_L0(
     mag_vega: float | None = None,
     filter_band: str | None = None,
     vel_star: float = 0.0,
-    vel_bc: float = 0.0,
     orders: list[int] | None = None,
-    mjd_start: float | None = None,
+    meta: dict | None = None,
     exposure_time: float | None = None,
     max_snr: float | None = None,
     wavesol: Any = "lfc",
@@ -76,8 +81,14 @@ def simulate_L0(
     The magnitude always sets the flux, in e-/s, of every fiber. Noise is added only when
     ``max_snr`` is given: the exposure time is then chosen so the brightest pixel of fiber 1 has a
     Poisson SNR of ``max_snr``, and Poisson noise for that exposure time is added to all fibers.
-    Without ``max_snr`` the rate map is noiseless and ``exposure_time`` (60 s if unset) only goes
-    in the metadata. Read noise is not simulated.
+    Without ``max_snr`` the rate map is noiseless, its errors are 0, and ``exposure_time`` (0 if
+    unset) only goes in the metadata. Read noise is not simulated.
+
+    The star is Doppler shifted by ``vel_star`` and by the exposure's barycentric velocity (BERV),
+    which is written to ``meta.target_barycentric_velocity`` so Stage 2 uses the same value. The
+    BERV is ``meta['target_barycentric_velocity']`` if given. Otherwise, for a Gaia target, it is
+    computed with barycorrpy at ``mjd_start`` plus half of ``exposure_time`` (0 if unset, also
+    with ``max_snr``, whose exposure time is only known after rendering). Otherwise it is 0.
 
     Parameters
     ----------
@@ -94,17 +105,17 @@ def simulate_L0(
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
     vel_star : float
         The stellar radial velocity in m/s.
-    vel_bc : float
-        The barycentric velocity in m/s.
     orders : list of int or None
         The echelle orders to simulate, in any order and not necessarily adjacent. The other orders
         are left dark. If None, all orders of the spectrograph are simulated. The L0's
         ``order_start`` and ``order_end`` always describe all orders, since it is a full-detector
         frame.
-    mjd_start : float or None
-        The MJD of the start of the exposure. If None, a fixed default is used.
+    meta : dict or None
+        Metadata of the exposure, which replace the defaults, such as ``mjd_start`` (a fixed default
+        if unset), ``target_gaia_id`` (the Gaia and 2MASS target fields are then filled from the
+        catalogs) or ``target_barycentric_velocity`` (the BERV in m/s).
     exposure_time : float or None
-        The exposure time in seconds of a noiseless rate map. If None, 60 s is used. It can't be
+        The exposure time in seconds of a noiseless rate map. If None, 0 is used. It can't be
         combined with ``max_snr``.
     max_snr : float or None
         The Poisson SNR of the brightest fiber 1 pixel. If given, the exposure time is set from it
@@ -142,6 +153,11 @@ def simulate_L0(
     if max_snr is not None and max_snr <= 0:
         raise ValueError(f"max_snr must be positive, got {max_snr}.")
 
+    # ---------------- Metadata and BERV ----------------
+    meta = _make_sim_meta(spectrograph, meta)
+    berv = _get_sim_berv(meta, meta["mjd_start"] + (exposure_time or 0.0) / 2 / 86400)
+    meta["target_barycentric_velocity"] = berv
+
     # ---------------- Noiseless rate map ----------------
     rate, peak_rate_fib1, object_fibers = make_rate_map(
         spectrograph=spectrograph,
@@ -150,9 +166,9 @@ def simulate_L0(
         mag_vega=mag_vega,
         filter_band=filter_band,
         vel_star=vel_star,
-        vel_bc=vel_bc,
+        vel_bc=berv,
         orders=orders,
-        mjd_start=mjd_start,
+        meta=meta,
         wavesol=wavesol,
         blaze=blaze,
         throughput=throughput,
@@ -164,7 +180,7 @@ def simulate_L0(
     # ---------------- Noise ----------------
     if max_snr is None:
         if exposure_time is None:
-            exposure_time = 60.0
+            exposure_time = 0.0
         var_poisson = np.zeros_like(rate)
     else:
         exposure_time = float(max_snr) ** 2 / peak_rate_fib1
@@ -177,10 +193,8 @@ def simulate_L0(
         rate = rng.poisson(rate * exposure_time) / exposure_time
 
     # ---------------- Output model ----------------
-    all_orders = hispec_config.HISPECConfig.get_order_list(spectrograph)
-    mjd_start = _resolve_simulation_mjd_start(mjd_start)
-    meta = _make_meta(spectrograph, all_orders, mjd_start)
     meta["exposure_time"] = float(exposure_time)
+    meta["noiseless"] = max_snr is None
     meta["object_fiber1"] = object_fibers[1]
     meta["object_fiber2"] = object_fibers[2]
     meta["object_fiber3"] = object_fibers[3]
@@ -190,7 +204,7 @@ def simulate_L0(
         rate_var_rnoise=np.zeros(rate.shape, dtype=np.float32),
         rate_var_poisson=var_poisson.astype(np.float32),
         dq=np.zeros(rate.shape, dtype=np.uint32),
-        mid_time=np.full(rate.shape, mjd_start + meta["exposure_time"] / 2 / 86400),
+        mid_time=np.full(rate.shape, meta["mjd_start"] + meta["exposure_time"] / 2 / 86400),
         meta=meta,
     )
     return model_L0
@@ -205,7 +219,7 @@ def make_rate_map(
     vel_star: float = 0.0,
     vel_bc: float = 0.0,
     orders: list[int] | None = None,
-    mjd_start: float | None = None,
+    meta: dict | None = None,
     wavesol: Any = "lfc",
     blaze: bool = True,
     throughput: bool = True,
@@ -221,10 +235,16 @@ def make_rate_map(
     and rendered in fiber 1. With ``sky_fiber``, the sky is added to fiber 1 and also rendered alone
     in fiber 2. With ``etalon_fiber``, an etalon is rendered in fiber 3 and scaled so its brightest
     pixel equals the brightest pixel of fiber 1. The blaze is applied to every fiber. The light lands
-    on the detector columns that ``wavesol`` gives its wavelengths, and ``mjd_start`` is only used
-    to select ``wavesol`` from the calibration DB.
+    on the detector columns that ``wavesol`` gives its wavelengths.
 
-    The parameters are the same as those of :func:`simulate_L0`.
+    The parameters are those of :func:`simulate_L0`, except these two:
+
+    vel_bc : float
+        The barycentric velocity in m/s of the Doppler shift, as in
+        :func:`~hispecdrp.primitives.utils.spectral_utils.doppler_shift_wave`. The simulators
+        pass the exposure's BERV.
+    meta : dict or None
+        The exposure's metadata, used only to select ``wavesol`` from the calibration DB.
 
     Returns
     -------
@@ -259,8 +279,7 @@ def make_rate_map(
     # ---------------- Wavelength solution ----------------
     wavesol_model = None
     if wavesol is not None:
-        meta = _make_meta(spectrograph, all_orders, _resolve_simulation_mjd_start(mjd_start))
-        wavesol_model = _get_wavesol(wavesol, datamodels.L0Model(meta=meta))
+        wavesol_model = _get_wavesol(wavesol, datamodels.L0Model(meta=_make_sim_meta(spectrograph, meta)))
 
     # ---------------- Fiber 1: star (+ sky) ----------------
     star_wave, star_flux = _load_template(template)
@@ -314,7 +333,7 @@ def _get_wavelength_range(spectrograph: str, orders: list[int]) -> tuple[Quantit
     The range covers all three fibers of the HDF model's wavelength solution and is padded by 0.5%
     on each side.
     """
-    wavesol = SimulateRateMap._instrument_wavelength_solution(spectrograph)
+    wavesol = get_zemax_wavelength_solution(spectrograph)
     waves = np.concatenate([wavesol[fiber][order]["wavelength"] for fiber in wavesol for order in orders])
     return 0.995 * waves.min() * u.micron, 1.005 * waves.max() * u.micron
 
@@ -354,25 +373,11 @@ def _render_fiber(
     Renders one fiber's spectrum onto the detector and returns the rate map in photons/s per pixel.
 
     The flux density is multiplied by the telescope area and rendered with
-    :meth:`SimulateRateMap.create_native_rate_map` (``prf_convolution``) in the given orders, with
-    the light placed by the wavelength solution ``wavesol``, or by the HDF model if it is None.
+    :meth:`SimulateRateMap.create_native_rate_map` in the given orders, with the light placed by
+    the wavelength solution ``wavesol``, or by the HDF model if it is None.
     """
-    srm = SimulateRateMap()
-    srm.bspec_orders = orders
-    srm.rspec_orders = orders
-    srm.set_fiber_spectrum(fiber_number=fiber, spectrum_wavelengths=wave, spectrum_flux=flux, continuous=True)
-    return srm.create_native_rate_map(
-        spectrograph=spectrograph, method="prf_convolution", apply_blaze=blaze, save=False, wavesol=wavesol,
-    )
+    srm = SimulateRateMap(spectrograph)
+    srm.set_fiber_spectrum(wave, flux, fiber=fiber, continuous=True)
+    return srm.create_native_rate_map(apply_blaze=blaze, wavesol=wavesol, orders=orders)
 
 
-def _make_meta(spectrograph: str, orders: list[int], mjd_start: float) -> dict:
-    """Returns the basic metadata of the simulated L0."""
-    return {
-        "spectrograph": spectrograph,
-        "instrument_name": "HISPEC",
-        "exposure_type": "SPEC",
-        "order_start": orders[0],
-        "order_end": orders[-1],
-        "mjd_start": mjd_start,
-    }

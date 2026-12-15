@@ -192,7 +192,7 @@ def bulk_run_label(bulk_km_s: float) -> str:
     return f"bulk_{sign}{abs(bulk_km_s):06.1f}kms".replace(".", "p")
 
 
-def build_native_rate_map(bulk_km_s: float, *, output_dir: str) -> np.ndarray:
+def build_native_rate_map(bulk_km_s: float, output_dir: str) -> np.ndarray:
     """Template -> Doppler shift -> native BSPEC rate map (true photon flux)."""
     if not (-500.0 <= bulk_km_s <= 500.0):
         raise ValueError(f"bulk_km_s must be in [-500, 500], got {bulk_km_s}")
@@ -228,7 +228,7 @@ def build_native_rate_map(bulk_km_s: float, *, output_dir: str) -> np.ndarray:
     )
 
 
-def rate_map_to_level0(rate_map: np.ndarray, *, output_dir: str, mjd_start: float) -> "datamodels.L0Model":
+def rate_map_to_level0(rate_map: np.ndarray, output_dir: str, mjd_start: float) -> "datamodels.L0Model":
     """Rate map -> synthetic up-the-ramp readout -> Stage0Pipeline -> Level 0.
 
     Detector calibrations (gain/bias/dark/rn/dq/saturation/detflat) are
@@ -274,7 +274,7 @@ def rate_map_to_level0(rate_map: np.ndarray, *, output_dir: str, mjd_start: floa
     )
 
 
-def run_one_injection(bulk_km_s: float, *, mjd_start: float, mask_path: Path) -> dict:
+def run_one_injection(bulk_km_s: float, mjd_start: float, mask_path: Path) -> dict:
     """Rate map -> ramp -> Stage 0 -> Stage 1 -> blaze -> RV recovery for one bulk RV.
 
     ``mjd_start``/``mask_path`` are passed explicitly (rather than read off the

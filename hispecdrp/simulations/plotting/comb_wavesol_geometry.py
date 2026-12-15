@@ -14,7 +14,6 @@ import numpy as np
 
 def write_comb_wavesol_order_residual_png(
     out_path: str | Path,
-    *,
     fiber: int,
     order: int,
     pix: np.ndarray,
@@ -70,7 +69,6 @@ def write_comb_wavesol_order_residual_png(
 
 def write_comb_wavesol_per_order_summary_png(
     out_path: str | Path,
-    *,
     fiber: int,
     orders: Sequence[int],
     per_order: Mapping[int, Mapping[str, Any]],
@@ -101,7 +99,6 @@ def write_comb_wavesol_per_order_summary_png(
 
 def write_comb_wavesol_per_fiber_summary_png(
     out_path: str | Path,
-    *,
     per_fiber: Mapping[int, Mapping[str, Any]],
     target_cm_s: float = 10.0,
 ) -> None:

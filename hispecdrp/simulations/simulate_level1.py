@@ -17,7 +17,6 @@ from typing import Any
 
 import astropy.units as u
 import numpy as np
-import scipy.constants
 from astropy.table import Table
 
 from .. import datamodels
@@ -27,13 +26,16 @@ from ..primitives.utils.sky import get_sky_spectrum
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
 from .etalon import make_etalon_transmission
+from .lsf import convolve_epsf_lsf, make_epsf_fine_grid, make_zemax_epsf_lsfs
+from .simulate_rate_map import get_zemax_hdf_data
 from .throughput import blaze_efficiency_sinc, get_total_throughput
 from .utils import (
     _FLUX_UNIT,
     _get_etalon_params,
+    _get_sim_berv,
     _get_telescope_primary_diameter,
     _load_template,
-    _resolve_simulation_mjd_start,
+    _make_sim_meta,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,10 +46,6 @@ __all__ = ["simulate_L1"]
 # (at the order's smallest dispersion), and padding beyond each end of the order in pixels.
 _FINE_SAMPLES_PER_PIXEL = 8
 _FINE_PAD_PIXELS = 20
-
-# Error bars of a noiseless spectrum: max(relative * |flux|, floor), so downstream weights stay finite.
-_NOISELESS_ERR_RELATIVE = 1.0e-6
-_NOISELESS_ERR_FLOOR = 1.0e-6
 
 # Cal types selected for wavesol='lfc' and wavesol='zemax'.
 _WAVESOL_CAL_TYPES = {"lfc": "lfc_wavesol", "zemax": "zemax_wavesol"}
@@ -60,9 +58,8 @@ def simulate_L1(
     mag_vega: float | None = None,
     filter_band: str | None = None,
     vel_star: float = 0.0,
-    vel_bc: float = 0.0,
     orders: list[int] | None = None,
-    mjd_start: float | None = None,
+    meta: dict | None = None,
     exposure_time: float | None = None,
     max_snr: float | None = None,
     wavesol: Any = "lfc",
@@ -88,7 +85,12 @@ def simulate_L1(
     The magnitude always sets the flux. Noise is added only when ``max_snr`` is given: the exposure
     time is then chosen so the brightest pixel of fiber 1 has a Poisson SNR of ``max_snr``, and
     Poisson noise for that exposure time is added to all fibers. Without ``max_snr`` the spectrum is
-    noiseless and ``exposure_time`` (60 s if unset) only goes in the metadata.
+    noiseless, its errors are 0, and ``exposure_time`` (0 if unset) only goes in the metadata.
+
+    The star is Doppler shifted by ``vel_star`` and by the exposure's barycentric velocity (BERV),
+    which is written to ``meta.target_barycentric_velocity`` and the ``BARYCORR`` tables so Stage 2
+    uses the same value. The BERV is chosen as in
+    :func:`~hispecdrp.simulations.simulate_level0.simulate_L0`.
 
     Parameters
     ----------
@@ -105,17 +107,14 @@ def simulate_L1(
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
     vel_star : float
         The stellar radial velocity in m/s.
-    vel_bc : float
-        The barycentric velocity in m/s. The matching BERV is written to the ``BARYCORR`` tables
-        and to ``meta.force_berv_m_s``.
     orders : list of int or None
         The echelle orders to simulate, in any order and not necessarily adjacent. The L1 always
         has a row for every order of the spectrograph; the other orders are NaN and flagged
         DO_NOT_USE. If None, all orders are simulated.
-    mjd_start : float or None
-        The MJD of the start of the exposure. If None, a fixed default is used.
+    meta : dict or None
+        Metadata of the exposure, as for ``simulate_L0``.
     exposure_time : float or None
-        The exposure time in seconds of a noiseless spectrum. If None, 60 s is used. It can't be
+        The exposure time in seconds of a noiseless spectrum. If None, 0 is used. It can't be
         combined with ``max_snr``.
     max_snr : float or None
         The Poisson SNR of the brightest fiber 1 pixel. If given, the exposure time is set from it
@@ -127,7 +126,10 @@ def simulate_L1(
     lsf : float, str, GaussianLSFModel, False or None
         The effective LSF. None selects the LSF from the calibration DB. A cal ID, a path or a
         GaussianLSFModel is used as given. A float is a resolving power R and gives a Gaussian
-        with FWHM = λ / R. False skips the convolution.
+        with FWHM = λ / R. 'zemax_epsf' uses the Zemax effective PSFs of the rate map summed over
+        all their rows (see :func:`~hispecdrp.simulations.lsf.make_zemax_epsf_lsfs`): the spectrum
+        is put on a grid with one sample per Zemax PSF sample (10 per pixel for BSPEC), aligned
+        with the pixel centres, and each sample's light is spread over the pixels with that LSF. False skips the convolution.
     blaze : bool
         Whether to apply the sinc² blaze of the HDF model.
     throughput : bool
@@ -180,28 +182,24 @@ def simulate_L1(
     if etalon_fiber:
         fibers.append(3)
 
-    # ---------------- Output model ----------------
-    mjd_start = _resolve_simulation_mjd_start(mjd_start)
-    l1 = datamodels.L1Model(
-        meta={
-            "spectrograph": spectrograph,
-            "instrument_name": "HISPEC",
-            "exposure_type": "SPEC",
-            "order_start": all_orders[0],
-            "order_end": all_orders[-1],
-            "mjd_start": mjd_start,
-            "object_fiber1": "SCIENCE",
-            "object_fiber2": "SKY" if sky_fiber else "BLOCKED",
-            "object_fiber3": f"ETALON-{spectrograph[0]}" if etalon_fiber else "BLOCKED",
-        }
-    )
+    # ---------------- Metadata, BERV and output model ----------------
+    meta = _make_sim_meta(spectrograph, meta)
+    mjd_start = meta["mjd_start"]
+    berv = _get_sim_berv(meta, mjd_start + (exposure_time or 0.0) / 2 / 86400)
+    meta["target_barycentric_velocity"] = berv
+    meta["noiseless"] = max_snr is None
+    meta["object_fiber1"] = "SCIENCE"
+    meta["object_fiber2"] = "SKY" if sky_fiber else "BLOCKED"
+    meta["object_fiber3"] = f"ETALON-{spectrograph[0]}" if etalon_fiber else "BLOCKED"
+    l1 = datamodels.L1Model(meta=meta)
 
     # ---------------- Calibrations ----------------
     wavesol_model = _get_wavesol(wavesol, l1)
+    use_zemax_epsf = isinstance(lsf, str) and lsf == "zemax_epsf"
     if lsf is None:
         from ..calibrations import LSFSelector
         lsf_model = _select_calibration(l1, LSFSelector())
-    elif lsf is False or isinstance(lsf, (int, float)):
+    elif lsf is False or isinstance(lsf, (int, float)) or use_zemax_epsf:
         lsf_model = None
     else:
         lsf_model = _get_calibration(lsf, l1)
@@ -215,7 +213,10 @@ def simulate_L1(
     # ---------------- Input spectra (erg/s/cm²/Å, wavelength in microns) ----------------
     star_wave, star_flux = _load_template(template)
     star_flux = scale_to_2mass_mag(star_wave, star_flux, mag_ab=mag_ab, filter_band=filter_band)
-    star = (doppler_shift_wave(star_wave, vel_star, vel_bc).to_value(u.micron), star_flux.to_value(_FLUX_UNIT))
+    star = (
+        doppler_shift_wave(star_wave, vel_star, berv).to_value(u.micron),
+        star_flux.to_value(_FLUX_UNIT),
+    )
     sky = None
     if sky_fiber:
         sky_wave, sky_flux = get_sky_spectrum()
@@ -225,6 +226,8 @@ def simulate_L1(
     area = np.pi * (_get_telescope_primary_diameter() / 2.0) ** 2
     blaze_params = _get_blaze_parameters(spectrograph)
     fsr, finesse = _get_etalon_params(spectrograph)
+    if use_zemax_epsf:
+        zemax_data = get_zemax_hdf_data(spectrograph)
     rate = {}
     fiberflat_spec = {}
     for fiber in fibers:
@@ -233,7 +236,11 @@ def simulate_L1(
         for order in orders:
             i = all_orders.index(order)
             w_pix = wave[fiber][i]
-            w_fine = _make_fine_grid(w_pix)
+            if use_zemax_epsf:
+                psf_wavelengths, epsf_lsfs, oversample = make_zemax_epsf_lsfs(zemax_data, fiber, order)
+                x_fine, w_fine = make_epsf_fine_grid(w_pix, oversample, epsf_lsfs.shape[1])
+            else:
+                w_fine = _make_fine_grid(w_pix)
 
             # Flux density and applied response on the fine grid and at the pixels.
             if fiber == 3:
@@ -255,13 +262,18 @@ def simulate_L1(
             density = (flux * _FLUX_UNIT * area).to_value(
                 u.ph / u.s / u.micron, equivalencies=u.spectral_density(w_fine * u.micron)
             ) * response_fine
-            if lsf_model is not None:
-                density = lsf_model.convolve_spectrum(w_fine, density, fiber=fiber, order=order)
-            elif lsf is not False:
-                density = _convolve_gaussian(w_fine, density, w_fine / float(lsf))
-
-            # Sample at the pixel centres times the pixel width in wavelength (e-/s per pixel).
-            rate[fiber][i] = np.interp(w_pix, w_fine, density) * np.abs(np.gradient(w_pix))
+            if use_zemax_epsf:
+                # Spread over the pixels with the Zemax effective LSF (e-/s per pixel).
+                rate[fiber][i] = convolve_epsf_lsf(
+                    x_fine, w_fine, density, psf_wavelengths, epsf_lsfs, oversample, w_pix.size
+                )
+            else:
+                if lsf_model is not None:
+                    density = lsf_model.convolve_spectrum(w_fine, density, fiber=fiber, order=order)
+                elif lsf is not False:
+                    density = _convolve_gaussian(w_fine, density, w_fine / float(lsf))
+                # Sample at the pixel centres times the pixel width in wavelength (e-/s per pixel).
+                rate[fiber][i] = np.interp(w_pix, w_fine, density) * np.abs(np.gradient(w_pix))
             fiberflat_spec[fiber][i] = response_pix
 
     if etalon_fiber:
@@ -270,21 +282,19 @@ def simulate_L1(
     # ---------------- Noise ----------------
     if max_snr is None:
         if exposure_time is None:
-            exposure_time = 60.0
+            exposure_time = 0.0
     else:
         exposure_time = float(max_snr) ** 2 / np.nanmax(rate[1])
         logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
     rng = np.random.default_rng(seed)
-    berv = -float(vel_bc) / (1.0 + float(vel_bc) / scipy.constants.c)
     mid_time = mjd_start + exposure_time / 2 / 86400
     l1.meta.exposure_time = float(exposure_time)
-    l1.meta.force_berv_m_s = berv
     for fiber in fibers:
         r = rate[fiber]
         if max_snr is None:
             spec = r
             var_poisson = np.zeros_like(r)
-            spec_err = np.maximum(_NOISELESS_ERR_RELATIVE * np.abs(r), _NOISELESS_ERR_FLOOR)
+            spec_err = np.zeros_like(r)
         else:
             expected = np.clip(np.nan_to_num(r, nan=0.0), 0.0, None)
             spec = np.where(np.isfinite(r), rng.poisson(expected * exposure_time) / exposure_time, np.nan)
@@ -403,12 +413,10 @@ def _get_blaze_parameters(spectrograph: str) -> tuple[u.Quantity, u.Quantity]:
 
     They are converted the same way the rate map simulator converts them.
     """
-    from .e2e_pipeline import _load_hdf_model_data
-
-    _, model_data = _load_hdf_model_data(spectrograph)
-    blaze_angle = abs(float(model_data["blaze_angle"])) * u.deg
+    zemax_data = get_zemax_hdf_data(spectrograph)
+    blaze_angle = abs(float(zemax_data["blaze_angle"])) * u.deg
     # The HDF 'groove_spacing' is a groove density (per mm); the rate map passes its inverse.
-    groove_spacing = 1.0 / (float(model_data["groove_spacing"]) / u.mm)
+    groove_spacing = 1.0 / (float(zemax_data["groove_spacing"]) / u.mm)
     return blaze_angle, groove_spacing
 
 

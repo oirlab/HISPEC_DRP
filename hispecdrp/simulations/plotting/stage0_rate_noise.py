@@ -44,7 +44,6 @@ def stage0_truth_scaled_rate_err(
     truth_rate: np.ndarray,
     rate_var_poisson: np.ndarray,
     rate_var_rnoise: np.ndarray,
-    *,
     rate_floor: float = _TRUTH_SCALE_RATE_FLOOR,
 ) -> np.ndarray:
     """
@@ -101,7 +100,6 @@ def stage0_rate_pulls(
     rate_err: np.ndarray,
     truth_rate: np.ndarray,
     dq: np.ndarray | None = None,
-    *,
     dq_exclude_flags: int | None = None,
     min_truth_rate: float | None = DEFAULT_STAGE0_PULL_MIN_TRUTH,
     rate_var_poisson: np.ndarray | None = None,
@@ -171,7 +169,6 @@ def stage0_rate_pulls(
 
 def robust_gaussian_params(
     samples: np.ndarray,
-    *,
     n_sigma: float = 3.0,
     max_iter: int = 12,
     min_keep: int = 50,
@@ -212,7 +209,6 @@ def stage0_rate_good_mask(
     rate_err: np.ndarray,
     truth_rate: np.ndarray,
     dq: np.ndarray | None = None,
-    *,
     dq_exclude_flags: int | None = None,
     min_truth_rate: float | None = DEFAULT_STAGE0_PULL_MIN_TRUTH,
 ) -> np.ndarray:
@@ -247,7 +243,6 @@ def summarize_stage0_rate_residuals(
     rate_err: np.ndarray,
     truth_rate: np.ndarray,
     dq: np.ndarray | None = None,
-    *,
     dq_exclude_flags: int | None = None,
     min_truth_rate: float | None = DEFAULT_STAGE0_PULL_MIN_TRUTH,
     rate_var_poisson: np.ndarray | None = None,
@@ -366,7 +361,6 @@ def plot_stage0_rate_pull_histogram(
     rate_err: np.ndarray,
     truth_rate: np.ndarray,
     dq: np.ndarray | None = None,
-    *,
     bins: int = 80,
     x_lim: float = 5.0,
     title: str | None = None,
@@ -524,7 +518,6 @@ def diagnose_stage0_rate_noise(
     rate_var_poisson: np.ndarray,
     rate_var_rnoise: np.ndarray,
     dq: np.ndarray | None = None,
-    *,
     dq_exclude_flags: int | None = None,
     empty_sky_truth_max: float = 0.05,
     alpha_rate_floor: float = _TRUTH_SCALE_RATE_FLOOR,

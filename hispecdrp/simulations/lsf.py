@@ -1,22 +1,21 @@
-"""HDF / pyechelle LSF helpers used by simulated L2 paint.
+"""LSF helpers for the simulations.
 
-Generic convolution and PSF-stamp collapse live in
-:mod:`hispecdrp.primitives.lsf.lsf_convolve`. This module only loads the
-instrument HDF model and maps it onto those primitives. Empirical LFC LSFs
-(:class:`~hispecdrp.datamodels.gausslsf.GaussianLSFModel`) are applied via
-:func:`convolve_l2_with_gaussian_lsf_model`.
+:func:`sigma_pix_from_gaussian_lsf_model` converts the widths of an empirical LFC LSF
+(:class:`~hispecdrp.datamodels.gausslsf.GaussianLSFModel`) to Gaussian σ in pixels.
+
+:func:`make_zemax_epsf_lsfs`, :func:`make_epsf_fine_grid` and :func:`convolve_epsf_lsf` give the
+1D effective LSF of the Zemax model (``lsf="zemax_epsf"`` in
+:func:`~hispecdrp.simulations.simulate_level1.simulate_L1`): the Zemax effective PSFs of
+``simulate_rate_map`` summed over all their rows, applied in detector pixels.
 """
 
 from __future__ import annotations
 
 import numpy as np
+from numba import njit
 
-from ..datamodels import hispec_config
-from ..primitives.lsf.lsf_convolve import (
-    convolve_l2_with_gaussian_lsf,
-    lsf_library_from_psf_fiber_block,
-    sigma_pix_from_lsf_library,
-)
+from ..primitives.utils.cubic_spline import cubic_spline_build, cubic_spline_eval
+from .simulate_rate_map import _BAD_ZEMAX_PSFS, _crop_psfs_to_odd, create_zemax_epsfs
 
 _SIGMA_TO_FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
@@ -32,7 +31,6 @@ def _fwhm_wave_from_lsf_params(lsf_params) -> np.ndarray:
 def sigma_pix_from_gaussian_lsf_model(
     lsf_model,
     wave_2d: np.ndarray,
-    *,
     fiber: int,
 ) -> np.ndarray:
     """Map :class:`~hispecdrp.datamodels.gausslsf.GaussianLSFModel` FWHM→σ in pixels."""
@@ -65,79 +63,159 @@ def sigma_pix_from_gaussian_lsf_model(
     return sigma_pix
 
 
-def convolve_l2_with_gaussian_lsf_model(
-    wave_2d: np.ndarray,
-    flux_2d: np.ndarray,
-    lsf_model,
-    *,
-    fiber: int,
+def make_zemax_epsf_lsfs(zemax_data: dict, fiber: int, order: int) -> tuple[np.ndarray, np.ndarray, int]:
+    """
+    Returns the 1D effective LSFs of one fiber and order: the Zemax effective PSFs summed over all
+    their rows, one for each Zemax PSF wavelength.
+
+    The effective PSFs are made as in ``psf_prf_convolution_rate_map``: the PSF stamps in
+    ``_BAD_ZEMAX_PSFS`` are left out, the rest are cropped to an odd size and summed over a
+    detector pixel by ``create_zemax_epsfs``. Each LSF value is the fraction of a monochromatic
+    line's light that falls in a pixel centred that far from the line, along the detector columns.
+
+    Parameters
+    ----------
+    zemax_data : dict
+        The Zemax model data from ``get_zemax_hdf_data``.
+    fiber : int
+        The fiber.
+    order : int
+        The echelle order.
+
+    Returns
+    -------
+    psf_wavelengths : ndarray
+        The wavelength of each LSF in microns, increasing, with shape (Npsf,).
+    lsfs : ndarray
+        The LSFs, with shape (Npsf, Nlsf). Sample m is at an offset of (m - Nlsf // 2) / oversample
+        detector pixels from the line, and the samples one pixel apart sum to 1 at every offset.
+    oversample : int
+        The number of LSF samples per detector pixel.
+    """
+    order_data = zemax_data[fiber][order]
+    oversample = zemax_data["pixel_size"] / order_data["psf_data_spacing"]
+    if not float(oversample).is_integer():
+        raise ValueError("Oversample factor must be an integer")
+    oversample = int(oversample)
+    psf_wavelengths = np.asarray(order_data["psf_wavelengths"], dtype=np.float64)
+    keep = np.delete(np.argsort(psf_wavelengths), _BAD_ZEMAX_PSFS.get(fiber, {}).get(order, []))
+    psfs = _crop_psfs_to_odd(np.asarray(order_data["psf_stamps"], dtype=np.float64)[keep])
+    lsfs = create_zemax_epsfs(psfs, oversample).sum(axis=1)
+    # Each effective PSF sample is the PSF summed over a pixel, so the sum over all rows counts
+    # every PSF sample oversample times, and the LSF samples one pixel apart sum to oversample
+    # times the PSF's total.
+    lsfs = lsfs / (oversample * psfs.sum(axis=(1, 2)))[:, None]
+    return psf_wavelengths[keep], lsfs, oversample
+
+
+def make_epsf_fine_grid(wave_pix: np.ndarray, oversample: int, Nlsf: int) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Returns a grid of oversample samples per detector pixel over one order, aligned with the
+    pixel centres, and its wavelengths.
+
+    The grid reaches past each end of the order by the LSF's half-width plus one pixel, so the end
+    pixels get the light from beyond the order. The wavelengths are a cubic spline of the wavelength
+    solution vs. pixel, extrapolated with the end cubics beyond the order.
+
+    Parameters
+    ----------
+    wave_pix : ndarray
+        The wavelength of each pixel of the order in microns, with shape (Npix,).
+    oversample : int
+        The number of grid samples per pixel.
+    Nlsf : int
+        The number of LSF samples, from ``make_zemax_epsf_lsfs``.
+
+    Returns
+    -------
+    x_fine : ndarray
+        The grid in pixels, where pixel p is centred at p.
+    wave_fine : ndarray
+        The wavelength of each grid sample in microns.
+    """
+    Npad = (Nlsf // 2) // oversample + 1
+    x_fine = np.arange(-Npad * oversample, (wave_pix.size - 1 + Npad) * oversample + 1) / oversample
+    wave_fine = cubic_spline_eval(cubic_spline_build(np.arange(wave_pix.size, dtype=np.float64), wave_pix), x_fine)
+    return x_fine, wave_fine
+
+
+def convolve_epsf_lsf(
+    x_fine: np.ndarray,
+    wave_fine: np.ndarray,
+    density: np.ndarray,
+    psf_wavelengths: np.ndarray,
+    lsfs: np.ndarray,
+    oversample: int,
+    Npix: int,
 ) -> np.ndarray:
-    """Convolve a 2-D spectrum with an empirical ProcessLFC ``GaussianLSFModel``."""
-    sigma_pix = sigma_pix_from_gaussian_lsf_model(
-        lsf_model, wave_2d, fiber=int(fiber)
-    )
-    return convolve_l2_with_gaussian_lsf(
-        np.asarray(wave_2d, dtype=np.float64),
-        np.asarray(flux_2d, dtype=np.float64),
-        sigma_pix,
-    )
-
-
-def hdf_psf_lsf_library(
-    spectrograph: str,
-    fiber: int = 2,
-) -> dict[int, dict[str, np.ndarray]]:
     """
-    Per-order library of 1-D LSFs from the simulated HDF PSF stamps.
+    Returns the photon rate in each pixel of one order for a photon rate density on the grid of
+    ``make_epsf_fine_grid``, spread over the pixels with the effective LSFs.
 
-    Returns ``{order: {"wavelengths", "offsets_list", "kernels"}}``.
+    Each grid sample holds the density times its width in wavelength, which is ``|dλ/dx|`` over
+    oversample. Its LSF is linearly interpolated in wavelength between the two LSFs that bracket
+    its wavelength, and extrapolated from the end pair beyond them, as the rate map does with the
+    effective PSFs. The grid is aligned with the pixel centres, so every pixel falls on an LSF
+    sample and the LSF is not interpolated in position.
+
+    Parameters
+    ----------
+    x_fine : ndarray
+        The grid in pixels from ``make_epsf_fine_grid``.
+    wave_fine : ndarray
+        The wavelength of each grid sample in microns.
+    density : ndarray
+        The photon rate density at each grid sample, in ph/s/µm.
+    psf_wavelengths : ndarray
+        The wavelength of each LSF in microns, from ``make_zemax_epsf_lsfs``.
+    lsfs : ndarray
+        The LSFs, with shape (Npsf, Nlsf), from ``make_zemax_epsf_lsfs``.
+    oversample : int
+        The number of LSF and grid samples per pixel.
+    Npix : int
+        The number of pixels in the order.
+
+    Returns
+    -------
+    ndarray
+        The photon rate in each pixel in ph/s, with shape (Npix,).
     """
-    from .e2e_pipeline import _load_hdf_model_data
+    photons = density * np.abs(np.gradient(wave_fine, x_fine)) / oversample
+    segment = np.clip(np.searchsorted(psf_wavelengths, wave_fine) - 1, 0, psf_wavelengths.size - 2)
+    t = (wave_fine - psf_wavelengths[segment]) / (psf_wavelengths[segment + 1] - psf_wavelengths[segment])
+    x_fine_index = np.round(x_fine * oversample).astype(np.int64)
+    rate = np.zeros(Npix)
+    _deposit_epsf_lsf_numba(rate, x_fine_index, photons, segment, t, lsfs, oversample)
+    return rate
 
-    spectrograph = str(spectrograph).upper()
-    fiber = int(fiber)
-    _, model_data = _load_hdf_model_data(spectrograph)
-    pixelsize = float(model_data.get("pixelsize", 1.0))
-    fiber_block = model_data.get(f"fiber_{fiber}", {})
-    return lsf_library_from_psf_fiber_block(fiber_block, pixelsize=pixelsize)
 
-
-def sigma_pix_from_hdf_lsf(
-    spectrograph: str,
-    fiber: int,
-    order: int,
-    wave: np.ndarray,
-) -> np.ndarray:
+@njit(cache=True)
+def _deposit_epsf_lsf_numba(
+    rate: np.ndarray,
+    x_fine_index: np.ndarray,
+    photons: np.ndarray,
+    segment: np.ndarray,
+    t: np.ndarray,
+    lsfs: np.ndarray,
+    oversample: int,
+) -> None:
     """
-    Effective Gaussian σ (detector pixels) vs spectral sample from HDF PSF LSF.
-    """
-    lib = hdf_psf_lsf_library(spectrograph, fiber)
-    return sigma_pix_from_lsf_library(lib, order, wave)
+    Adds each grid sample's photons to the pixels with its interpolated LSF.
 
-
-def convolve_l2_with_hdf_lsf(
-    wave_2d: np.ndarray,
-    flux_2d: np.ndarray,
-    *,
-    spectrograph: str,
-    fiber: int,
-    order_start: int | None = None,
-) -> np.ndarray:
+    Grid sample k sits at x_fine_index[k] / oversample pixels. Pixel p gets LSF sample m when
+    p * oversample = x_fine_index[k] + m - Nlsf // 2.
     """
-    Apply per-order HDF-derived Gaussian LSF to a 2-D (order, pix) spectrum.
-    """
-    spectrograph = str(spectrograph).upper()
-    fiber = int(fiber)
-    wave_2d = np.asarray(wave_2d, dtype=np.float64)
-    flux_2d = np.asarray(flux_2d, dtype=np.float64)
-    n_ord = wave_2d.shape[0]
-    if order_start is None:
-        order_start = int(
-            hispec_config.HISPECConfig.echelle_orders[spectrograph]["order_start"]
-        )
-    lib = hdf_psf_lsf_library(spectrograph, fiber)
-    sigma_2d = np.empty_like(wave_2d)
-    for i in range(n_ord):
-        od = int(order_start) + i
-        sigma_2d[i] = sigma_pix_from_lsf_library(lib, od, wave_2d[i])
-    return convolve_l2_with_gaussian_lsf(wave_2d, flux_2d, sigma_2d)
+    Npix = rate.shape[0]
+    Nlsf = lsfs.shape[1]
+    for k in range(photons.shape[0]):
+        if photons[k] == 0.0:
+            continue
+        j = segment[k]
+        offset = x_fine_index[k] - Nlsf // 2
+        for m in range(Nlsf):
+            if (offset + m) % oversample != 0:
+                continue
+            p = (offset + m) // oversample
+            if p < 0 or p >= Npix:
+                continue
+            rate[p] += photons[k] * ((1.0 - t[k]) * lsfs[j, m] + t[k] * lsfs[j + 1, m])

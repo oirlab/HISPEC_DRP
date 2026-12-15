@@ -260,6 +260,7 @@ class SimulateRateMap:
         apply_blaze: bool = True,
         samples_per_pixel: float | None = 4,
         wavesol: datamodels.CalibrationModel | str | None = None,
+        orders: list[int] | None = None,
     ) -> np.ndarray[np.float64]:
         """
         Create rate map using native model interpolation/convolution.
@@ -276,6 +277,9 @@ class SimulateRateMap:
             The wavelength solution for each detector pixel.
             Default is the Zemax wavelength solution. See ``get_zemax_wavelength_solution``.
             The trace rows always come from the Zemax trace positions (see ``get_zemax_trace_positions``).
+        orders : list of int or None
+            The echelle orders to render. The other orders are left dark. If None, every order of
+            the spectrograph is rendered.
         Returns
         -------
         rate_map : ndarray[float64]
@@ -283,8 +287,9 @@ class SimulateRateMap:
 
         logger.info(f"Creating native rate map for spectrograph={self.spectrograph}, using PRF convolution.")
 
-        # Echelle orders for this spectrograph
-        orders = self._get_orders()
+        # Echelle orders to render
+        if orders is None:
+            orders = self._get_orders()
 
         detector_shape = (self.zemax_data["Ncols"], self.zemax_data["Nrows"])
         pixel_size = self.zemax_data["pixel_size"]

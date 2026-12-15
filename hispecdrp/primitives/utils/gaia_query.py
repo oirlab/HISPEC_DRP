@@ -18,6 +18,8 @@ __all__ = [
     "_convert_epoch_gaia",
     "get_2mass_from_gaia",
     "get_2mass_data_vizier",
+    "populate_gaia_meta",
+    "query_random_bright_gaia_source_id",
     "query_vizier",
     "vizier_mirrors",
     "vizier_timeout",
@@ -135,7 +137,6 @@ def _gaia_class():
 
 
 def query_vizier(
-    *,
     catalog: str,
     columns: list[str] | None = None,
     center: SkyCoord | None = None,
@@ -399,7 +400,6 @@ def _tap_row_to_gaia_dict(row) -> dict:
 
 
 def _query_gaia_dr3_tap(
-    *,
     source_id: int | str | None = None,
     center: SkyCoord | None = None,
     radius_deg: float | None = None,
@@ -459,7 +459,6 @@ def _query_gaia_dr3_tap(
 
 
 def _query_gaia_dr3_vizier(
-    *,
     source_id: int | str | None = None,
     center: SkyCoord | None = None,
     radius_deg: float | None = None,
@@ -500,7 +499,6 @@ def _query_gaia_dr3_vizier(
 
 
 def _query_gaia_dr3(
-    *,
     source_id: int | str | None = None,
     center: SkyCoord | None = None,
     radius_deg: float | None = None,
@@ -985,3 +983,88 @@ def _query_2mass_by_designation(designation: str) -> dict | None:
     if table is None or len(table) == 0:
         return None
     return _twomass_row_to_dict(table[0], table.colnames)
+
+
+def populate_gaia_meta(model: datamodels.DataModel, gaia_id: int | str) -> datamodels.DataModel:
+    """
+    Sets the model's Gaia DR3 source ID and fills its Gaia and 2MASS target metadata from the
+    catalogs, and returns the model.
+
+    The metadata are the ``target_gaia_*`` fields (position, epoch, proper motion, parallax,
+    Teff, logg, systemic RV and line broadening) and the ``target_2mass_*`` fields (ID and J, H
+    and Ks magnitudes). Fields that are already set are kept. A model made with
+    ``meta={'target_gaia_id': ...}`` is filled the same way when it is created.
+
+    Parameters
+    ----------
+    model : DataModel
+        The model whose metadata to fill. It is changed in place.
+    gaia_id : int or str
+        The Gaia DR3 source ID of the target.
+
+    Returns
+    -------
+    DataModel
+        The same model, with its target metadata filled.
+    """
+    from ...datamodels.utils import _set_target_meta
+
+    model.meta.target_gaia_id = str(gaia_id)
+    return _set_target_meta(model)
+
+
+def query_random_bright_gaia_source_id(
+    max_g_mag: float = 8.0,
+    seed: int | None = None,
+    max_rounds: int = 25,
+) -> str:
+    """
+    Returns the Gaia DR3 source ID of a random bright star with a measured RV, found with VizieR.
+
+    Each round cone-searches the VizieR Gaia DR3 catalog (``I/355/gaiadr3``) at a random position,
+    uniform on the sphere, for stars with G < ``max_g_mag``, an RV and a positive parallax, and
+    returns a random match. An empty cone is retried at a new position.
+
+    Parameters
+    ----------
+    max_g_mag : float
+        The faintest G magnitude allowed.
+    seed : int or None
+        The seed of the random number generator.
+    max_rounds : int
+        The number of random cones to try before giving up.
+
+    Returns
+    -------
+    str
+        The Gaia DR3 source ID.
+    """
+    import random
+
+    rng = random.Random(seed)
+    column_filters = {
+        "Gmag": f"<{max_g_mag}",
+        "RV": ">-9000",  # A range constraint also excludes stars without an RV.
+        "Plx": ">0",
+    }
+    # A small cone keeps VizieR from scanning millions of faint stars before the G cut; bright
+    # stars with an RV are common enough that a 1.5 deg cone usually holds several.
+    for _ in range(max_rounds):
+        ra_deg = rng.uniform(0.0, 360.0)
+        dec_deg = float(np.degrees(np.arcsin(rng.uniform(-1.0, 1.0))))
+        center = SkyCoord(ra=ra_deg * u.deg, dec=dec_deg * u.deg, frame="icrs")
+        tbl = query_vizier(
+            catalog=GAIA_DR3_VIZIER_ID,
+            columns=["Source", "Gmag", "RV", "Plx"],
+            column_filters=column_filters,
+            center=center,
+            radius_deg=1.5,
+            row_limit=500,
+            max_rounds=1,
+            description="Gaia DR3 random bright-star cone",
+        )
+        if tbl is not None and len(tbl) > 0:
+            return str(tbl["Source"][rng.randrange(len(tbl))])
+    raise RuntimeError(
+        f"No Gaia DR3 star with G < {max_g_mag} and an RV was found in {max_rounds} random VizieR cone searches."
+    )

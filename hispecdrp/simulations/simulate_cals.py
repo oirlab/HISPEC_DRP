@@ -49,6 +49,7 @@ from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 __all__ = [
     "add_noise_L0",
     "get_sim_cal",
+    "get_zemax_sim_cals",
     "make_dq_array_refchan",
     "make_fiberflat_L0",
     "make_fiberflat_cals",
@@ -360,20 +361,15 @@ def make_fiberflat_L0(
 
     input_wave = np.arange(0.9, 2.5, 2.5e-6) * u.micron
     input_flux = normalize_whitelight(input_wave.value, lamp_spectrum_shape(input_wave.value, temperature_k=1000.0))
-    srm = SimulateRateMap()
+    srm = SimulateRateMap(spectrograph)
     for fiber in do_fibers:
         srm.set_fiber_spectrum(
-            fiber_number=fiber,
-            spectrum_wavelengths=input_wave,
-            spectrum_flux=input_flux * u.erg / u.s / u.cm**2 / u.micron,
+            input_wave,
+            input_flux * u.erg / u.s / u.cm**2 / u.micron,
+            fiber=fiber,
             continuous=True,
         )
-    rate = srm.create_native_rate_map(
-        spectrograph=spectrograph,
-        method='prf_convolution',
-        save=False,
-        wavesol=wavesol,
-    ).astype(np.float32)
+    rate = srm.create_native_rate_map(wavesol=wavesol).astype(np.float32)
 
     model = datamodels.L0Model(
         rate=rate,
@@ -385,6 +381,7 @@ def make_fiberflat_L0(
         meta=meta,
     )
     model.meta.target_name = 'FIBERFLAT'
+    model.meta.noiseless = True
     for fiber in range(1, model.num_fibers + 1):
         setattr(
             model.meta,
@@ -396,9 +393,10 @@ def make_fiberflat_L0(
     return model
 
 
-def make_fiberflat_cals(fiberflats_L0: list, register: bool = True) -> dict:
+def make_fiberflat_cals(fiberflats_L0: list, register: bool = True, wavesol=None) -> dict:
     """Run ProcessFiberflatsPipeline with default settings on the fiberflat L0s (models or paths) to make the
-    trace position, trace profile and fiberflat cals. The wavesol comes from the store.
+    trace position, trace profile and fiberflat cals. The wavesol is ``wavesol`` (a model, path or cal ID)
+    if given, and otherwise comes from the store.
 
     Returns ``{name: path}`` of the registered cals, or ``{name: model}`` if register is False.
     """
@@ -408,6 +406,8 @@ def make_fiberflat_cals(fiberflats_L0: list, register: bool = True) -> dict:
         'register_traceprof_cal': {'run': False},
         'register_fiberflat_cal': {'run': False},
     }
+    if wavesol is not None:
+        primitives['set_wavesol'] = {'wavesol': wavesol}
     ff_results = ProcessFiberflatsPipeline.call(ff_models_L0, primitives=primitives, save_result=False)
 
     paths = {}
@@ -437,20 +437,17 @@ def make_lfc_L0(
         wave_min=0.96,
         wave_max=2.5,
     )
-    srm = SimulateRateMap()
+    srm = SimulateRateMap(spectrograph)
     if do_fibers is None:
         do_fibers = range(1, datamodels.HISPECConfig.num_fibers + 1)
     for fiber in do_fibers:
         srm.set_fiber_spectrum(
-            fiber_number=fiber,
-            spectrum_wavelengths=lfc_wavelengths * u.um,
-            spectrum_flux=np.ones_like(lfc_wavelengths) * u.erg / u.s,
+            lfc_wavelengths * u.um,
+            np.ones_like(lfc_wavelengths) * u.erg / u.s,
+            fiber=fiber,
             continuous=False,
         )
-    rate = srm.create_native_rate_map(
-        spectrograph=spectrograph,
-        save=False
-    ).astype(np.float32)
+    rate = srm.create_native_rate_map().astype(np.float32)
     model = datamodels.L0Model(
         rate=rate,
         meta={
@@ -461,6 +458,7 @@ def make_lfc_L0(
             'object_fiber2': f'LFC-{SPEC}',
             'object_fiber3': f'LFC-{SPEC}',
             'origin': 'KECK',
+            'noiseless': True,
         },
     )
     return model
@@ -513,22 +511,18 @@ def make_hcl_L0(
     in ph/s. By default all three fibers are lit.
     """
     wave, flux = _read_linelist(os.path.join(LINELIST_DIR, "HCL_lines_nir.txt"))
-    srm = SimulateRateMap()
+    srm = SimulateRateMap(spectrograph)
     if do_fibers is None:
         do_fibers = FIBERS
     do_fibers = [int(f) for f in np.atleast_1d(do_fibers)]
     for fiber in do_fibers:
         srm.set_fiber_spectrum(
-            fiber_number=fiber,
-            spectrum_wavelengths=wave * u.micron,
-            spectrum_flux=flux * u.ph / u.s,
+            wave * u.micron,
+            flux * u.ph / u.s,
+            fiber=fiber,
             continuous=False,
         )
-    rate = srm.create_native_rate_map(
-        spectrograph=spectrograph,
-        method='prf_convolution',
-        save=False,
-    ).astype(np.float32)
+    rate = srm.create_native_rate_map().astype(np.float32)
     model = datamodels.L0Model(
         rate=rate,
         meta={
@@ -538,6 +532,7 @@ def make_hcl_L0(
             'exposure_time': 60.0,
             'target_name': 'HCL',
             'origin': 'KECK',
+            'noiseless': True,
         },
     )
     for fiber in range(1, model.num_fibers + 1):
@@ -575,22 +570,18 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
     fts = read_gascell_fts()
     wave, transmission = fts['wavelength'], fts['transmission_tot']
     flux = normalize_whitelight(wave, lamp_spectrum_shape(wave, temperature_k=1000.0)) * transmission
-    srm = SimulateRateMap()
+    srm = SimulateRateMap(spectrograph)
     if do_fibers is None:
         do_fibers = FIBERS
     do_fibers = [int(f) for f in np.atleast_1d(do_fibers)]
     for fiber in do_fibers:
         srm.set_fiber_spectrum(
-            fiber_number=fiber,
-            spectrum_wavelengths=wave * u.micron,
-            spectrum_flux=flux * u.erg / u.s / u.cm**2 / u.micron,
+            wave * u.micron,
+            flux * u.erg / u.s / u.cm**2 / u.micron,
+            fiber=fiber,
             continuous=True,
         )
-    rate = srm.create_native_rate_map(
-        spectrograph=spectrograph,
-        method='prf_convolution',
-        save=False,
-    ).astype(np.float32)
+    rate = srm.create_native_rate_map().astype(np.float32)
     model = datamodels.L0Model(
         rate=rate,
         meta={
@@ -600,6 +591,7 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
             'exposure_time': 60.0,
             'target_name': 'GASCELL',
             'origin': 'KECK',
+            'noiseless': True,
         },
     )
     for fiber in range(1, model.num_fibers + 1):
@@ -654,4 +646,60 @@ def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
         out['hcl_L0'] = hcl_model_L0._filepath
         out.update(make_hcl_cals(hcl_model_L0))
         del hcl_model_L0
+    return paths
+
+
+def get_zemax_sim_cals(spectrograph: str) -> dict[str, str]:
+    """
+    Returns the paths of the simulated calibrations that go with stars rendered with the Zemax
+    model's own wavelengths, and builds them the first time.
+
+    They are the stage 0 detector cals, made as `make_hispec_cals` makes them (``'dq'``,
+    ``'nonlin'``, ``'saturation'``, ``'gain'``, ``'bias'``, ``'rn'``, ``'dark'`` and
+    ``'detflat'``), the ``'zemax_wavesol'``, and the ``'tracepos'``, ``'traceprof'`` and
+    ``'fiberflat'`` cals made from one fiberflat per fiber rendered with the Zemax wavelengths
+    (``wavesol=None``) and given the ``zemax_wavesol``. None of them is registered in a cal DB.
+    They are saved in ``zemax_sim_cals/<spectrograph>/`` of the HISPEC DRP cache, with a
+    ``cals.json`` listing them, and later calls read that list.
+
+    Parameters
+    ----------
+    spectrograph : str
+        The spectrograph, 'BSPEC' or 'RSPEC'.
+
+    Returns
+    -------
+    dict
+        The path of each calibration, keyed by the names above.
+    """
+    import json
+
+    from ..utils.cache import get_cache_dir
+
+    spectrograph = spectrograph.upper()
+    cal_dir = os.path.join(get_cache_dir(), 'zemax_sim_cals', spectrograph)
+    manifest = os.path.join(cal_dir, 'cals.json')
+    if os.path.isfile(manifest):
+        with open(manifest) as f:
+            return json.load(f)
+
+    os.makedirs(cal_dir, exist_ok=True)
+    cals = make_stage0_cals(
+        shape=SHAPE,
+        nonlin_coeffs=np.array([1.0, 0.0]),  # A straight line: the reads are linear.
+        dq=make_dq_array_refchan(),
+        meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
+        register=False,
+    )
+    cals['zemax_wavesol'] = make_zemax_wavesol(spectrograph, register=False)
+    ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, cal_dir, wavesol=None) for fiber in FIBERS]
+    cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
+    del ff_models_L0
+
+    paths = {}
+    for name, model in cals.items():
+        paths[name] = model.save(filepath=os.path.join(cal_dir, f'{spectrograph}_{name}.fits'))
+    # The list is written last, so an interrupted build is redone.
+    with open(manifest, 'w') as f:
+        json.dump(paths, f, indent=2)
     return paths
