@@ -7,22 +7,24 @@ line's depth relative to a continuum of 1. The line-mask CCF of
 every line with its ``mask_line_width`` parameter, so a mask stores no widths.
 
 Whether a line is blended depends on how broad the lines are in the observed spectrum, which only
-the CCF knows. So a mask keeps every line, blended or not, and the CCF rejects the blended and
-shallow lines with :func:`filter_blended_lines` before it uses the mask. :func:`plot_line_mask`
-plots a mask over its template and shows which lines the CCF keeps.
+the CCF knows. So a mask keeps every line, blended or not, and the CCF picks the lines it uses in
+each order with :func:`filter_lines` before it uses the mask. :func:`filter_lines` rejects the
+blended, shallow and asymmetric lines with :func:`filter_blended_lines`, and the lines that run off
+their order or onto a bad pixel with :func:`drop_lines_off_usable_pixels`. :func:`plot_line_mask`
+plots a mask over its template and shows which lines :func:`filter_blended_lines` keeps.
 
 Each PHOENIX model has two kinds of mask:
 
 - The **intrinsic** mask holds every absorption line that :func:`find_stellar_lines` finds directly
   in the PHOENIX spectrum at its native, very high resolution: the line bottoms, and the lines on
   another line's wing that have no bottom of their own. :func:`make_line_mask_from_template` makes it.
-- The **rvbias-corrected** mask is an optimized mask. It records, for each line of the intrinsic mask
+- The **ccfopt** mask is an optimized mask. It records, for each line of the intrinsic mask
   and each echelle order and fiber the line was measured in, the RV that the DRP measures for that line
   alone on a spectrum simulated at zero velocity. The CCF then moves the line by that bias in that
   order, so that each line measures zero. This is circular on purpose: it removes systematics of
-  single lines that the DRP does not model, such as non-Gaussian line shapes.
-  :func:`make_rvbias_corrected_line_mask` makes it, from spectra simulated as L1 or as L0 rate maps,
-  and the two are separate masks.
+  single lines that the DRP does not model, such as non-Gaussian line shapes. Lines whose CCF is
+  much broader than the others are left out. :func:`make_ccfopt_line_mask` makes it, from spectra
+  simulated as L1 or as L0 rate maps, and the two are separate masks.
 
 The masks are saved as ``.mask.fits`` files next to the PHOENIX download.
 """
@@ -34,22 +36,42 @@ import astropy.units as u
 import numpy as np
 import plotly.graph_objects as go
 import scipy.constants
+import scipy.signal
 from astropy.io import fits
 from astropy.table import vstack
 from scipy.interpolate import CubicSpline
+from scipy.optimize import curve_fit
 
-from .phoenix import download_phoenix, get_phoenix_spectrum
+from ....datamodels.dqflags import DQ_FLAGS
+from ..phoenix import download_phoenix, get_phoenix_spectrum
+from ..stats import get_noiseless_errors
 
 __all__ = [
+    "MAX_BERV_M_S",
+    "ORDER_EDGE_PIXELS",
     "LineMask",
     "correct_line_mask_rvbias",
+    "drop_lines_off_usable_pixels",
     "filter_blended_lines",
+    "filter_lines",
     "find_stellar_lines",
     "get_line_mask_path",
+    "make_ccfopt_line_mask",
     "make_line_mask_from_template",
-    "make_rvbias_corrected_line_mask",
     "plot_line_mask",
 ]
+
+# The largest barycentric velocity correction at Maunakea, 31 km/s, in m/s. filter_lines keeps a line
+# only if it stays on usable pixels over the star's systemic velocity plus or minus this (and the CCF
+# half window), so a star uses the same lines at every epoch.
+MAX_BERV_M_S = 31.0e3
+
+# Number of pixels at each end of an echelle order that the line-mask CCF treats as off the
+# detector: a line that reaches into them is dropped (see drop_lines_off_usable_pixels and
+# ccf_utils.drop_order_edge_lines), and so is a line-by-line chunk whose band reaches into them. The
+# blaze calibration rolls off over the first 5 and last 3 pixels of each order, which leaves the
+# blaze-corrected flux there too high.
+ORDER_EDGE_PIXELS = 8
 
 # Vacuum wavelength range searched for lines, in microns. It covers BSPEC and RSPEC.
 _WAVE_MIN = 0.95
@@ -58,30 +80,39 @@ _WAVE_MAX = 2.5
 # Full width in m/s of the window whose largest flux sample is the continuum at a line.
 _CONTINUUM_WIDTH = 225.0e3
 
-# Line bottoms shallower than this depth below the continuum (1 - F / F_c) are numerical noise and
-# are left out of the intrinsic mask. A line on another line's wing is left out when its curvature
-# times _WING_LINE_SIGMA squared, the depth of a Gaussian line of that width and curvature, is
-# smaller than this.
-_MIN_DEPTH = 0.001
+# Line bottoms whose prominence (see find_stellar_lines) is smaller than this fraction of the
+# continuum are left out of the intrinsic mask, because no CCF would use a line that shallow and a
+# small ripple on another line's wing would otherwise count as a neighbor in the blend test. A line
+# on another line's wing is left out when its curvature times _WING_LINE_SIGMA squared, the depth of
+# a Gaussian line of that width and curvature, is smaller than this.
+_MIN_DEPTH = 0.01
 
 # Gaussian sigma in m/s of a typical line in a PHOENIX spectrum at its native resolution (the median
 # is 1.06 km/s for the lines deeper than 0.1 of the 4000 K, log g 4.5 model in BSPEC).
 _WING_LINE_SIGMA = 1.0e3
 
-# The asymmetry of a line bottom: at each of these distances in m/s from the bottom, the slope on
-# the left and the slope on the right are compared, and the asymmetry is the largest
-# |(|slope left| - |slope right|) / (|slope left| + |slope right|)| over them.
-_SYMMETRY_DISTANCES = np.arange(250.0, 2001.0, 250.0)
+# The asymmetry of a line bottom compares the continuum-normalized flux on its red and blue sides
+# out to this distance in m/s from the bottom (see find_stellar_lines).
+_SYMMETRY_HALF_WIDTH = 2.0e3
 
 # The default blend test, depth cut and asymmetry cut that the CCF applies to the intrinsic mask
-# when it measures the line RVs for the rvbias correction (see filter_blended_lines and
-# make_rvbias_corrected_line_mask): the distance in km/s, the largest neighbor depth as a fraction of
-# the line's depth, the smallest line depth, and the largest asymmetry. An asymmetry of 0.1 lets
-# the two slopes differ by about 22%.
-_RVBIAS_BLEND_SEPARATION = 10.0
-_RVBIAS_MAX_BLEND_RATIO = 0.1
-_RVBIAS_MIN_DEPTH = 0.1
-_RVBIAS_MAX_ASYMMETRY = 0.1
+# when it measures the line RVs for the ccfopt mask (see filter_blended_lines and
+# make_ccfopt_line_mask): the distance in km/s, the largest neighbor depth as a fraction of
+# the line's depth, the smallest line depth, and the largest asymmetry.
+_CCFOPT_BLEND_SEPARATION = 10.0
+_CCFOPT_MAX_BLEND_RATIO = 0.1
+_CCFOPT_MIN_DEPTH = 0.1
+_CCFOPT_MAX_ASYMMETRY = 0.01
+
+# The default largest FWHM of a line's CCF in the ccfopt mask, in MAD standard deviations
+# (1.4826 MAD) above the median FWHM of the spectrograph's lines. For the 4000 K, log g 4.5 PHOENIX
+# model on noiseless L1 spectra, the BSPEC lines have a median FWHM of 3.2 km/s and a MAD standard
+# deviation of 0.15 km/s, and none falls 3 of them below the median while 30 of 199 are more than 3
+# above it. 3 MAD standard deviations drops those 30 BSPEC lines and 4 of 166 RSPEC lines.
+_CCFOPT_MAX_FWHM = 3.0
+
+# The MAD of normally distributed values times this is their standard deviation.
+_MAD_TO_STD = 1.4826
 
 # A line-by-line RVCCF row belongs to a mask line when its wavelength is within this many m/s of
 # the line center.
@@ -96,9 +127,10 @@ class LineMask:
     Holds a stellar line mask: the vacuum center of each line in microns and its weight.
 
     The weight of a line is its depth relative to a continuum of 1. It only matters relative to the
-    other lines, so identical lines may all have weight 1. Each line also has an asymmetry, from 0
-    for a symmetric line to 1 (see :func:`find_stellar_lines`); the CCF can reject the asymmetric
-    lines, but every line counts as a neighbor in the blend test.
+    other lines, so identical lines may all have weight 1. Each line also has an asymmetry, 0 for
+    a symmetric line, and a prominence, its depth below the flux on either side of it rather than
+    below the continuum (see :func:`find_stellar_lines`). The CCF can reject the asymmetric
+    lines, but every line counts as a neighbor in the blend test, with its prominence as its depth.
 
     An **optimized** mask has one row per line for each echelle order and fiber the line was measured
     in, so it can have more rows than the mask it was made from. Each row also has the RV bias the
@@ -111,9 +143,10 @@ class LineMask:
 
     The masks are saved as FITS files ending in ``.mask.fits``. The primary HDU has no data, and its
     header holds ``OPTIMIZED`` and the metadata. The ``LINES`` table holds the columns ``CENTER``
-    (microns), ``WEIGHT`` and ``ASYMMETRY``, and for an optimized mask also ``RVBIAS`` (m/s),
-    ``WAVEBIAS`` (microns), ``ORDER`` and ``FIBER``. A file without ``ASYMMETRY`` loads with an
-    asymmetry of 0 for every line.
+    (microns), ``WEIGHT``, ``ASYMMETRY`` and ``PROMINENCE``, and for an optimized mask also ``RVBIAS``
+    (m/s), ``WAVEBIAS`` (microns), ``ORDER`` and ``FIBER``. A file without ``ASYMMETRY`` loads with an
+    asymmetry of 0 for every line, and a file without ``PROMINENCE`` loads with each line's weight as
+    its prominence.
 
     Parameters
     ----------
@@ -133,13 +166,17 @@ class LineMask:
         Values that describe how the mask was made. They are saved in the primary header, so they
         must be numbers, strings, booleans or None.
     asymmetry : np.ndarray or None
-        The asymmetry of each line about its center, from 0 to 1. If None, every line has 0.
+        The asymmetry of each line about its center, 0 for a symmetric line. If None, every line has 0.
+    prominence : np.ndarray or None
+        The prominence of each line relative to a continuum of 1, which the blend test uses as the
+        line's depth when the line is a neighbor. If None, each line's prominence is its weight.
     """
 
-    def __init__(self, centers, weights, rv_bias=None, wave_bias=None, orders=None, fibers=None, metadata=None, asymmetry=None):
+    def __init__(self, centers, weights, rv_bias=None, wave_bias=None, orders=None, fibers=None, metadata=None, asymmetry=None, prominence=None):
         self.centers = np.asarray(centers, dtype=float)
         self.weights = np.asarray(weights, dtype=float)
         self.asymmetry = np.zeros(len(self.centers)) if asymmetry is None else np.asarray(asymmetry, dtype=float)
+        self.prominence = self.weights.copy() if prominence is None else np.asarray(prominence, dtype=float)
         self.rv_bias = None if rv_bias is None else np.asarray(rv_bias, dtype=float)
         self.wave_bias = None if wave_bias is None else np.asarray(wave_bias, dtype=float)
         self.orders = None if orders is None else np.asarray(orders, dtype=int)
@@ -158,7 +195,12 @@ class LineMask:
     def __getitem__(self, index):
         """Returns a dict of one line's values for an integer index, or a new mask with the selected lines otherwise."""
         if isinstance(index, (int, np.integer)):
-            line = {"center": float(self.centers[index]), "weight": float(self.weights[index]), "asymmetry": float(self.asymmetry[index])}
+            line = {
+                "center": float(self.centers[index]),
+                "weight": float(self.weights[index]),
+                "asymmetry": float(self.asymmetry[index]),
+                "prominence": float(self.prominence[index]),
+            }
             if self.optimized:
                 line["rv_bias"] = float(self.rv_bias[index])
                 line["wave_bias"] = float(self.wave_bias[index])
@@ -166,7 +208,7 @@ class LineMask:
                 line["fiber"] = int(self.fibers[index])
             return line
         if not self.optimized:
-            return LineMask(self.centers[index], self.weights[index], metadata=self.metadata, asymmetry=self.asymmetry[index])
+            return LineMask(self.centers[index], self.weights[index], metadata=self.metadata, asymmetry=self.asymmetry[index], prominence=self.prominence[index])
         return LineMask(
             self.centers[index],
             self.weights[index],
@@ -176,6 +218,7 @@ class LineMask:
             fibers=self.fibers[index],
             metadata=self.metadata,
             asymmetry=self.asymmetry[index],
+            prominence=self.prominence[index],
         )
 
     def get_order_lines(self, order: int, fiber) -> "LineMask":
@@ -201,7 +244,13 @@ class LineMask:
         if not self.optimized:
             return self
         rows = (self.orders == int(order)) & (self.fibers == int(fiber))
-        return LineMask(self.centers[rows] + self.wave_bias[rows], self.weights[rows], metadata=self.metadata, asymmetry=self.asymmetry[rows])
+        return LineMask(
+            self.centers[rows] + self.wave_bias[rows],
+            self.weights[rows],
+            metadata=self.metadata,
+            asymmetry=self.asymmetry[rows],
+            prominence=self.prominence[rows],
+        )
 
     @classmethod
     def load(cls, path) -> "LineMask":
@@ -223,8 +272,9 @@ class LineMask:
             lines = hdul["LINES"].data
             metadata = {key: value for key, value in header.items() if key not in _STRUCTURAL_KEYWORDS}
             asymmetry = lines["ASYMMETRY"] if "ASYMMETRY" in lines.names else None
+            prominence = lines["PROMINENCE"] if "PROMINENCE" in lines.names else None
             if not header["OPTIMIZED"]:
-                return cls(lines["CENTER"], lines["WEIGHT"], metadata=metadata, asymmetry=asymmetry)
+                return cls(lines["CENTER"], lines["WEIGHT"], metadata=metadata, asymmetry=asymmetry, prominence=prominence)
             return cls(
                 lines["CENTER"],
                 lines["WEIGHT"],
@@ -234,6 +284,7 @@ class LineMask:
                 fibers=lines["FIBER"],
                 metadata=metadata,
                 asymmetry=asymmetry,
+                prominence=prominence,
             )
 
     def save(self, path) -> None:
@@ -253,6 +304,7 @@ class LineMask:
             fits.Column(name="CENTER", format="D", unit="um", array=self.centers),
             fits.Column(name="WEIGHT", format="D", array=self.weights),
             fits.Column(name="ASYMMETRY", format="D", array=self.asymmetry),
+            fits.Column(name="PROMINENCE", format="D", array=self.prominence),
         ]
         if self.optimized:
             columns += [
@@ -266,9 +318,9 @@ class LineMask:
         hdul.writeto(path, overwrite=True)
 
 
-def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Finds every absorption line in a very high resolution spectrum, including the lines on another line's wing, and returns their centers, depths and asymmetries.
+def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    r"""
+    Finds every absorption line in a very high resolution spectrum, including the lines on another line's wing, and returns their centers, depths, asymmetries and prominences.
 
     The spectrum is interpolated with a cubic spline on its own samples. An absorption line bends
     the spectrum upward (positive second derivative) around its center, and an isolated line bends
@@ -278,10 +330,14 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
 
     - A stretch that holds a root of the first derivative holds a line bottom, and the line's center
       is that root. A single line is symmetric about its bottom, so at the same distance on either
-      side its slopes match, up to their sign. A bottom whose slopes don't match is several lines
-      blended into one minimum. The bottom's asymmetry is the largest absolute value of
-      (|slope left| - |slope right|) / (|slope left| + |slope right|) over the distances in
-      ``_SYMMETRY_DISTANCES``, from 0 for a symmetric line to 1.
+      side its flux is the same. A bottom whose sides don't match is several lines blended into one
+      minimum. With :math:`f` the flux divided by the continuum and :math:`\lambda_0` the bottom,
+      the profile at a distance :math:`x` splits into a symmetric part
+      :math:`f_\mathrm{sym}(x) = [f(\lambda_0 + x) + f(\lambda_0 - x)] / 2` and an antisymmetric
+      part :math:`f_\mathrm{asym}(x) = [f(\lambda_0 + x) - f(\lambda_0 - x)] / 2`. The bottom's
+      asymmetry is the integral of :math:`|f_\mathrm{asym}|` over the integral of
+      :math:`|1 - f_\mathrm{sym}|`, both from 0 to ``_SYMMETRY_HALF_WIDTH``. It is 0 for a
+      symmetric line and at most 1 while the flux on both sides stays below the continuum.
     - A stretch with no bottom is a line on another line's wing, which bends the wing upward without
       making a minimum of its own. Its center is the sample with the largest curvature in the
       stretch. It is kept only if its curvature times ``_WING_LINE_SIGMA`` squared, divided by the
@@ -290,12 +346,17 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
 
     The continuum at a line is the largest flux sample within ``_CONTINUUM_WIDTH`` centered on the
     line, and the line's depth is 1 minus the spline at the center divided by the continuum. The
-    depth of a line on a wing therefore includes the wing it sits on. The bottoms shallower than
-    ``_MIN_DEPTH``, which are numerical noise, are dropped. Blended and asymmetric lines are all
-    kept, because the CCF rejects them with :func:`filter_blended_lines`, and every line, a line on
-    a wing included, counts as a neighbor there.
+    depth of a line on a wing therefore includes the wing it sits on. A line's prominence is its own
+    depth, without the wing. For a bottom it is the topographic prominence of the minimum, divided
+    by the continuum: on each side, the highest flux of the spline's extrema between the bottom and
+    the first lower bottom (or the end of the spectrum), and of those two the lower, minus the flux
+    at the bottom. A small ripple on a deep line's wing has a small prominence even though its depth
+    is large. For a line on a wing it is its curvature depth. The bottoms whose prominence is below
+    ``_MIN_DEPTH`` are dropped. Blended and asymmetric lines are all kept, because the CCF rejects
+    them with :func:`filter_blended_lines`, and every line, a line on a wing included, counts as a
+    neighbor there with its prominence as its depth.
 
-    The continuum width, the wing line width and the symmetry distances are velocities, so the
+    The continuum width, the wing line width and the symmetry half width are velocities, so the
     lines don't depend on the sampling as long as it resolves them.
 
     Parameters
@@ -312,22 +373,37 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
     depths : np.ndarray
         The depths of the lines below the continuum, 1 - F / F_c.
     asymmetry : np.ndarray
-        The asymmetry of each line about its center, from 0 to 1.
+        The asymmetry of each line about its center, 0 for a symmetric line.
+    prominence : np.ndarray
+        The prominence of each line relative to the continuum.
     """
     # The line bottoms are where the spline's slope is zero and its curvature is positive.
     spline = CubicSpline(wave, flux)
     roots = np.unique(spline.derivative().roots(extrapolate=False))
-    bottoms = roots[spline(roots, 2) > 0]
-    bottom_depths = 1 - spline(bottoms) / _get_continuum(wave, flux, bottoms)
-    keep = bottom_depths >= _MIN_DEPTH
-    bottoms, bottom_depths = bottoms[keep], bottom_depths[keep]
+    is_bottom = spline(roots, 2) > 0
+    bottoms = roots[is_bottom]
+    bottom_continuum = _get_continuum(wave, flux, bottoms)
+    bottom_depths = 1 - spline(bottoms) / bottom_continuum
 
-    # A bottom is symmetric when its left and right slopes match at the same distance.
-    slope = spline.derivative()
-    shift = _SYMMETRY_DISTANCES[None, :] / scipy.constants.c
-    left = np.abs(slope(bottoms[:, None] * (1 - shift)))
-    right = np.abs(slope(bottoms[:, None] * (1 + shift)))
-    bottom_asymmetry = np.max(np.abs(left - right) / (left + right), axis=1)
+    # The prominence of each bottom is that of a peak of the negated flux at the spline's extrema
+    # and the two ends of the spectrum, which scipy finds by walking out to the first lower bottom.
+    terrain = -spline(np.concatenate([[wave[0]], roots, [wave[-1]]]))
+    bottom_index = 1 + np.flatnonzero(is_bottom)
+    bottom_prominence = scipy.signal.peak_prominences(terrain, bottom_index)[0] / bottom_continuum
+
+    keep = bottom_prominence >= _MIN_DEPTH
+    bottoms, bottom_depths, bottom_continuum, bottom_prominence = bottoms[keep], bottom_depths[keep], bottom_continuum[keep], bottom_prominence[keep]
+
+    # A bottom is symmetric when the continuum-normalized flux is the same at the same distance on
+    # either side. The asymmetry is the integral of the antisymmetric part of the profile over the
+    # integral of the symmetric part's absorption, out to _SYMMETRY_HALF_WIDTH. The distances are a
+    # fraction of the wavelength, which cancels in the ratio.
+    shift = np.linspace(0.0, _SYMMETRY_HALF_WIDTH, 200) / scipy.constants.c
+    f_red = spline(bottoms[:, None] * (1 + shift)) / bottom_continuum[:, None]
+    f_blue = spline(bottoms[:, None] * (1 - shift)) / bottom_continuum[:, None]
+    f_sym = 0.5 * (f_red + f_blue)
+    f_asym = 0.5 * (f_red - f_blue)
+    bottom_asymmetry = np.trapezoid(np.abs(f_asym), shift, axis=1) / np.trapezoid(np.abs(1.0 - f_sym), shift, axis=1)
 
     # The stretches of positive curvature between inflection points that hold no bottom.
     inflections = np.unique(spline.derivative(2).roots(extrapolate=False))
@@ -341,14 +417,16 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
     wing_lines = np.array([wave[a:b][np.argmax(spline(wave[a:b], 2))] for a, b in zip(np.searchsorted(wave, lo), np.searchsorted(wave, hi))])
     continuum = _get_continuum(wave, flux, wing_lines)
     curvature_depths = spline(wing_lines, 2) * (wing_lines * _WING_LINE_SIGMA / scipy.constants.c) ** 2 / continuum
-    wing_lines, continuum = wing_lines[curvature_depths >= _MIN_DEPTH], continuum[curvature_depths >= _MIN_DEPTH]
+    keep = curvature_depths >= _MIN_DEPTH
+    wing_lines, continuum, wing_prominence = wing_lines[keep], continuum[keep], curvature_depths[keep]
     wing_depths = 1 - spline(wing_lines) / continuum
 
     centers = np.concatenate([bottoms, wing_lines])
     depths = np.concatenate([bottom_depths, wing_depths])
     asymmetry = np.concatenate([bottom_asymmetry, np.ones(len(wing_lines))])
+    prominence = np.concatenate([bottom_prominence, wing_prominence])
     order = np.argsort(centers)
-    return centers[order], depths[order], asymmetry[order]
+    return centers[order], depths[order], asymmetry[order], prominence[order]
 
 
 def _get_continuum(wave: np.ndarray, flux: np.ndarray, points: np.ndarray) -> np.ndarray:
@@ -365,8 +443,10 @@ def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_r
     """
     Returns the lines of a mask that are neither blended, shallow nor asymmetric.
 
-    A line is blended when another line of the mask within ``min_separation`` of it is deeper than
-    ``max_blend_ratio`` times its own depth, the depth being the line's weight. The blends are found
+    A line is blended when another line of the mask within ``min_separation`` of it has a prominence
+    larger than ``max_blend_ratio`` times the line's own depth, the depth being the line's weight.
+    The neighbor's prominence is its own depth without the wing it may sit on (see
+    :func:`find_stellar_lines`), so a small ripple on the wing of a deep line doesn't blend it. The blends are found
     among all the lines of the mask, before the lines shallower than ``min_depth`` or more asymmetric
     than ``max_asymmetry`` are dropped, so that a neighbor that can't be used itself still rejects a
     line. Both lines of a blended pair of similar depth are rejected. An asymmetric line (see
@@ -376,7 +456,7 @@ def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_r
     In an optimized mask a line has one row per order and fiber, and the rows of the same center are
     one line, so a line isn't its own neighbor. Its rows are kept or rejected together.
 
-    With ``min_separation`` and ``min_depth`` both 0 and ``max_asymmetry`` at least 1, every line
+    With ``min_separation`` and ``min_depth`` both 0 and ``max_asymmetry`` infinite, every line
     whose weight isn't negative is kept.
 
     Parameters
@@ -386,12 +466,12 @@ def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_r
     min_separation : float
         The distance in m/s within which another line can blend a line.
     max_blend_ratio : float
-        The largest depth of a neighbor within ``min_separation``, as a fraction of the line's own
-        depth, for which the line still counts as unblended.
+        The largest prominence of a neighbor within ``min_separation``, as a fraction of the line's
+        own depth, for which the line still counts as unblended.
     min_depth : float
         The smallest weight of a line that is kept.
     max_asymmetry : float
-        The largest asymmetry of a line that is kept, from 0 to 1.
+        The largest asymmetry of a line that is kept, 0 for a symmetric line.
 
     Returns
     -------
@@ -401,26 +481,224 @@ def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_r
     centers, rows_of_line = np.unique(line_mask.centers, return_inverse=True)
     depths = np.zeros(len(centers))
     depths[rows_of_line] = line_mask.weights
+    prominences = np.zeros(len(centers))
+    prominences[rows_of_line] = line_mask.prominence
 
-    # The deepest other line within min_separation of each line, on either side.
+    # The most prominent other line within min_separation of each line, on either side.
     lo = np.searchsorted(centers, centers * (1 - min_separation / scipy.constants.c))
     hi = np.searchsorted(centers, centers * (1 + min_separation / scipy.constants.c))
     neighbor_depths = np.array([
-        max(depths[lo[i]:i].max(initial=0.0), depths[i + 1:hi[i]].max(initial=0.0)) for i in range(len(centers))
+        max(prominences[lo[i]:i].max(initial=0.0), prominences[i + 1:hi[i]].max(initial=0.0)) for i in range(len(centers))
     ])
 
     keep = (neighbor_depths <= max_blend_ratio * depths) & (depths >= min_depth)
     return line_mask[keep[rows_of_line] & (line_mask.asymmetry <= max_asymmetry)]
 
 
+def drop_lines_off_usable_pixels(line_mask: LineMask, wave: np.ndarray, good: np.ndarray, vel_min: float, vel_max: float, line_width: float) -> LineMask:
+    """
+    Returns the lines of one echelle order that stay on usable pixels at every velocity in a range.
+
+    A line's reach is the wavelengths that its edges, its center plus or minus half of
+    ``line_width``, cover as the line moves from ``vel_min`` to ``vel_max``. The usable pixels are
+    the good pixels of the order, without the ``ORDER_EDGE_PIXELS`` at each end. A line is kept only
+    if every pixel from the one at or just below its reach to the one at or just above it is usable,
+    so the CCF never reads the spectrum past the order's edges or across a bad pixel, and one
+    pixel off is enough to drop the line.
+
+    Parameters
+    ----------
+    line_mask : LineMask
+        The lines of the order, with rest-frame centers in microns.
+    wave : np.ndarray
+        The wavelengths of the order's pixels in microns, of shape ``(Ncols,)``.
+    good : np.ndarray
+        Whether each pixel of the order is good, of shape ``(Ncols,)``.
+    vel_min, vel_max : float
+        The lowest and highest observed velocities of the lines in m/s, the barycentric velocity
+        included.
+    line_width : float
+        The full width of each line in m/s (0 for delta lines).
+
+    Returns
+    -------
+    LineMask
+        The lines that stay on usable pixels.
+    """
+    wave = np.asarray(wave, dtype=float)
+    usable = np.array(good, dtype=bool) & np.isfinite(wave)
+    usable[:ORDER_EDGE_PIXELS] = False
+    usable[-ORDER_EDGE_PIXELS:] = False
+    if not np.any(usable):
+        return line_mask[np.zeros(len(line_mask), dtype=bool)]
+    # Only the pixels with a wavelength, in increasing wavelength.
+    finite = np.isfinite(wave)
+    wave, usable = wave[finite], usable[finite]
+    if wave[0] > wave[-1]:
+        wave, usable = wave[::-1], usable[::-1]
+
+    half_width = 0.5 * line_width / scipy.constants.c
+    lowest = line_mask.centers * (1.0 - half_width) * (1.0 + vel_min / scipy.constants.c)
+    highest = line_mask.centers * (1.0 + half_width) * (1.0 + vel_max / scipy.constants.c)
+    # The pixel at or just below each line's lowest wavelength, and the one at or just above its highest.
+    first = np.searchsorted(wave, lowest, side="right") - 1
+    last = np.searchsorted(wave, highest, side="left")
+    on_order = (first >= 0) & (last < len(wave))
+    # The number of unusable pixels before each pixel, so the pixels first to last are all usable
+    # when the count is the same after last as before first.
+    n_unusable = np.concatenate([[0], np.cumsum(~usable)])
+    first = first.clip(0, len(wave) - 1)
+    last = last.clip(0, len(wave) - 1)
+    all_usable = n_unusable[last + 1] == n_unusable[first]
+    return line_mask[on_order & all_usable]
+
+
+def restrict_mask_to_chunk(line_mask: LineMask, w_min_um: float, w_max_um: float, v_min_m_s: float, v_max_m_s: float, vel_bc: float = 0.0) -> LineMask:
+    """
+    Returns the lines of a mask whose centers can land in one chunk of a spectrum at some velocity in a range.
+
+    A line at rest-frame center ``lambda`` lands at ``lambda * (1 + v / c) / (1 + vel_bc / c)`` at velocity
+    ``v``. It is kept when that wavelength falls in ``[w_min_um, w_max_um]`` for some ``v`` between
+    ``v_min_m_s`` and ``v_max_m_s``. The CCF of a chunk uses only these lines.
+
+    Parameters
+    ----------
+    line_mask : LineMask
+        The lines, with rest-frame centers in microns.
+    w_min_um, w_max_um : float
+        The lowest and highest wavelengths of the chunk in microns.
+    v_min_m_s, v_max_m_s : float
+        The lowest and highest velocities of the lines in m/s.
+    vel_bc : float
+        The barycentric velocity in m/s.
+
+    Returns
+    -------
+    LineMask
+        The lines that can land in the chunk.
+    """
+    shift_a = (1.0 + v_min_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
+    shift_b = (1.0 + v_max_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
+    lowest = line_mask.centers * min(shift_a, shift_b)
+    highest = line_mask.centers * max(shift_a, shift_b)
+    return line_mask[(highest >= w_min_um) & (lowest <= w_max_um)]
+
+
+def filter_lines(
+    line_mask: LineMask,
+    model,
+    fiber,
+    orders: list[int],
+    vel_half_window: float,
+    line_width: float = 0.0,
+    blend_separation: float = 0.0,
+    max_blend_ratio: float = 0.1,
+    min_depth: float = 0.0,
+    max_asymmetry: float = np.inf,
+    vsini: float | None = 0.0,
+    rvsys: float | None = None,
+) -> dict[int, LineMask]:
+    """
+    Returns the lines of a mask that the line-mask CCF uses in each echelle order of one fiber of a spectrum.
+
+    The lines are filtered in two steps:
+
+    1. :func:`filter_blended_lines` rejects the blended, shallow and asymmetric lines of the whole
+       mask. A line is blended when a line within ``blend_separation + 2 vsini`` of it has a
+       prominence larger than ``max_blend_ratio`` times its depth; ``2 vsini`` is the full width of
+       the rotation profile. A line is shallow when its weight, its depth for a PHOENIX mask, is below
+       ``min_depth``, and asymmetric when its asymmetry (see :func:`find_stellar_lines`) is above
+       ``max_asymmetry``.
+    2. In each order, :func:`drop_lines_off_usable_pixels` drops the lines that run off the order or
+       onto a bad pixel at any observed velocity within ``rvsys`` plus or minus
+       ``MAX_BERV_M_S + vel_half_window``. A good pixel has a finite wavelength, flux and error, a
+       positive error, and no ``DO_NOT_USE`` flag. For an optimized mask, the lines of an order are
+       its rows of that order and fiber (:meth:`LineMask.get_order_lines`).
+
+    The velocity range of step 2 depends on neither the exposure's barycentric velocity nor the
+    center of the CCF grid, so a star uses the same lines at every epoch as long as its wavelength
+    solution and bad pixels don't change. A CCF grid centered more than ``MAX_BERV_M_S`` from
+    ``rvsys`` can still run lines off their order.
+
+    Parameters
+    ----------
+    line_mask : LineMask
+        The line mask, whose weights are the line depths.
+    model : DataModel
+        The L2 spectrum, with ``WAVE_FIB*`` and ``SPEC_FIB*`` and optionally ``SPEC_ERR_FIB*`` and
+        ``SPEC_DQ_FIB*``, and the target's Gaia ``vbroad`` and RV in its metadata.
+    fiber : int or str
+        The fiber, 1, 2 or 3.
+    orders : list of int
+        The echelle orders to filter the lines for.
+    vel_half_window : float
+        The half width of the CCF velocity grid in m/s.
+    line_width : float
+        The full width of each line in m/s (0 for delta lines).
+    blend_separation : float
+        The distance in m/s within which another line can blend a line, before ``2 vsini`` is added.
+    max_blend_ratio : float
+        The largest depth of a neighbor within the blend distance, as a fraction of the line's own
+        depth, for which the line still counts as unblended.
+    min_depth : float
+        The smallest weight of a line that is kept.
+    max_asymmetry : float
+        The largest asymmetry of a line that is kept, 0 for a symmetric line.
+    vsini : float or None
+        The projected rotation velocity of the star in m/s. If None, it is the Gaia ``vbroad`` of
+        the target, ``model.meta.target_gaia_vbroad`` (km/s), or 0 when that isn't set.
+    rvsys : float or None
+        The systemic RV of the star in m/s. If None, it is the Gaia RV of the target,
+        ``model.meta.target_gaia_rvsys`` (km/s), or 0 when that isn't set.
+
+    Returns
+    -------
+    dict of int to LineMask
+        The lines each order uses, for every order in ``orders``. An order's mask may be empty.
+    """
+    if vsini is None:
+        vsini = _get_meta_velocity(model, "target_gaia_vbroad")
+    if rvsys is None:
+        rvsys = _get_meta_velocity(model, "target_gaia_rvsys")
+
+    wave = np.asarray(getattr(model, f"WAVE_FIB{fiber}"), dtype=float)
+    spec = np.asarray(getattr(model, f"SPEC_FIB{fiber}"), dtype=float)
+    err = getattr(model, f"SPEC_ERR_FIB{fiber}", None)
+    dq = getattr(model, f"SPEC_DQ_FIB{fiber}", None)
+    err = np.ones_like(spec) if err is None else np.asarray(err, dtype=float)
+    dq = np.zeros(spec.shape, dtype=np.uint32) if dq is None else np.asarray(dq, dtype=np.uint32)
+    valid = np.isfinite(wave) & np.isfinite(spec) & ((dq & DQ_FLAGS["DO_NOT_USE"]) == 0)
+    # A noiseless spectrum has zero errors, which would otherwise mark every pixel bad.
+    err, _ = get_noiseless_errors(err, 1.0, valid=valid, noiseless=getattr(model.meta, "noiseless", None))
+    good = valid & np.isfinite(err) & (err > 0)
+
+    unblended = filter_blended_lines(line_mask, blend_separation + 2.0 * vsini, max_blend_ratio, min_depth, max_asymmetry)
+    order_vec = list(model.make_order_vec())
+    vel_min = rvsys - MAX_BERV_M_S - vel_half_window
+    vel_max = rvsys + MAX_BERV_M_S + vel_half_window
+    lines_by_order = {}
+    for order in orders:
+        row = order_vec.index(order)
+        lines_by_order[order] = drop_lines_off_usable_pixels(unblended.get_order_lines(order, fiber), wave[row], good[row], vel_min, vel_max, line_width)
+    return lines_by_order
+
+
+def _get_meta_velocity(model, name: str) -> float:
+    """Returns a velocity from the metadata of ``model``, stored in km/s, in m/s, or 0 when it isn't set or isn't finite."""
+    value = getattr(model.meta, name, None)
+    if value is None or not np.isfinite(float(value)):
+        return 0.0
+    return 1000.0 * float(value)
+
+
 def plot_line_mask(
     line_mask: LineMask,
     wave: np.ndarray,
     flux: np.ndarray,
-    mask_blend_separation: float = _RVBIAS_BLEND_SEPARATION,
-    mask_max_blend_ratio: float = _RVBIAS_MAX_BLEND_RATIO,
-    mask_min_depth: float = _RVBIAS_MIN_DEPTH,
-    mask_max_asymmetry: float = _RVBIAS_MAX_ASYMMETRY,
+    mask_blend_separation: float = _CCFOPT_BLEND_SEPARATION,
+    mask_max_blend_ratio: float = _CCFOPT_MAX_BLEND_RATIO,
+    mask_min_depth: float = _CCFOPT_MIN_DEPTH,
+    mask_max_asymmetry: float = _CCFOPT_MAX_ASYMMETRY,
     title: str = "Line mask",
 ) -> go.Figure:
     """
@@ -436,7 +714,7 @@ def plot_line_mask(
     The four filter settings are those of
     :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`, in the
     same units, so the plot shows the lines the CCF uses with the same values. Their defaults are
-    the settings the rvbias-corrected masks are measured with.
+    the settings the ccfopt masks are measured with.
 
     Only the part of the template within the wavelength range of the mask is plotted. Write the
     figure with ``fig.write_html(path)`` or show it with ``fig.show()``. For a PHOENIX mask::
@@ -460,7 +738,7 @@ def plot_line_mask(
     mask_min_depth : float
         The smallest weight of a line that is kept.
     mask_max_asymmetry : float
-        The largest asymmetry of a line that is kept, from 0 to 1.
+        The largest asymmetry of a line that is kept, 0 for a symmetric line.
     title : str
         The title of the figure.
 
@@ -518,13 +796,13 @@ def plot_line_mask(
     return fig
 
 
-def get_line_mask_path(params: dict, rvbias_level: str | None = None) -> Path:
+def get_line_mask_path(params: dict, ccfopt_level: str | None = None) -> Path:
     """
     Returns the path of the line mask of a PHOENIX model, next to its PHOENIX download.
 
-    The intrinsic mask is ``<PHOENIX file stem>.mask.fits``, and the rvbias-corrected masks are
-    ``<PHOENIX file stem>.rvbias_L1.mask.fits`` and ``<PHOENIX file stem>.rvbias_L0.mask.fits``, for
-    the corrections measured from L1 and from L0 spectra. The PHOENIX spectrum is downloaded if it
+    The intrinsic mask is ``<PHOENIX file stem>.mask.fits``, and the ccfopt masks are
+    ``<PHOENIX file stem>.L1.ccfopt.mask.fits`` and ``<PHOENIX file stem>.L0.ccfopt.mask.fits``, for
+    the line RVs measured from L1 and from L0 spectra. The PHOENIX spectrum is downloaded if it
     isn't cached.
 
     Parameters
@@ -532,8 +810,9 @@ def get_line_mask_path(params: dict, rvbias_level: str | None = None) -> Path:
     params : dict
         The PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
         :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
-    rvbias_level : str or None
-        The level the rvbias correction was measured from, 'L1' or 'L0', or None for the intrinsic mask.
+    ccfopt_level : str or None
+        The level the ccfopt mask's line RVs were measured from, 'L1' or 'L0', or None for the
+        intrinsic mask.
 
     Returns
     -------
@@ -541,7 +820,7 @@ def get_line_mask_path(params: dict, rvbias_level: str | None = None) -> Path:
         The path of the mask file. The file exists only once the mask has been made.
     """
     spectrum_path = download_phoenix(params)
-    suffix = ".mask.fits" if rvbias_level is None else f".rvbias_{rvbias_level}.mask.fits"
+    suffix = ".mask.fits" if ccfopt_level is None else f".{ccfopt_level}.ccfopt.mask.fits"
     return spectrum_path.with_name(spectrum_path.stem + suffix)
 
 
@@ -561,7 +840,7 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
         :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
     use_cached : bool
         Whether to load the saved mask when there is one made by :func:`find_stellar_lines` with the
-        current ``_MIN_DEPTH``, ``_WING_LINE_SIGMA`` and ``_SYMMETRY_DISTANCES``, instead of making
+        current ``_MIN_DEPTH``, ``_WING_LINE_SIGMA`` and ``_SYMMETRY_HALF_WIDTH``, instead of making
         it again.
 
     Returns
@@ -576,8 +855,7 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
             line_mask.metadata.get("line_finder") == "find_stellar_lines"
             and line_mask.metadata.get("min_depth") == _MIN_DEPTH
             and line_mask.metadata.get("wing_line_sigma_m_s") == _WING_LINE_SIGMA
-            and line_mask.metadata.get("min_symmetry_distance_m_s") == _SYMMETRY_DISTANCES[0]
-            and line_mask.metadata.get("max_symmetry_distance_m_s") == _SYMMETRY_DISTANCES[-1]
+            and line_mask.metadata.get("symmetry_half_width_m_s") == _SYMMETRY_HALF_WIDTH
         ):
             return line_mask
 
@@ -585,14 +863,15 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
     wave = wave.to_value(u.micron)
     flux = flux.value
     keep = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
-    centers, depths, asymmetry = find_stellar_lines(wave[keep], flux[keep])
+    centers, depths, asymmetry, prominence = find_stellar_lines(wave[keep], flux[keep])
 
     line_mask = LineMask(
         centers,
         depths,
         asymmetry=asymmetry,
+        prominence=prominence,
         metadata={
-            "generator": "hispecdrp.primitives.utils.line_masks.make_line_mask_from_template",
+            "generator": "hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template",
             "phoenix_file": path.name.removesuffix(".mask.fits"),
             "wave_min_um": _WAVE_MIN,
             "wave_max_um": _WAVE_MAX,
@@ -600,8 +879,7 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
             "continuum_width_m_s": _CONTINUUM_WIDTH,
             "min_depth": _MIN_DEPTH,
             "wing_line_sigma_m_s": _WING_LINE_SIGMA,
-            "min_symmetry_distance_m_s": float(_SYMMETRY_DISTANCES[0]),
-            "max_symmetry_distance_m_s": float(_SYMMETRY_DISTANCES[-1]),
+            "symmetry_half_width_m_s": _SYMMETRY_HALF_WIDTH,
             "weight": "depth 1 - F / F_c",
         },
     )
@@ -690,9 +968,10 @@ def correct_line_mask_rvbias(line_mask: LineMask, rvccf, fiber: int, max_rv_bias
         orders=orders,
         fibers=np.full(len(rows), fiber),
         asymmetry=line_mask.asymmetry[rows],
+        prominence=line_mask.prominence[rows],
         metadata={
             **line_mask.metadata,
-            "generator": "hispecdrp.primitives.utils.line_masks.correct_line_mask_rvbias",
+            "generator": "hispecdrp.primitives.utils.ccf.line_masks.correct_line_mask_rvbias",
             "max_rv_bias_m_s": max_rv_bias,
         },
     )
@@ -700,23 +979,24 @@ def correct_line_mask_rvbias(line_mask: LineMask, rvccf, fiber: int, max_rv_bias
     return corrected[np.lexsort((corrected.centers, corrected.orders))]
 
 
-def make_rvbias_corrected_line_mask(
+def make_ccfopt_line_mask(
     params: dict,
     level: str,
-    mask_blend_separation: float = _RVBIAS_BLEND_SEPARATION,
-    mask_max_blend_ratio: float = _RVBIAS_MAX_BLEND_RATIO,
-    mask_min_depth: float = _RVBIAS_MIN_DEPTH,
-    mask_max_asymmetry: float = _RVBIAS_MAX_ASYMMETRY,
+    mask_blend_separation: float = _CCFOPT_BLEND_SEPARATION,
+    mask_max_blend_ratio: float = _CCFOPT_MAX_BLEND_RATIO,
+    mask_min_depth: float = _CCFOPT_MIN_DEPTH,
+    mask_max_asymmetry: float = _CCFOPT_MAX_ASYMMETRY,
+    max_fwhm: float = _CCFOPT_MAX_FWHM,
     use_cached: bool = True,
 ) -> LineMask:
     """
-    Makes the rvbias-corrected line mask of a PHOENIX model, saves it and returns it.
+    Makes the ccfopt line mask of a PHOENIX model, saves it and returns it.
 
     The PHOENIX spectrum is simulated in fiber 1 of BSPEC and RSPEC, noiseless, without the
     throughput and at zero stellar and barycentric velocity, into L2 spectra. With ``level='L1'``,
     the spectra come straight from :func:`~hispecdrp.simulations.simulate_level1.simulate_L1`,
-    without a blaze, since the cal-DB fiberflat is only consistent with spectra extracted from a rate
-    map. With ``level='L0'``, they are rate maps from
+    without a blaze, and aren't divided by anything, since the cal-DB fiberflat carries the features
+    of extracting a rate map. With ``level='L0'``, they are rate maps from
     :func:`~hispecdrp.simulations.simulate_level0.simulate_L0` extracted by
     :class:`~hispecdrp.pipelines.stage1.stage1_pipeline.Stage1Pipeline` and blaze corrected with
     the cal-DB fiberflat. Both use the LFC-derived
@@ -728,10 +1008,16 @@ def make_rvbias_corrected_line_mask(
     ``mask_min_depth`` and ``mask_max_asymmetry``, so the optimized mask has only the lines that passed. They are the
     parameters of the same names of
     :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`, and a
-    CCF that uses the mask should pass it the same values, so that it rejects the same lines. The optimized
-    mask is then measured and corrected a second time, because dropping lines in the first
-    correction changes the RVs of their neighbors. The mask is saved at
-    ``get_line_mask_path(params, rvbias_level=level)``.
+    CCF that uses the mask should pass it the same values, so that it rejects the same lines.
+
+    In the first pass, the lines whose CCF is much broader than the others are also dropped: the
+    FWHM of each line's CCF, from a Gaussian plus a constant fitted to it, is compared with the
+    median FWHM of all the lines of the same spectrograph, and a line is dropped from an order when
+    its FWHM there is more than ``max_fwhm`` MAD standard deviations (1.4826 times the MAD) above
+    that median. Only broad lines are dropped,
+    since the narrow side of the distribution has no long tail. The optimized mask is then measured
+    and corrected a second time, because dropping lines in the first correction changes the RVs of
+    their neighbors. The mask is saved at ``get_line_mask_path(params, ccfopt_level=level)``.
 
     The simulations and the pipeline take their calibrations from the calibration DB.
 
@@ -749,47 +1035,50 @@ def make_rvbias_corrected_line_mask(
     mask_min_depth : float
         The smallest depth of a line that is kept.
     mask_max_asymmetry : float
-        The largest asymmetry of a line that is kept, from 0 to 1.
+        The largest asymmetry of a line that is kept, 0 for a symmetric line.
+    max_fwhm : float
+        The largest FWHM of a line's CCF that is kept, in MAD standard deviations (1.4826 times
+        the median absolute deviation) above the median FWHM of the spectrograph's lines.
     use_cached : bool
         Whether to load the saved mask when there is one made from an intrinsic mask of
         :func:`find_stellar_lines` with the current ``_MIN_DEPTH``, ``_WING_LINE_SIGMA`` and
-        ``_SYMMETRY_DISTANCES`` and with the same four filter settings, instead of making it again.
+        ``_SYMMETRY_HALF_WIDTH`` and with the same five filter settings, instead of making it again.
 
     Returns
     -------
     LineMask
-        The rvbias-corrected line mask, which is optimized.
+        The ccfopt line mask, which is optimized.
     """
-    path = get_line_mask_path(params, rvbias_level=level)
+    path = get_line_mask_path(params, ccfopt_level=level)
     if use_cached and path.exists():
         line_mask = LineMask.load(path)
         if (
             line_mask.metadata.get("line_finder") == "find_stellar_lines"
             and line_mask.metadata.get("min_depth") == _MIN_DEPTH
             and line_mask.metadata.get("wing_line_sigma_m_s") == _WING_LINE_SIGMA
-            and line_mask.metadata.get("min_symmetry_distance_m_s") == _SYMMETRY_DISTANCES[0]
-            and line_mask.metadata.get("max_symmetry_distance_m_s") == _SYMMETRY_DISTANCES[-1]
+            and line_mask.metadata.get("symmetry_half_width_m_s") == _SYMMETRY_HALF_WIDTH
             and line_mask.metadata.get("blend_separation_km_s") == mask_blend_separation
             and line_mask.metadata.get("max_blend_ratio") == mask_max_blend_ratio
             and line_mask.metadata.get("blend_min_depth") == mask_min_depth
             and line_mask.metadata.get("max_asymmetry") == mask_max_asymmetry
+            and line_mask.metadata.get("max_fwhm_mad_std") == max_fwhm
         ):
             return line_mask
 
     l2_bspec = _simulate_L2(params, "BSPEC", level)
     l2_rspec = _simulate_L2(params, "RSPEC", level)
 
-    # First pass, measured with the intrinsic mask.
+    # First pass, measured with the intrinsic mask, without the broad lines of each spectrograph.
     intrinsic_mask = make_line_mask_from_template(params, use_cached=use_cached)
     intrinsic_path = get_line_mask_path(params)
     rvccf = vstack([
-        _measure_line_rvs(l2_bspec, intrinsic_path, mask_blend_separation, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry),
-        _measure_line_rvs(l2_rspec, intrinsic_path, mask_blend_separation, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry),
+        _drop_broad_lines(_measure_line_rvs(l2_bspec, intrinsic_path, mask_blend_separation, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry), max_fwhm),
+        _drop_broad_lines(_measure_line_rvs(l2_rspec, intrinsic_path, mask_blend_separation, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry), max_fwhm),
     ])
     line_mask = correct_line_mask_rvbias(intrinsic_mask, rvccf, fiber=1)
 
     # Second pass, measured with the first-pass mask, which is kept in a temporary file so that a
-    # failed second pass leaves no rvbias-corrected mask behind.
+    # failed second pass leaves no ccfopt mask behind.
     with tempfile.TemporaryDirectory() as tmp:
         first_pass_path = Path(tmp) / path.name
         line_mask.save(first_pass_path)
@@ -803,27 +1092,62 @@ def make_rvbias_corrected_line_mask(
     line_mask.metadata["max_blend_ratio"] = mask_max_blend_ratio
     line_mask.metadata["blend_min_depth"] = mask_min_depth
     line_mask.metadata["max_asymmetry"] = mask_max_asymmetry
+    line_mask.metadata["max_fwhm_mad_std"] = max_fwhm
     line_mask.save(path)
     return line_mask
 
 
+def _drop_broad_lines(rvccf, max_fwhm: float):
+    """Returns the rows of a line-by-line RVCCF table whose CCF FWHM is at most ``max_fwhm`` MAD standard deviations above the median FWHM of all its rows, leaving out the rows whose FWHM can't be measured."""
+    fwhm = _get_ccf_fwhm(rvccf)
+    median = np.nanmedian(fwhm)
+    mad_std = _MAD_TO_STD * np.nanmedian(np.abs(fwhm - median))
+    return rvccf[fwhm <= median + max_fwhm * mad_std]
+
+
+def _get_ccf_fwhm(rvccf) -> np.ndarray:
+    """Returns the FWHM in m/s of the CCF in each row of a line-by-line RVCCF table, from a Gaussian plus a constant fitted to its finite samples, or NaN where the fit fails."""
+    fwhm = np.full(len(rvccf), np.nan)
+    for i, row in enumerate(rvccf):
+        ccf = np.asarray(row["CCF"], dtype=float)
+        vel = row["V_MIN"] + row["V_STEP"] * np.arange(len(ccf))
+        good = np.isfinite(ccf)
+        vel, ccf = vel[good], ccf[good]
+        if len(ccf) < 4:
+            continue
+        # The stored line-mask CCF peaks at the line's RV.
+        guess = [ccf.max() - np.median(ccf), vel[np.argmax(ccf)], 2000.0, np.median(ccf)]
+        try:
+            fit, _ = curve_fit(_get_gaussian, vel, ccf, p0=guess)
+        except RuntimeError:
+            continue
+        fwhm[i] = 2.0 * np.sqrt(2.0 * np.log(2.0)) * abs(fit[2])
+    return fwhm
+
+
+def _get_gaussian(vel: np.ndarray, amplitude: float, center: float, sigma: float, baseline: float) -> np.ndarray:
+    """Returns a Gaussian plus a constant at the velocities ``vel``."""
+    return amplitude * np.exp(-0.5 * ((vel - center) / sigma) ** 2) + baseline
+
+
 def _simulate_L2(params: dict, spectrograph: str, level: str):
-    """Simulates a noiseless L2 spectrum of a PHOENIX model at zero velocity in fiber 1, without the throughput, starting at ``level`` ('L1' without a blaze, or 'L0' blaze corrected with the cal-DB fiberflat), and returns it."""
+    """Simulates a noiseless L2 spectrum of a PHOENIX model at zero velocity in fiber 1, without the throughput, starting at ``level`` ('L1' without a blaze and not divided by anything, or 'L0' blaze corrected with the cal-DB fiberflat), and returns it."""
     # Imported here because the CCF code imports LineMask from this module, and these modules
     # import the CCF code.
-    from ...calibrations import WavelengthSolutionSelector
-    from ...pipelines.stage1.stage1_pipeline import Stage1Pipeline
-    from ...simulations.simulate_level0 import simulate_L0
-    from ...simulations.simulate_level1 import simulate_L1
-    from ..blaze_correction.blaze_correction_primitive import BlazeCorrectionPrimitive
+    from .... import datamodels
+    from ....calibrations import WavelengthSolutionSelector
+    from ....pipelines.stage1.stage1_pipeline import Stage1Pipeline
+    from ....simulations.simulate_level0 import simulate_L0
+    from ....simulations.simulate_level1 import simulate_L1
+    from ...blaze_correction.blaze_correction_primitive import BlazeCorrectionPrimitive
 
     # The spectrum is noiseless, so the magnitude only scales it.
     if level == "L1":
-        # No blaze is applied to an L1, because the cal-DB fiberflat is only consistent with spectra
-        # extracted from a rate map. The fiberflat simulate_L1 returns is then all ones, and dividing
-        # by it only turns the L1 into an L2.
-        model_L1, cals = simulate_L1(spectrograph, template=params, mag_vega=8.0, filter_band="J", wavesol="lfc", blaze=False, throughput=False)
-        return BlazeCorrectionPrimitive.call(model_L1, fiberflat=cals["fiberflat"], do_fibers=["1"])
+        # No blaze is applied to an L1, and it isn't divided by any fiberflat: the cal-DB fiberflat
+        # carries the features of extracting a rate map, which a directly simulated L1 doesn't have.
+        # The L2 holds the L1 spectrum as it is.
+        model_L1, _ = simulate_L1(spectrograph, template=params, mag_vega=8.0, filter_band="J", wavesol="lfc", blaze=False, throughput=False)
+        return datamodels.L2Model.from_datamodels(model_L1, ancestor_rule="append", include_data=True)
     elif level == "L0":
         model_L0 = simulate_L0(spectrograph, template=params, mag_vega=8.0, filter_band="J", throughput=False)
         # A noiseless L0 has zero errors, which the RV code treats as bad pixels, so give it the same
@@ -854,10 +1178,10 @@ def _measure_line_rvs(
     mask_min_depth: float,
     mask_max_asymmetry: float,
 ):
-    """Measures the RV of each line of a mask that passes the blend test, depth cut and asymmetry cut alone in each order of fiber 1 of an L2 spectrum with the spline CCF and returns the wavelengths, orders, RVs and RV errors of the line-by-line RVCCF table."""
+    """Measures the RV of each line of a mask that passes the blend test, depth cut and asymmetry cut alone in each order of fiber 1 of an L2 spectrum with the spline CCF and returns the wavelengths, orders, RVs, RV errors and CCFs (with their velocity grids) of the line-by-line RVCCF table."""
     # Imported here because the stellar RV primitive imports the CCF code, which imports LineMask
     # from this module.
-    from ..stellar_rv.stellar_rv_primitive import StellarRVCCFPrimitive
+    from ...stellar_rv.stellar_rv_primitive import StellarRVCCFPrimitive
 
     result = StellarRVCCFPrimitive.call(
         model_L2,
@@ -876,4 +1200,4 @@ def _measure_line_rvs(
         save_preview=False,
         show_preview=False,
     )
-    return result.rvccf_fib1["WAVELENGTH", "ORDER", "RV", "RV_ERR"]
+    return result.rvccf_fib1["WAVELENGTH", "ORDER", "RV", "RV_ERR", "CCF", "V_MIN", "V_STEP"]
