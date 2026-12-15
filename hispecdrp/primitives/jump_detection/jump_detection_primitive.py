@@ -100,9 +100,9 @@ class JumpDetectionPrimitive(BasePrimitive):
         max_cores = self.max_cores or 1
         if self.method.lower() == 'jwst':
             logger.info(
-                "JWST jump detection is not optimized with shared memory here.",
+                "JWST jump detection is not optimized with shared memory here. "
                 "For a shared memory execution, "
-                "set the flag jwst_jump_detection=True in the ramp fitting primitive and run jump detection from there."
+                "set the flag jwst_jump_detection=True in the ramp fitting primitive and run jump detection from there. "
                 "Although shared memory only works with JWST ramp fitting methods."
             )
             jump_detection_jwst(
