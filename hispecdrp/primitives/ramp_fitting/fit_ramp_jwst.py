@@ -630,8 +630,6 @@ def fit_ramps_jwst(
         # If not parallelizing, ie max_cores=1, just run directly without shared memory
         results = []
         for row in np.arange(ny):
-            logger.info("JWST Ramp Fitting: Processing row %s of %s.", row + 1, ny)
-
             if jump_detection:
                 args_row = (
                     row,
