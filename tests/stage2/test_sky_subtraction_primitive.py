@@ -1,71 +1,59 @@
 """Tests for ``SkySubtractionPrimitive``.
 """
+import astropy.units as u
 import numpy as np
-from hispecdrp import datamodels, SkySubtractionPrimitive
-import time
+import pytest
+
+from hispecdrp import SkySubtractionPrimitive
+from hispecdrp.datamodels.dqflags import DQ_FLAGS
+from hispecdrp.simulations.simulate_level1 import simulate_L1
 
 
+@pytest.mark.cal_db
 def test_sky_subtraction_primitive():
-    """Exercise SkySubtractionPrimitive.call on a compact L1 + fiberflat stack."""
-    start_time = time.time()
+    """Subtracting the sky of fiber 2 from fiber 1 of a simulated L1 leaves the flat spectrum alone."""
 
-    n_orders, n_pix = 4, 512
-    order_start, order_end = 120, 123
-    science_model = datamodels.L1Model(
-        meta={
-            "order_start": order_start,
-            "order_end": order_end,
-            "spectrograph": "BSPEC",
-            "instrument_name": "HISPEC",
-        }
+    # The same noiseless flat spectrum without and with the sky, in every BSPEC order, with no blaze
+    # and in e-/s/µm. simulate_L1 adds the sky to fiber 1 and puts it alone in fiber 2, labeled SKY.
+    wave = np.linspace(0.8, 3.0, 1000) * u.micron
+    flux = np.ones(wave.size) * u.erg / u.s / u.cm**2 / u.AA
+    model_flat, _ = simulate_L1(
+        spectrograph='BSPEC',
+        template=(wave, flux),
+        mag_vega=8.0,
+        filter_band='J',
+        wavesol='zemax',
+        blaze=False,
+        flux_density=True,
     )
-    science_model.meta.order_start = order_start
-    science_model.meta.order_end = order_end
-
-    fiberflat_model = datamodels.FiberflatModel(
-        meta={
-            "order_start": order_start,
-            "order_end": order_end,
-            "spectrograph": "BSPEC",
-            "instrument_name": "HISPEC",
-        }
+    model_sky, cals = simulate_L1(
+        spectrograph='BSPEC',
+        template=(wave, flux),
+        mag_vega=8.0,
+        filter_band='J',
+        wavesol='zemax',
+        blaze=False,
+        flux_density=True,
+        sky_fiber=True,
     )
-    fiberflat_model.meta.order_start = order_start
-    fiberflat_model.meta.order_end = order_end
-
-    for fib in range(1, 4):
-        setattr(science_model, f"SPEC_UNCAL_FIB{fib}", np.ones((n_orders, n_pix)))
-        setattr(science_model, f"SPEC_UNCAL_ERR_FIB{fib}", np.ones((n_orders, n_pix)) / 100)
-        setattr(science_model, f"SPEC_UNCAL_VAR_POISSON_FIB{fib}", np.zeros((n_orders, n_pix)))
-        setattr(science_model, f"SPEC_UNCAL_VAR_RNOISE_FIB{fib}", np.zeros((n_orders, n_pix)))
-        setattr(science_model, f"SPEC_UNCAL_DQ_FIB{fib}", np.zeros((n_orders, n_pix), dtype=np.uint32))
-        setattr(fiberflat_model, f"SPEC_FIB{fib}", np.ones((n_orders, n_pix)))
-        setattr(fiberflat_model, f"SPEC_ERR_FIB{fib}", np.ones((n_orders, n_pix)) / 100)
-        setattr(fiberflat_model, f"SPEC_DQ_FIB{fib}", np.zeros((n_orders, n_pix), dtype=np.uint32))
-
-    # Synthetic WAVE grids (avoid SimulateRateMap HDF load).
-    for fiber in range(1, 4):
-        wv = np.empty((n_orders, n_pix), dtype=np.float32)
-        for i, order in enumerate(range(order_start, order_end + 1)):
-            lam_c = 147.0 / float(order)
-            wv[i] = np.linspace(lam_c * 0.99, lam_c * 1.01, n_pix, dtype=np.float32)
-        setattr(science_model, f"WAVE_FIB{fiber}", wv)
-        setattr(fiberflat_model, f"WAVE_FIB{fiber}", wv)
-
-    science_model.meta.object_fiber1 = "SCIENCE"
-    science_model.meta.object_fiber2 = "SPECKLE"
-    science_model.meta.object_fiber3 = "SKY"
-    science_model.meta.distance_fiber1 = 0.0
-    science_model.meta.distance_fiber2 = 0.7
-    science_model.meta.distance_fiber3 = 2.07
 
     sky_subtracted = SkySubtractionPrimitive.call(
-        science_model,
-        fiberflat=fiberflat_model,
+        model_sky,
+        fiberflat=cals['fiberflat'],
         show_preview=False,
         save_preview=False,
     )
 
-    step_time = time.time()
-    print(f"Sky subtraction, elapsed: {step_time - start_time:.2f}s")
-    assert getattr(sky_subtracted, "SPEC_FIB1").all() == 0.0
+    # The pixels of fiber 1 outside the wavelengths of fiber 2 are flagged DO_NOT_USE.
+    wave1 = model_sky.wave_fib1
+    wave2 = model_sky.wave_fib2
+    outside = (wave1 < wave2.min(axis=1, keepdims=True)) | (wave1 > wave2.max(axis=1, keepdims=True))
+    flagged = (sky_subtracted.spec_dq_fib1 & DQ_FLAGS['DO_NOT_USE']).astype(bool)
+    np.testing.assert_array_equal(flagged, outside)
+
+    # Everywhere else the sky-subtracted fiber 1 is the flat spectrum alone, to within 1% of the
+    # brightest sky pixel.
+    sky_max = np.nanmax(model_sky.spec_uncal_fib2)
+    spec = sky_subtracted.spec_fib1[~outside].astype(np.float64)
+    flat = model_flat.spec_uncal_fib1[~outside].astype(np.float64)
+    np.testing.assert_allclose(spec, flat, rtol=0, atol=0.01 * sky_max)

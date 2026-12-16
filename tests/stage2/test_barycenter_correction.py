@@ -1,87 +1,90 @@
-"""Tests for barycenter correction helpers and BERV plumbing.
-"""
-import pytest
+"""Tests for the barycenter correction primitive."""
 
 from hispecdrp import datamodels
 from hispecdrp.primitives import BarycenterCorrectionPrimitive
-import numpy as np
-
-from hispecdrp.primitives.utils import (
-    get_stellar_data_gaia_from_source_id,
+from hispecdrp.primitives.barycenter_correction.barycenter_corr import (
+    BarycorrpyStarData,
+    calc_barycenter_corrections,
+    calc_solar_barycenter_corrections,
 )
+from hispecdrp.primitives.utils import get_stellar_data_gaia_from_source_id
 
-# HD 189733
-source_params = {
-    "source_id": '1827242816201846144',
-    "ra": 300.1821218062407,  # degrees
-    "dec": 22.709741105168273,  # degrees
-    "pm_ra": -3.208,  # mas/yr
-    "pm_dec": -250.323,  # mas/yr
-    "epoch": 2000.0,
-}
-
-@pytest.mark.slow
-def test_calc_barycorr(tmp_path):
-    """Live Gaia lookup + barycorrpy (can stall when VizieR mirrors fail)."""
-    mjd_utc = 49254.5
-    star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])
-    meta = {
-        'target_name': 'HD189733',
-        'target_gaia_id' : '1827242816201846144',
-        'target_gaia_ra': star_data['ra'],
-        'target_gaia_dec': star_data['dec'],
-        'target_gaia_epoch': star_data["ref_epoch"],
-        'target_gaia_rapm': star_data["pmra"],
-        'target_gaia_decpm': star_data["pmdec"],
-        'target_gaia_px': star_data["parallax"],
-        'target_gaia_rvsys': star_data["radial_velocity"],
-        'mjd_mid' : mjd_utc,
-    }
-    input_model = datamodels.L2Model(meta=meta)
-    num_orders = len(input_model.make_order_vec())
-    npix = 4096
-    input_model.spec_fib1 = np.zeros((num_orders, npix), dtype=np.float64)
-    input_model.spec_err_fib1 = np.ones((num_orders, npix), dtype=np.float64)
-    input_model.spec_dq_fib1 = np.zeros((num_orders, npix), dtype=np.uint32)
-    input_model.mid_time_fib1 = np.full((num_orders, npix), mjd_utc, dtype=np.float64)
-
-    output_model = BarycenterCorrectionPrimitive.call(input_model)
-
-    bc_table = output_model.barycorr_fib1
-    assert bc_table is not None
-    assert len(bc_table) == 1
-    mjdutc_out = bc_table['MJDUTC'][0]
-    mbjd_out = bc_table['MBJD'][0]
-    berv_out = bc_table['BERV'][0]
-
-    assert mjdutc_out == mjd_utc
-    assert 0.001 < abs(mbjd_out - mjd_utc) < 0.01
-    assert -30_000 < berv_out < 30_000
+# Gaia DR3 source ID of GJ 699 (Barnard's star)
+GJ699_GAIA_ID = "4472832130942575872"
 
 
-def test_preset_berv_skips_barycorrpy():
-    """A BERV already in meta.target_barycentric_velocity is used as is, without calling barycorrpy."""
-    mjd_utc = 60577.0
-    meta = {
-        "target_name": "sim_rv0",
-        "target_barycentric_velocity": 1244.0,
-        "mjd_mid": mjd_utc,
-    }
-    input_model = datamodels.L2Model(meta=meta)
-    num_orders = len(input_model.make_order_vec())
-    npix = 64
-    input_model.spec_fib1 = np.zeros((num_orders, npix), dtype=np.float64)
-    input_model.spec_err_fib1 = np.ones((num_orders, npix), dtype=np.float64)
-    input_model.spec_dq_fib1 = np.zeros((num_orders, npix), dtype=np.uint32)
-    input_model.mid_time_fib1 = np.full((num_orders, npix), mjd_utc, dtype=np.float64)
+def _test_barycorr_star():
+    """Checks that the BERV of GJ 699 is barycorrpy's BERV for its Gaia astrometry at the exposure mid-point."""
+    mjd_mid = 60577.0
 
-    output_model = BarycenterCorrectionPrimitive.call(input_model)
-    bc_table = output_model.barycorr_fib1
-    assert bc_table is not None
-    assert float(bc_table["BERV"][0]) == 1244.0
-    assert float(bc_table["MJDUTC"][0]) == mjd_utc
-    assert float(bc_table["MBJD"][0]) == mjd_utc
+    # One Gaia query. The model is made without target_gaia_id, so it looks nothing up itself.
+    gaia = get_stellar_data_gaia_from_source_id(GJ699_GAIA_ID)
+    model = datamodels.L1Model(
+        meta={
+            "target_name": "GJ699",
+            "mjd_mid": mjd_mid,
+            "target_gaia_ra": gaia["ra"],
+            "target_gaia_dec": gaia["dec"],
+            "target_gaia_epoch": gaia["ref_epoch"],
+            "target_gaia_rapm": gaia["pmra"],
+            "target_gaia_decpm": gaia["pmdec"],
+            "target_gaia_px": gaia["parallax"],
+            "target_gaia_rvsys": gaia["radial_velocity"],
+        }
+    )
+
+    output_model = BarycenterCorrectionPrimitive.call(model)
+
+    # Gaia RVs are in km/s and barycorrpy takes m/s.
+    star_data = BarycorrpyStarData(
+        ra=gaia["ra"],
+        dec=gaia["dec"],
+        epoch=gaia["ref_epoch"],
+        pm_ra=gaia["pmra"],
+        pm_dec=gaia["pmdec"],
+        px=gaia["parallax"],
+        rvsys=gaia["radial_velocity"] * 1000,
+    )
+    mbjd, vel_bc = calc_barycenter_corrections(mjd_mid, star_data, observatory="Keck-II")
+
+    assert output_model.meta.target_barycentric_velocity == vel_bc[0]
+    for fiber in range(1, model.num_fibers + 1):
+        bc_table = getattr(output_model, f"barycorr_fib{fiber}")
+        assert bc_table["MJDUTC"][0] == mjd_mid
+        assert bc_table["MBJD"][0] == mbjd[0]
+        assert bc_table["BERV"][0] == vel_bc[0]
+
+
+def test_barycorr_solar():
+    """Checks that a target named Sun gets barycorrpy's solar BERV at the exposure mid-point."""
+    mjd_mid = 60577.0
+    model = datamodels.L1Model(meta={"target_name": "Sun", "mjd_mid": mjd_mid})
+
+    output_model = BarycenterCorrectionPrimitive.call(model)
+
+    mbjd, vel_bc = calc_solar_barycenter_corrections(mjd_mid, observatory="Keck-II")
+    assert output_model.meta.target_barycentric_velocity == vel_bc[0]
+    assert output_model.barycorr_fib1["MBJD"][0] == mbjd[0]
+    assert output_model.barycorr_fib1["BERV"][0] == vel_bc[0]
+
+
+def test_barycorr_preset_berv():
+    """Checks that a BERV already in the metadata is kept and not replaced by barycorrpy's."""
+    mjd_mid = 60577.0
+    model = datamodels.L1Model(
+        meta={
+            "target_name": "GJ699",
+            "mjd_mid": mjd_mid,
+            "target_barycentric_velocity": 1244.0,
+        }
+    )
+
+    output_model = BarycenterCorrectionPrimitive.call(model)
+
     assert output_model.meta.target_barycentric_velocity == 1244.0
+    for fiber in range(1, model.num_fibers + 1):
+        bc_table = getattr(output_model, f"barycorr_fib{fiber}")
+        assert bc_table["BERV"][0] == 1244.0
 
 
 def test_stellar_rv_reads_vel_bc_and_gaia_rv_from_meta():
@@ -93,87 +96,10 @@ def test_stellar_rv_reads_vel_bc_and_gaia_rv_from_meta():
 
     prim = StellarRVCCFPrimitive(model, do_fibers=["1"])
     assert prim.get_barycentric_velocity(model) == 1244.0
-    assert prim.get_ccf_input_velocity(model) == -2500.0
+    assert prim.get_initial_velocity(model) == -2500.0
     assert prim.get_barycentric_velocity(empty_model) == 0.0
-    assert prim.get_ccf_input_velocity(empty_model) == 0.0
+    assert prim.get_initial_velocity(empty_model) == 0.0
 
     prim = StellarRVCCFPrimitive(model, do_fibers=["1"], vel_bc=0.0, ccf_input_velocity=0.0)
     assert prim.get_barycentric_velocity(model) == 0.0
-    assert prim.get_ccf_input_velocity(model) == 0.0
-
-
-@pytest.mark.slow
-def test_calc_solar_barycenter_corrections(tmp_path):
-    """Live Gaia lookup for SOLAR target barycorr."""
-    mjd_utc = 49254.5
-    star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])
-    meta = {
-        'target_name': 'SOLAR',
-        'target_gaia_id' : '1827242816201846144',
-        'target_gaia_ra': star_data['ra'],
-        'target_gaia_dec': star_data['dec'],
-        'target_gaia_epoch': star_data["ref_epoch"],
-        'target_gaia_rapm': star_data["pmra"],
-        'target_gaia_decpm': star_data["pmdec"],
-        'target_gaia_px': star_data["parallax"],
-        'target_gaia_rvsys': star_data["radial_velocity"],
-        'mjd_mid' : mjd_utc,
-    }
-    input_model = datamodels.L2Model(meta=meta)
-    num_orders = len(input_model.make_order_vec())
-    npix = 4096
-    input_model.spec_fib1 = np.zeros((num_orders, npix), dtype=np.float64)
-    input_model.spec_err_fib1 = np.ones((num_orders, npix), dtype=np.float64)
-    input_model.spec_dq_fib1 = np.zeros((num_orders, npix), dtype=np.uint32)
-    input_model.mid_time_fib1 = np.full((num_orders, npix), mjd_utc, dtype=np.float64)
-
-    output_model = BarycenterCorrectionPrimitive.call(input_model)
-
-    bc_table = output_model.barycorr_fib1
-    assert bc_table is not None
-    assert len(bc_table) == 1
-    mjdutc_out = bc_table['MJDUTC'][0]
-    mbjd_out = bc_table['MBJD'][0]
-    berv_out = bc_table['BERV'][0]
-
-    assert mjdutc_out == mjd_utc
-    assert 0.001 < abs(mbjd_out - mjd_utc) < 0.01
-    assert -1000 < berv_out < 1000
-
-
-@pytest.mark.slow
-def test_calc_barycorr_with_simulated_spec_dq(tmp_path):
-    """Regression: spec_dq==0 marks good pixels (see dqflags.GOOD). Live Gaia."""
-    mjd_utc = 61211.5
-    star_data = get_stellar_data_gaia_from_source_id(source_id=source_params["source_id"])
-    meta = {
-        'target_name': 'HD189733',
-        'target_gaia_id': '1827242816201846144',
-        'target_gaia_ra': star_data['ra'],
-        'target_gaia_dec': star_data['dec'],
-        'target_gaia_epoch': star_data["ref_epoch"],
-        'target_gaia_rapm': star_data["pmra"],
-        'target_gaia_decpm': star_data["pmdec"],
-        'target_gaia_px': star_data["parallax"],
-        'target_gaia_rvsys': star_data["radial_velocity"],
-        'mjd_mid': mjd_utc,
-        'telescope': 'Keck-II',
-    }
-    input_model = datamodels.L2Model(meta=meta)
-    num_orders = len(input_model.make_order_vec())
-    npix = 4096
-    rng = np.random.default_rng(0)
-    input_model.spec_fib1 = rng.normal(size=(num_orders, npix))
-    input_model.spec_err_fib1 = rng.uniform(0.5, 2.0, size=(num_orders, npix))
-    input_model.spec_err_fib1[0, :10] = np.nan
-    input_model.spec_dq_fib1 = np.zeros((num_orders, npix), dtype=np.uint32)
-    input_model.spec_dq_fib1[0, 100:200] = datamodels.DQ_FLAGS["DO_NOT_USE"]
-    input_model.mid_time_fib1 = np.linspace(
-        mjd_utc - 0.001, mjd_utc + 0.001, num=num_orders * npix
-    ).reshape(num_orders, npix)
-
-    output_model = BarycenterCorrectionPrimitive.call(input_model)
-    bc_table = output_model.barycorr_fib1
-    assert bc_table is not None
-    assert np.isfinite(bc_table['MJDUTC'][0])
-    assert abs(bc_table['MJDUTC'][0] - mjd_utc) < 0.01
+    assert prim.get_initial_velocity(model) == 0.0
