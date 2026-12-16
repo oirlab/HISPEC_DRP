@@ -21,7 +21,6 @@ from hispecdrp.calibrations.hispec_store import HISPECCalibrationStore
 
 from .utils import (
     open as datamodel_open,
-    get_instrument_config,
     append_ancestors as _append_ancestors,
     append_receipts as _append_receipts,
     append_calibrations as _append_calibrations,
@@ -32,6 +31,7 @@ from .meta_data import MetaModel, merge_meta, get_meta_schema
 from ..utils import convert_endianness
 from ..utils.cache import get_calibration_cache_dir
 from .extensions import RECEIPT, CALIBRATIONS, DATA_ANCESTORS
+
 from .utils import _set_datetime_meta, _set_koa_meta, _set_target_meta
 
 from koa_middleware import CalibrationStore
@@ -233,16 +233,6 @@ class DataModel:
         instance (and so any live ``self.config``/``self.default_detector_size``,
         which a multi-detector model could have overridden) exists.
 
-        Deliberately does *not* go through :func:`.utils.get_instrument_config`
-        (which reads ``INSTRUMENT_CONFIGS``, a dict this very package's
-        ``__init__.py`` only builds *after* importing every model class --
-        every ``__init_subclass__`` call happens before it exists). Instead
-        imports ``<instrument>_config`` directly by name, matching this
-        package's own ``hispec_config.py``/``parvi_config.py`` convention --
-        that submodule only needs ``base_model``/``meta_data``, already
-        loaded by the time any model class is being defined, regardless of
-        how far this package's own ``__init__.py`` has otherwise gotten.
-
         Never raises; ``None`` (axes stay symbolic, e.g. ``Ny``/``Nx``) if
         the default instrument's config can't be resolved this way or has
         no ``DETECTOR_SIZE``.
@@ -389,11 +379,8 @@ class DataModel:
         if config is not None:
             self.config = config
         else:
-            self.config = self._get_instrument_config(
-                meta=meta,
-                filepath=filepath,
-                instrument_name=instrument_name,
-            )
+            from hispec_config import HISPECConfig
+            self.config = HISPECConfig
 
         # Explicit shape override (see `shape` property); only used as a fallback
         # when the primary extension has no real array to derive a shape from.
@@ -482,37 +469,10 @@ class DataModel:
         cls,
         meta : MetaModel | None,
         filepath : str | None,
-        instrument_name : str | None = None,
+        instrument_name : str = 'HISPEC',
     ):
-        
-        # Instrument name from filepath
-        if instrument_name is not None:
-            config = get_instrument_config(instrument_name=instrument_name)
-            return config
-        
-        # Instrument name from provided metadata
-        if isinstance(meta, (MetaModel, dict)):
-            instrument_name = meta.get('instrument_name')
-            if instrument_name is not None:
-                config = get_instrument_config(instrument_name=instrument_name)
-                return config
-        
-        # Instrument name from FITS header
-        if instrument_name is None and isinstance(filepath, str):
-            config = get_instrument_config(filepath)
-
-        # Instrument name from environment variable
-        if instrument_name is None:
-            instrument_name = os.getenv('HISPECDRP_INSTRUMENT_NAME')
-        
-        # Log error
-        if instrument_name is None:
-            instrument_name = cls._DEFAULT_INSTRUMENT
-
-        # Get config for this instrument
-        config = get_instrument_config(instrument_name=instrument_name)
-
-        return config
+        from .hispec_config import HISPECConfig
+        return HISPECConfig
     
     def read_data(
         self,

@@ -8,8 +8,6 @@ from typing import MutableMapping, Self
 from astropy.io import fits
 import os
 
-from .utils import get_instrument_config
-
 import logging
 logger = logging.getLogger(__name__)
 
@@ -408,8 +406,8 @@ def get_meta_schema(
 
     # Determine instrument config
     if config is None:
-        assert instrument_name is not None, "Either instrument_name or config must be provided."
-        config = get_instrument_config(instrument_name)
+        from .hispec_config import HISPECConfig
+        config = HISPECConfig
 
     # Load metadata schema for this instrument config
     meta_schema = config.get_metadata_schema()

@@ -50,16 +50,10 @@ class HISPECCalibrationStore(CalibrationStore):
 
     def __init__(
         self, *args,
-        instrument_name : str | None = None,
         connect_remote : bool | None = None,
         cache_dir : str | None = None,
         **kwargs
     ):
-        if instrument_name is None:
-            instrument_name = os.getenv(
-                'HISPECDRP_INSTRUMENT_NAME',
-                datamodels.DataModel._DEFAULT_INSTRUMENT
-            )
         if connect_remote is None:
             connect_remote = _default_connect_remote()
         if cache_dir is None:
@@ -69,7 +63,7 @@ class HISPECCalibrationStore(CalibrationStore):
             try:
                 super().__init__(
                     *args,
-                    instrument_name=instrument_name,
+                    instrument_name='HISPEC',
                     connect_remote=True,
                     cache_dir=cache_dir,
                     **kwargs
@@ -86,7 +80,7 @@ class HISPECCalibrationStore(CalibrationStore):
 
         super().__init__(
             *args,
-            instrument_name=instrument_name,
+            instrument_name='HISPEC',
             connect_remote=False,
             cache_dir=cache_dir,
             **kwargs

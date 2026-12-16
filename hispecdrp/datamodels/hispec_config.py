@@ -5,7 +5,6 @@ import astropy.units as u
 from astropy.units import Quantity
 from .base_model import DataModel
 from .meta_data import read_meta_schema
-from .utils import echelle_order_list
 import numpy as np
 
 import scipy.constants
@@ -84,7 +83,8 @@ class HISPECConfig:
 
     @classmethod
     def get_order_list(
-        cls, spectrograph: str, order_start: int | None = None, order_end: int | None = None,
+        cls,
+        spectrograph: str,
     ) -> list[int]:
         """
         Return the list of echelle order numbers for a spectrograph (single source of truth).
@@ -98,7 +98,13 @@ class HISPECConfig:
         if sp not in cls.echelle_orders:
             return []
         o = cls.echelle_orders[sp]
-        return echelle_order_list(o['order_start'], o['order_end'], order_start, order_end)
+        oi, oe = o['order_start'], o['order_end']
+        if oi > oe:
+            return np.arange(oi, oe - 1, -1, dtype=int).tolist()
+        elif oi == oe:
+            return [oi]
+        else:
+            return np.arange(oi, oe + 1, dtype=int).tolist()
 
     @classmethod
     def sync_echelle_orders_for_spectrograph(cls, model: 'DataModel', spectrograph: str) -> None:

@@ -18,8 +18,10 @@ setup_default_logging()
 
 def __getattr__(name: str):
     if name == "simulations":
-        from . import simulations as _simulations
-        return _simulations
+        # ``from . import simulations`` would look the name up on this module first and call
+        # this function again, so import the submodule by its full name.
+        import importlib
+        return importlib.import_module(f"{__name__}.simulations")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

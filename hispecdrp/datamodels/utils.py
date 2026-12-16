@@ -19,32 +19,6 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def echelle_order_list(
-    first : int,
-    last : int,
-    order_start : int | None = None,
-    order_end : int | None = None,
-) -> list[int]:
-    """
-    Echelle order numbers from first to last (inclusive, decreasing if last < first), optionally
-    cut to the part from order_start to order_end.
-
-    order_start and order_end default to first and last. They must be orders in the list, with
-    order_start not after order_end in its direction; otherwise a ValueError is raised.
-    """
-    step = 1 if last >= first else -1
-    orders = list(range(first, last + step, step))
-    order_start = first if order_start is None else int(order_start)
-    order_end = last if order_end is None else int(order_end)
-    for name, o in (('order_start', order_start), ('order_end', order_end)):
-        if o not in orders:
-            raise ValueError(f"{name}={o} is not an order in {first}..{last}")
-    i0, i1 = orders.index(order_start), orders.index(order_end)
-    if i0 > i1:
-        raise ValueError(f"order_start={order_start} comes after order_end={order_end} in {first}..{last}")
-    return orders[i0:i1 + 1]
-
-
 def open(
     init,
     copy : bool = False,
@@ -87,18 +61,21 @@ def open(
         with fits.open(init, memmap=True) as hdulist:
             model_class = get_model_type(hdulist)
             if config is None:
-                config = get_instrument_config(hdulist)
+                from .hispec_config import HISPECConfig
+                config = HISPECConfig
         model = model_class(filepath=init, config=config, **kwargs)
     elif isinstance(init, fits.HDUList):
         model_class = get_model_type(init)
         if config is None:
-            config = get_instrument_config(init)
+            from .hispec_config import HISPECConfig
+            config = HISPECConfig
         model = model_class(filepath=init, config=config, **kwargs)
     else:
         raise TypeError(f"init must be a file path string or a FITS HDUList, got {type(init).__name__}")
 
     # Return the model
     return model
+
 
 def get_model_type(input: str | fits.HDUList):
     """
@@ -148,77 +125,6 @@ def get_model_type(input: str | fits.HDUList):
         raise ValueError(f"Model type '{model_name}' not found in MODEL_REGISTER.")
 
     return model_class
-
-def get_instrument_config(
-    input : str | fits.HDUList | None = None,
-    instrument_name : str | None = None
-) -> type:
-    """
-    Get the instrument configuration class from either a FITS filename or an HDUList.
-    
-    Parameters
-    ----------
-    input : str or fits.HDUList, optional
-        Either a FITS filename path or an already-opened HDUList object.
-        The INSTRUME keyword will be read from the primary header.
-    instrument_name : str, optional
-        The instrument name. If provided, this will be used instead of reading the instrument name from the FITS header.
-    
-    Returns
-    -------
-    config_class : type
-        The instrument config class if found.
-    
-    Raises
-    ------
-    TypeError
-        If input is neither a string nor an HDUList.
-    ValueError
-        If no INSTRUME keyword is found in the header, or if the instrument
-        config is not found in INSTRUMENT_CONFIGS.
-    """
-    from . import INSTRUMENT_CONFIGS
-
-    if instrument_name is None:
-        assert input is not None, "Either input or instrument_name must be provided."
-        instrument_name = get_instrument_name(input)
-    
-    if instrument_name is not None:
-        config_class = INSTRUMENT_CONFIGS.get(instrument_name.lower(), None)
-    else:
-        config_class = None
-    
-    return config_class
-
-
-def set_instrument(instrument_name : str) -> type:
-    """
-    Set the process-wide default instrument.
-
-    Sets the ``HISPECDRP_INSTRUMENT_NAME`` environment variable, so that any
-    newly constructed model with no more specific instrument source
-    (``instrument_name=``, ``meta``, or ``filepath``) resolves ``self.config``
-    to this instrument's config class -- see ``DataModel._get_instrument_config``.
-    Also sets ``DataModel._config`` (the ``config`` classproperty's backing
-    attribute), so that ``SomeModel.config`` / ``cls.config`` -- accessible with
-    no instance at all, e.g. from a classmethod -- resolves to it too.
-
-    Parameters
-    ----------
-    instrument_name : str
-        The instrument name (e.g. ``'HISPEC'``, ``'PARVI'``).
-
-    Returns
-    -------
-    config_class : type
-        The instrument config class that was set.
-    """
-    from .base_model import DataModel
-
-    config_class = get_instrument_config(instrument_name=instrument_name)
-    os.environ['HISPECDRP_INSTRUMENT_NAME'] = instrument_name
-    DataModel._config = config_class
-    return config_class
 
 
 def get_instrument_name(input : str | fits.HDUList):
@@ -276,6 +182,7 @@ def get_instrument_name(input : str | fits.HDUList):
     
     # return instrument_name
 
+
 def group_by_illuminated_fiber(input: list[str | 'DataModel']) -> dict[str, object]:
     """
     Associate input models by fiber.
@@ -304,6 +211,7 @@ def group_by_illuminated_fiber(input: list[str | 'DataModel']) -> dict[str, obje
             fiber_map[key] = input[i]
 
     return fiber_map
+
 
 def group_by_fiber_combination(input: list[str | 'DataModel']) -> dict[tuple, list]:
     """
@@ -349,6 +257,7 @@ def group_by_fiber_combination(input: list[str | 'DataModel']) -> dict[tuple, li
 
     return inputs_grouped
 
+
 def _set_datetime_meta(model : 'DataModel'):
     if model.meta.datetime_obs is None and model.meta.mjd_start is None:
         logger.warning("No time info is present, adopting current time for datetime_obs and mjd_start.")
@@ -366,6 +275,7 @@ def _set_datetime_meta(model : 'DataModel'):
     if model.meta.koa_utc_obs is None:
         model.meta.koa_utc_obs = dt.strftime("%H:%M:%S.%f").rstrip("0").rstrip(".")
 
+
 def _set_koa_meta(model: 'DataModel') -> 'DataModel':
     model.meta.koa_id = model.meta.filename
     if model.meta.koa_id is not None:
@@ -377,6 +287,7 @@ def _set_koa_meta(model: 'DataModel') -> 'DataModel':
     else:
         model.meta.koa_filepath = None
     return model
+
 
 def _set_target_meta(model: 'DataModel', gaia_id : int | str | None = None) -> 'DataModel':
 
@@ -432,6 +343,7 @@ def _set_target_meta(model: 'DataModel', gaia_id : int | str | None = None) -> '
 
     return model
 
+
 def get_instrument_alias(instrument_name : str, spectrograph : str | None = None) -> str:
     """
     Get the instrument alias for a given instrument name.
@@ -446,8 +358,10 @@ def get_instrument_alias(instrument_name : str, spectrograph : str | None = None
     instrument_alias : str
         The instrument alias.
     """
-    config = get_instrument_config(instrument_name=instrument_name)
+    from .hispec_config import HISPECConfig
+    config = HISPECConfig
     return config.get_instrument_alias(spectrograph=spectrograph)
+
 
 def _as_model_list(other: DataModel | list[DataModel] | dict[DataModel]) -> list[DataModel]:
     from .base_model import DataModel
@@ -458,6 +372,7 @@ def _as_model_list(other: DataModel | list[DataModel] | dict[DataModel]) -> list
     elif isinstance(other, list):
         return other
     raise ValueError(f"Expected DataModel, list, or dict — got {type(other).__name__}")
+
 
 def migrate_receipt_table(table: Table | None) -> Table | None:
     """
@@ -478,6 +393,7 @@ def migrate_receipt_table(table: Table | None) -> Table | None:
         out.add_column(Column(name=name, data=np.full(len(out), '', dtype=dtype)))
     return out
 
+
 def append_receipts(target: DataModel, other: DataModel | list[DataModel] | dict[DataModel]) -> None:
     target.receipt = migrate_receipt_table(target.receipt)
     for model in _as_model_list(other):
@@ -485,10 +401,12 @@ def append_receipts(target: DataModel, other: DataModel | list[DataModel] | dict
         for row in src:
             target.receipt.add_row(row)
 
+
 def append_calibrations(target: DataModel, other: DataModel | list[DataModel] | dict[DataModel]) -> None:
     for model in _as_model_list(other):
         for row in model.calibrations:
             target.calibrations.add_row(row)
+
 
 def append_ancestors(target: DataModel, other: DataModel | list[DataModel] | dict[DataModel]) -> None:
     for model in _as_model_list(other):
@@ -500,6 +418,7 @@ def append_ancestors(target: DataModel, other: DataModel | list[DataModel] | dic
             row_dict = {c: row[c] for c in model.data_ancestors.colnames}
             target.data_ancestors.add_row(row_dict)
 
+
 def get_first_model(dataset : Any, **kwargs) -> DataModel:
     from .base_model import DataModel
     if isinstance(dataset, (str, DataModel)):
@@ -510,6 +429,7 @@ def get_first_model(dataset : Any, **kwargs) -> DataModel:
         return open(list(dataset.values())[0], **kwargs)
     else:
         raise TypeError(f"Unsupported dataset type: {type(dataset)}")
+
 
 def meta_to_csv(output_path : str):
     from .level0 import L0Model

@@ -189,11 +189,8 @@ def get_master_calibrations(
 
     # Store expects a DataModel-like input (with .meta) for select_and_get_calibration
     if not isinstance(meta, datamodels.DataModel):
-        raw_name = instrument_name or os.getenv("HISPECDRP_INSTRUMENT_NAME", "HISPEC")
-        instrument_name_meta = raw_name.upper() if isinstance(raw_name, str) else "HISPEC"
         input_model = datamodels.L0Model(
-            meta={**meta, "instrument_name": instrument_name_meta},
-            meta_only=True,
+            meta=meta,
         )
         input_for_store = input_model
     else:
@@ -210,7 +207,6 @@ def get_master_calibrations(
     ]
 
     with HISPECCalibrationStore(
-        instrument_name=instrument_name,
         connect_remote=connect_remote,
         sync_on_init=False,
     ) as store:
@@ -241,7 +237,6 @@ def get_master_calibrations(
 
 
 def run(
-    instrument_name: str | None = None,
     connect_remote: bool = True,
     sync_only: bool = False,
     download_missing: bool = True,
@@ -260,9 +255,6 @@ def run(
 
     Parameters
     ----------
-    instrument_name : str or None, optional
-        Instrument name (e.g. 'hispec'). If None, uses HISPECDRP_INSTRUMENT_NAME
-        or the package default.
     connect_remote : bool, optional
         Whether to connect to the remote KOA. If True, sync from remote is attempted
         when remote_db is available. Default is True.
@@ -406,11 +398,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Sync HISPEC calibration DB from KOA and download missing calibration files.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
-    parser.add_argument(
-        "--instrument-name",
-        default=None,
-        help="Instrument name (e.g. hispec). Default: HISPECDRP_INSTRUMENT_NAME or package default.",
     )
     parser.add_argument(
         "--no-remote",

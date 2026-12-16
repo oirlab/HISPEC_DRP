@@ -42,13 +42,8 @@ from .hclfitparams import *
 from .gascellwavesol import *
 from .hclwavesol import *
 
-# Instrument config
-from .parvi_config import *
+# HISPEC instrument config
 from .hispec_config import *
-INSTRUMENT_CONFIGS = {
-    'hispec' : HISPECConfig,
-    'parvi'  : PARVIConfig
-}
 
 # Registry of models
 _local_dict = locals()
