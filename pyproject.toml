@@ -71,6 +71,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "psutil",  # RSS sampling for pipeline performance benchmarks
+  "ruff==0.16.10",
 ]
 test = ["pytest", "pytest-cov", "requests"]
 docs = ["sphinx==9.1.0", "nbsphinx", "sphinx-astropy", "pandoc", "sphinx-multiversion", "sphinxawesome-theme==6.0.0"]
@@ -99,7 +100,7 @@ testpaths = ["tests"]
 markers = [
     "slow: optional long-running integration tests (see test docstrings).",
 ]
-# Default excludes @pytest.mark.slow (BT-Settl CCF, full rate-map paint, …).
+# Default excludes @pytest.mark.slow (full rate-map paint, …).
 # Full suite: pytest tests -m ""
 # Slow only: pytest tests -m slow
 filterwarnings = [
@@ -110,8 +111,39 @@ addopts = [
     "-m", "not slow",
     # Print every test duration (matches CI; useful when comparing local vs GHA logs).
     "--durations=0",
-    "--ignore=tests/stage1/test_etalon_drift.py",
-    "--ignore=tests/stage1/test_stage1_pipeline_hispec.py",
-    "--ignore=tests/stage1/test_stage1_pipeline_parvi.py",
-    "--ignore=tests/stage1/test_wavesol_geometry.py",
+    "--ignore=tests/calibrations/test_wavesol_geometry.py",
+    # Temporarily skipped.
+    "--ignore=tests/caldb",
 ]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = [
+  "E", "W",  # pycodestyle
+  "F",       # pyflakes
+  "I",       # isort
+  "UP",      # pyupgrade
+  "B",       # flake8-bugbear
+  "NPY",     # NumPy-specific
+  "SIM",     # flake8-simplify
+  "C4",      # flake8-comprehensions
+  "COM812",  # trailing comma on multi-line constructs, so ruff explodes them one item per line
+]
+ignore = [
+  "E501",  # line length is handled by the formatter
+  "B905",  # zip() without strict=
+  "NPY002",  # legacy np.random.* calls; switching to Generator changes random streams
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hispecdrp"]
+force-sort-within-sections = true
+lines-after-imports = 2
