@@ -13,14 +13,6 @@ logger = logging.getLogger(__name__)
 
 SIGMA_TO_FWHM = 2 * np.sqrt(2 * np.log(2))
 
-LINE_DQ_FLAGS = {
-    'GOOD': np.uint8(0),
-    'DO_NOT_USE': np.uint8(2**0),
-    'FIT_FAILURE': np.uint8(2**1),
-    'POOR_FIT': np.uint8(2**2),
-    'LOW_SNR': np.uint8(2**3),
-}
-
 def fit_lines_gauss(
     x : np.ndarray,
     y : np.ndarray, y_err : np.ndarray, dq : np.ndarray,
@@ -195,8 +187,8 @@ def fit_line_gauss(
         Whether to fit an absorption line (True) or emission line (False).
     noiseless : bool | None
         Whether the data are noiseless (infinite SNR), usually ``meta.noiseless`` of the
-        spectrum's model. A noiseless line is fit with equal weights and all its errors
-        are zero. If None, it is noiseless when every usable error is zero.
+        spectrum's model. A noiseless line is fit with equal weights, all its errors are
+        zero and its redchi2 is NaN. If None, it is noiseless when every usable error is zero.
 
     Returns
     -------
@@ -216,21 +208,11 @@ def fit_line_gauss(
     usable = np.isfinite(y)
     if y_err is not None:
         y_err = np.asarray(y_err, dtype=float)
-        # A noiseless line is weighted equally, with an error of 1e-3 of the peak (SNR 1000),
-        # and gets zero errors below.
+        # A noiseless line is fit unweighted, and gets zero errors and a NaN redchi2 below.
         valid = usable if dq is None else usable & (np.asarray(dq) == 0)
         if np.any(valid):
-            y_err, noiseless = get_noiseless_errors(
-                y_err, 1e-3 * np.max(np.abs(y[valid])), valid=valid, noiseless=noiseless
-            )
-        # Nan or negative errors carry no information. If any are present, ignore all
-        # errors and fit unweighted.
-        bad_err = ~np.isfinite(y_err) | (y_err <= 0)
-        if np.any(bad_err):
-            logger.warning(
-                f"{np.count_nonzero(bad_err)} of {bad_err.size} errors are zero or nan; "
-                "ignoring all errors and fitting unweighted."
-            )
+            _, noiseless = get_noiseless_errors(y_err, 1.0, valid=valid, noiseless=noiseless)
+        if noiseless:
             y_err = None
     noiseless = bool(noiseless)
     if dq is None:
@@ -238,6 +220,10 @@ def fit_line_gauss(
     else:
         dq = np.asarray(dq).copy()
         dq[~usable] = np.maximum(dq[~usable], 1)
+    # In noisy data, a pixel with zero error can't be weighted, so it is left out of the fit
+    if y_err is not None:
+        zero_err = y_err == 0
+        dq[zero_err] = np.maximum(dq[zero_err], 1)
     good = np.where(dq == 0)[0]
 
     def _output_badfit():
@@ -371,10 +357,11 @@ def fit_line_gauss(
     if np.any(ok):
         errors[ok] = np.sqrt(var[ok])
 
-    # Noiseless data have zero errors
+    # Noiseless data have zero errors and no reduced chi2
     if noiseless:
         errors[np.isfinite(errors)] = 0.0
         cov = np.zeros_like(cov)
+        redchi2 = np.nan
 
     # Scale amplitude and background back to original units. Emission subtracted
     # a floor then divided by norm; absorption only divided by norm. Restore the

@@ -1,7 +1,8 @@
 from ..base_primitive import BasePrimitive
 from ... import datamodels
 
-from .fit_lines import (fit_lines_gauss, LINE_DQ_FLAGS, flag_low_amplitude_lines,
+from ...datamodels.dqflags import LINE_DQ_FLAGS
+from .fit_lines import (fit_lines_gauss, flag_low_amplitude_lines,
                         flag_fwhm_outliers, flag_redchi2_outliers)
 from ..utils.spectral_utils import delta_pix_to_delta_wave
 from ...utils.resources import get_resource_path
@@ -322,18 +323,15 @@ class FitHCLLinesPrimitive(BasePrimitive):
 
         base_path        = output_model._generate_output_path(output_dir=self.output_dir, suffix=self.suffix)
         output_path_html = base_path.replace('.fits', '_preview.html')
-        output_path_png  = base_path.replace('.fits', '_preview.png')
 
         if self.save_preview:
             fig.write_html(output_path_html, include_plotlyjs='cdn')
-            fig.write_image(output_path_png, scale=2)
 
         if self.show_preview:
             fig.show()
 
         self._output['preview'] = {
             'html': output_path_html,
-            'png':  output_path_png,
             'fig':  fig,
         }
 
@@ -481,7 +479,8 @@ def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
 
 def _flag_fiber_lines(table, spec, spec_dq, order_start, lamp_wvl, min_snr, shape_nsigma):
     """Flags that compare lines with each other across the whole fiber."""
-    num_cols = [c for c in table.itercols() if c.dtype.kind in 'fc']
+    # REDCHI2 is NaN for every line of a noiseless spectrum, so it doesn't mark a failed fit
+    num_cols = [c for c in table.itercols() if c.dtype.kind in 'fc' and c.name != 'REDCHI2']
     nan_mask = np.logical_or.reduce([np.isnan(np.asarray(c, dtype=float)) for c in num_cols])
     table['LINE_DQ'][nan_mask] |= LINE_DQ_FLAGS['FIT_FAILURE']
 

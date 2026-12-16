@@ -2,7 +2,7 @@
 # See HISPEC documentation
 import numpy as np
 
-__all__ = ["DQ_FLAGS"]
+__all__ = ["DQ_FLAGS", "LINE_DQ_FLAGS"]
 
 DQ_FLAGS = {
     'GOOD':             np.uint32(0),      # No bits set, all is good
@@ -42,3 +42,12 @@ DQ_FLAGS = {
     'REFERENCE_PIXEL':  np.uint32(2**31),  # Pixel is a reference pixel
 }
 """Dictionary of HISPEC data-quality bit definitions."""
+
+LINE_DQ_FLAGS = {
+    'GOOD': np.uint8(0),
+    'DO_NOT_USE': np.uint8(2**0),
+    'FIT_FAILURE': np.uint8(2**1),
+    'POOR_FIT': np.uint8(2**2),
+    'LOW_SNR': np.uint8(2**3),
+}
+"""Dictionary of the bit definitions for the LINE_DQ column of fitted line tables."""
