@@ -2,27 +2,26 @@
 """
 from hispecdrp import ProcessDarksPipeline
 from hispecdrp import datamodels
-from tests.utils import make_ramp_model
+from hispecdrp.simulations.simulate_ramp import make_ramp_from_rate_map
 from hispecdrp.simulations.simulate_cals import make_stage0_cals
 import numpy as np
-import os
 from hispecdrp.primitives.dark_subtraction.master_dark_primitive import MakeMasterDarkPrimitive
 
-def test_process_darks_pipeline(tmp_path):
+def test_process_darks_pipeline():
     np.random.seed(12345)
 
     # --- Define parameters for the simulated ramp ---
     max_cores = 1
     max_slope = 0  # e-/s
     readtime = 1.7  # seconds
-    n_reads = 30
-    n_files = 10  # number of simulated files to create
+    Nreads = 30
+    Nfiles = 10  # number of simulated files to create
     shape = (10, 10)  # size of the detector
-    read_noise = 8.5
-    gain = 3.0
-    bias = 1000.0
-    kTC_noise = 50.0
-    dark_current = 5.0
+    read_noise = 8.5  # e-
+    gain = 3.0  # e-/DN
+    bias = 1000.0  # e-
+    kTC_noise = 50.0  # e-
+    dark_current = 5.0  # e-/s
 
     # --- Non-linearity and its inverse polynomial coefficients ---
 
@@ -30,7 +29,7 @@ def test_process_darks_pipeline(tmp_path):
     ideal_ramp = np.linspace(0, 1.5*np.iinfo(np.uint16).max, 1001, endpoint=True)
 
     # Polynomial coeffs such that read_out = P(read_true)
-    nonlin_coeffs_inject = np.array([1, 0]) # c2, c1, c0
+    nonlin_coeffs_inject = np.array([1, 0]) # c1, c0
     ramp_nonlinear = np.polyval(nonlin_coeffs_inject, ideal_ramp)
 
     # Polynomial coeffs such that read_true = P(read_out)
@@ -51,23 +50,20 @@ def test_process_darks_pipeline(tmp_path):
     # --- Create a fake UTR cube ---
     electron_rate_map = np.full(shape, max_slope, dtype=np.float32)
     ramp_model_sequence = []
-    for k in range(n_files):
+    for k in range(Nfiles):
 
-        ramp_model = make_ramp_model(
-            source=electron_rate_map,
-            gain=cals['gain'].gain,
-            bias=cals['bias'].bias,
-            kTC_noise=cals['bias'].ktc,
-            nonlin_coeffs=nonlin_coeffs_inject,
-            dark=cals['dark'].rate,
-            flat=cals['detflat'].flat,
-            n_reads=n_reads,
+        ramp_model = make_ramp_from_rate_map(
+            rate=electron_rate_map,
+            n_reads=Nreads,
             readtime=readtime,
-            poisson_noise=True,
+            gain=cals['gain'].gain,
+            flat=cals['detflat'].flat,
+            bias=cals['bias'].bias,
+            ktc_noise=cals['bias'].ktc,
+            dark=cals['dark'].rate,
             read_noise=cals['rn'].rn,
-            convert_to_uint16=True,
-            clip_ramps=True,
-            max_cores=max_cores,
+            nonlin_coeffs=nonlin_coeffs_inject,
+            poisson_noise=True,
         )
 
         ramp_model.meta.filename = f"simulated_ramp_{k}.fits"
@@ -137,34 +133,28 @@ def test_process_darks_pipeline(tmp_path):
     }
 
     # Setup and call the stage 0 pipeline
-    model_result = ProcessDarksPipeline.call(ramp_model_sequence, primitives=primitives)
+    model_result = ProcessDarksPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
 
-    # Residuals (rn - true rn). Note that create_ramp double-divides
-    # DN-valued inputs by gain (matching the convention used by
-    # test_stage0_bias_calib), so the truth must be scaled by gain here too.
-    rel_residuals = np.abs(model_result['rn'].rn - cals['rn'].rn / cals['gain'].gain) / model_result['rn'].rn_err
+    # Residuals (rn - true rn), in DN
+    rel_residuals = np.abs(model_result['rn'].rn - cals['rn'].rn) / model_result['rn'].rn_err
     assert np.sum(rel_residuals > 5) == 0
     # Check 1 sigma statistics
     confidence_level = np.sum(rel_residuals < 1) / np.size(rel_residuals)
+    assert abs(confidence_level-0.683)<0.1
 
-    # TODO: Investigate why the rn scatter is no longer consistent with 1 sigma (0.1 thresh used to work).
-    assert abs(confidence_level - 0.683) < 0.2
-    #assert abs(confidence_level-0.683)<0.1
-
-    # Residuals (dark rate - true dark rate)
-    rel_residuals = np.abs(model_result['dark'].rate - cals['dark'].rate / cals['gain'].gain) / model_result['dark'].rate_err
+    # Residuals (dark rate - true dark rate), in DN/s
+    rel_residuals = np.abs(model_result['dark'].rate - cals['dark'].rate) / model_result['dark'].rate_err
     assert np.sum(rel_residuals > 5) == 0
     # Check 1 sigma statistics
     confidence_level = np.sum(rel_residuals < 1) / np.size(rel_residuals)
     assert abs(confidence_level-0.683)<0.1
 
 
-def test_make_master_dark_primitive(tmp_path):
-    tmp_path = str(tmp_path)
+def test_make_master_dark_primitive():
 
-    # --- Create random dark map ---
+    # --- Create dark map ---
     shape = (10, 10)  # size of the detector
-    gain = 1  # e-/ADU
+    gain = 1  # e-/DN
     gain_map = np.full(shape, gain, dtype=np.float32)
     dark_map = np.ones(shape, dtype=np.float32)
     err_map = np.ones(shape, dtype=np.float32)
@@ -180,7 +170,7 @@ def test_make_master_dark_primitive(tmp_path):
     dark_model4 = dark_model1.copy()
 
     dark_list = [dark_model1, dark_model2, dark_model3, dark_model4]
-    output_master_dark = MakeMasterDarkPrimitive.call(dark_list)
+    output_master_dark = MakeMasterDarkPrimitive.call(dark_list, save_result=False)
 
     assert output_master_dark.meta.master_cal
     np.testing.assert_array_equal(output_master_dark.rate, dark_map / gain_map)
