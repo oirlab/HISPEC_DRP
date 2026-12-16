@@ -32,7 +32,8 @@ class SkySubtractionPrimitive(BasePrimitive):
     suffix : str or None, optional
         Suffix to append to the output filename. Default is ``'skysub'``.
     sky_fiber : int, optional
-        Manually override the sky fiber to a specific fiber
+        Manually override the sky fiber to a specific fiber. By default, the sky fiber is the
+        fiber whose ``object_fiber`` keyword is ``'SKY'``.
     sci_fiber : int, optional
         Manually override the science fiber to a specific fiber
 
@@ -90,7 +91,7 @@ class SkySubtractionPrimitive(BasePrimitive):
 
         spec_key = 'SPEC_UNCAL_' if isinstance(input_model, datamodels.level1.L1Model) else 'SPEC_'
 
-        # get science/sky fiber numbers, sky fiber defaults to farthest fiber from tracking axis
+        # get science/sky fiber numbers, sky fiber defaults to the fiber labeled SKY
         sci_fib_num, sky_fib_num = self._resolve_fibers(input_model, self.sci_fiber, self.sky_fiber)
 
         # get sky, warn if sky fiber seems unusually close or bright
@@ -403,20 +404,16 @@ class SkySubtractionPrimitive(BasePrimitive):
                 sci_fib_num = 1
                 logger.info(f'Could not find SCIENCE keyword in fiber meta data, science fiber set to {sci_fib_num}')
 
+        # TODO: choose the sky fiber from the distance_fiber keywords when no fiber is labeled SKY.
         sky_fib_num = sky_fiber_override
         if sky_fib_num is not None:
             logger.info(f'Sky fiber manually set to fiber {sky_fib_num}')
         else:
-            sky_fib_dist = 0.
             for fiber in range(1, 4):
-                fib_dist = model.meta.get(f'distance_fiber{fiber}')
-                if fib_dist is None:
-                    logger.info(f'Could not find distance_fiber keyword in meta data for fiber {fiber}')
-                elif fib_dist > sky_fib_dist:
+                if model.meta.get(f'object_fiber{fiber}', '').upper() == 'SKY':
                     sky_fib_num = fiber
-                    sky_fib_dist = fib_dist
+                    break
             if sky_fib_num is None:
-                sky_fib_num = 3
-                logger.info(f'No distance_fiber keywords found in meta data for any fibers, sky fiber will be set to {sky_fib_num}.')
+                raise ValueError("No fiber is labeled SKY in the object_fiber keywords; set sky_fiber to choose one.")
 
         return sci_fib_num, sky_fib_num
