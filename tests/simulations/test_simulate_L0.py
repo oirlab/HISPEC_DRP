@@ -1,13 +1,12 @@
+"""Tests for ``simulate_L0``."""
+
 import numpy as np
-import pytest
 from astropy import units as u
-import matplotlib.pyplot as plt
 
 from hispecdrp import datamodels
 from hispecdrp.datamodels.hispec_config import HISPECConfig
 from hispecdrp.primitives.spectral_extraction.extract_box import extract_spectrum_box
 from hispecdrp.simulations.simulate_level0 import simulate_L0
-from hispecdrp.simulations.simulate_cals import get_sim_cal
 
 # Five BSPEC orders spread across the band (1.00 to 1.29 microns), to keep the simulations fast.
 ORDERS = [114, 122, 130, 138, 146]
@@ -31,26 +30,22 @@ def get_box_flux(rate: np.ndarray, trace_positions: np.ndarray) -> float:
     return total
 
 
-
-@pytest.mark.cal_db
-def test_simulate_L0_flatspec():
-
-    # Create "flat" template
-    template_wave = np.linspace(0.8, 1.3, 10_000)*u.micron  # microns
+def test_simulate_L0_flatspec(zemax_cals):
+    """Checks that a flat spectrum lands on the fiber 1 traces, that the throughput passes a few percent of it, and that max_snr sets the exposure time."""
+    template_wave = np.linspace(0.8, 1.3, 10_000) * u.micron
     template = np.ones_like(template_wave) * u.erg / u.s / u.cm**2 / u.AA
 
-    # Build the simulation
+    # The light is placed with the Zemax model's own wavelengths, as in the Zemax cals.
     model_L0 = simulate_L0(
         spectrograph='BSPEC',
         template=(template_wave, template),
         mag_vega=4.0,
         filter_band='J',
         orders=ORDERS,
-        #max_snr=300,
-        sky_fiber=False,
-        etalon_fiber=False,
+        wavesol=None,
+        fibers={1: 'star'},
     )
-    tracepos = get_sim_cal('tracepos', 'BSPEC')
+    tracepos = datamodels.open(zemax_cals['BSPEC']['tracepos'])
 
     # A noiseless rate map of the full detector with the star in fiber 1 only.
     assert isinstance(model_L0, datamodels.L0Model)
@@ -58,8 +53,8 @@ def test_simulate_L0_flatspec():
     assert (model_L0.meta.object_fiber1, model_L0.meta.object_fiber2, model_L0.meta.object_fiber3) == ("SCIENCE", "BLOCKED", "BLOCKED")
     assert np.all(model_L0.rate_err == 0)
 
-    # Nearly all of the flux is box-extracted along the fiber 1 traces of the cal DB (the cal has
-    # all orders; the unsimulated ones are dark).
+    # Nearly all of the flux is box-extracted along the fiber 1 traces (the cal has all orders;
+    # the unsimulated ones are dark).
     rate = model_L0.rate.astype(np.float64)
     assert get_box_flux(rate, tracepos.pos_fib1) / rate.sum() > 0.99
 
@@ -71,6 +66,7 @@ def test_simulate_L0_flatspec():
         mag_vega=4.0,
         filter_band='J',
         orders=ORDERS,
+        wavesol=None,
         throughput=False,
     )
     throughput_fraction = rate.sum() / model_no_throughput.rate.astype(np.float64).sum()
@@ -84,29 +80,19 @@ def test_simulate_L0_flatspec():
         mag_vega=5.0,
         filter_band='J',
         orders=ORDERS,
+        wavesol=None,
         max_snr=max_snr,
         seed=0,
     )
     peak_rate = rate.max() * 10**-0.4
-    np.testing.assert_allclose(
-        model_snr.meta.exposure_time,
-        max_snr**2 / peak_rate,
-        rtol=1e-4
-    )
+    np.testing.assert_allclose(model_snr.meta.exposure_time, max_snr**2 / peak_rate, rtol=1e-4)
     # The noisy total flux matches the noiseless one to ~7 sigma of its Poisson noise (1 sigma ~ 1.8e-5).
-    np.testing.assert_allclose(
-        model_snr.rate.sum(),
-        rate.sum() * 10**-0.4,
-        rtol=1.3e-4
-    )
+    np.testing.assert_allclose(model_snr.rate.sum(), rate.sum() * 10**-0.4, rtol=1.3e-4)
 
 
-@pytest.mark.cal_db
-def test_simulate_L0_star_sky_etalon():
-    """The sky goes in fibers 1 and 2 and the etalon in fiber 3, as bright as the star's brightest pixel."""
-    # The template covers all of BSPEC (to 1.33 microns), so it has no edge on the detector. Without
-    # the throughput, the flat star is then the same on its own grid and on the star + sky grid, so
-    # subtracting the star-only run leaves just the sky.
+def test_simulate_L0_star_sky_etalon(zemax_cals):
+    """Checks that the sky goes in fibers 1 and 2 and the etalon in fiber 3, as bright as the star's brightest pixel."""
+    # Each source is rendered on its own, so subtracting the star-only run leaves just the sky.
     template_wave = np.linspace(0.8, 1.5, 10_000) * u.micron
     template = np.ones_like(template_wave.value) * u.erg / u.s / u.cm**2 / u.AA
 
@@ -116,6 +102,7 @@ def test_simulate_L0_star_sky_etalon():
         mag_vega=4.0,
         filter_band='J',
         orders=ORDERS,
+        wavesol=None,
         throughput=False,
     )
     model_sky = simulate_L0(
@@ -124,8 +111,9 @@ def test_simulate_L0_star_sky_etalon():
         mag_vega=4.0,
         filter_band='J',
         orders=ORDERS,
+        wavesol=None,
         throughput=False,
-        sky_fiber=True,
+        fibers={1: ['star', 'sky'], 2: 'sky'},
     )
     model_all = simulate_L0(
         spectrograph='BSPEC',
@@ -133,9 +121,9 @@ def test_simulate_L0_star_sky_etalon():
         mag_vega=4.0,
         filter_band='J',
         orders=ORDERS,
+        wavesol=None,
         throughput=False,
-        sky_fiber=True,
-        etalon_fiber=True,
+        fibers={1: ['star', 'sky'], 2: 'sky', 3: 'etalon'},
     )
     assert model_all.meta.object_fiber1 == "SCIENCE"
     assert model_all.meta.object_fiber2 == "SKY"
@@ -144,8 +132,7 @@ def test_simulate_L0_star_sky_etalon():
     star = model_star.rate.astype(np.float64)
     sky = model_sky.rate.astype(np.float64) - star
     etalon = model_all.rate.astype(np.float64) - model_sky.rate.astype(np.float64)
-    
-    tracepos = get_sim_cal('tracepos', 'BSPEC')
+    tracepos = datamodels.open(zemax_cals['BSPEC']['tracepos'])
 
     # The etalon lies on fiber 3, and its brightest pixel equals the star's brightest pixel.
     assert get_box_flux(etalon, tracepos.pos_fib3) / etalon.sum() > 0.99
