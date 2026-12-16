@@ -149,7 +149,7 @@ class SpectralExtractionPrimitive(BasePrimitive):
         do_orders : np.ndarray,
     ):
         # All orders
-        order_vec = input_model.make_order_vec()
+        order_vec = input_model.orders
 
         for fiber in do_fibers:
 

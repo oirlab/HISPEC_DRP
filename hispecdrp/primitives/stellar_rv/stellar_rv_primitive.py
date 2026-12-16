@@ -64,9 +64,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         config / model).
     template_path : str or None
         **Default:** ``None``. Path to a stellar template spectrum on disk for
-        ``template``. Passed to
-        :func:`~hispecdrp.utils.spectral_template_utils.resolve_stellar_template_to_log_micron`
-        with ``template_wavelength`` / ``template_flux`` when those are set.
+        ``template``.
     template_wavelength : array-like or None
         **Default:** ``None``. In-memory template wavelength grid (µm). Used with
         ``template_flux`` when you do not load from ``template_path``.

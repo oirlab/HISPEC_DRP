@@ -3,9 +3,6 @@ Wavelength conversions: air ↔ vacuum, Doppler shifts, and wavelength / velocit
 resampling a spectrum onto a log-spaced grid, and reading the orders of one fiber from an L2
 spectrum.
 
-Template files (paths, BT-Settl loading, 2MASS scaling) live in
-:mod:`hispecdrp.utils.spectral_template_utils`.
-
 Notes
 -----
 - **Air–vacuum** conversions use a dry-air refractivity polynomial in

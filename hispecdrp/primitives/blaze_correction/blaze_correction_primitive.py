@@ -326,11 +326,10 @@ def estimate_blaze_spline(
     flat_flux = np.asarray(flat_flux, dtype=np.float64)
     flat_err = np.asarray(flat_err, dtype=np.float64)
 
-    # A noiseless flat is fit unweighted. The error used in place of zero is 1e-3 of
-    # the median flux (SNR 1000), the scale the smoothing spline fallback expects.
+    # A noiseless flat is fit with equal weights
     valid = np.isfinite(flat_flux) & (flat_flux > 0) & (dq_flags == 0)
     if np.any(valid):
-        flat_err, _ = get_noiseless_errors(flat_err, 1e-3 * np.median(flat_flux[valid]), valid=valid)
+        flat_err, _ = get_noiseless_errors(flat_err, 1.0, valid=valid)
 
     mask = (
         np.isfinite(flat_flux)
@@ -514,19 +513,15 @@ def apply_blaze(
         Normalized blaze dq used to propagate dq flags to science spectrum.
     """
 
-    # Fractional science error, taken before the flux is divided
+    # Propagate errors of F / B as sqrt((sigma_F / B)^2 + (F * sigma_B / B^2)^2), with F taken before
+    # the division. Unlike the fractional form, this stays finite where F is zero.
     if science_err is not None and blaze_err is not None:
-        frac_science = science_err / science_flux
+        science_err[:] = np.sqrt(
+            (science_err / blaze)**2 + (science_flux * blaze_err / blaze**2)**2
+        )
 
     # Correct the science flux
     science_flux /= blaze
-
-    # Propagate errors
-    if science_err is not None and blaze_err is not None:
-        frac_blaze = blaze_err / blaze
-        science_err[:] = np.abs(science_flux) * np.sqrt(
-            frac_science**2 + frac_blaze**2
-        )
 
     # Scale variance arrays
     if science_var_rnoise is not None:

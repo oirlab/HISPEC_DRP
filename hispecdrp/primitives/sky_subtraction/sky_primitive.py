@@ -375,18 +375,15 @@ class SkySubtractionPrimitive(BasePrimitive):
         # File paths — use the first model as the naming anchor
         base_path        = output_models[0]._generate_output_path(output_dir=self.output_dir, suffix=self.suffix)
         output_path_html = base_path.replace('.fits', '_preview.html')
-        output_path_png  = base_path.replace('.fits', '_preview.png')
 
         if self.save_preview:
             fig.write_html(output_path_html, include_plotlyjs='cdn')
-            fig.write_image(output_path_png, scale=2)
 
         if self.show_preview:
             fig.show()
 
         self._output['preview'] = {
             'html': output_path_html,
-            'png':  output_path_png,
             'fig':  fig,
         }
 

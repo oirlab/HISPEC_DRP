@@ -170,9 +170,7 @@ def _ab_mag_through_filter(
     Parameters
     ----------
     wavelength_um : np.ndarray
-        Spectrum wavelength in **micron** (vacuum if the spectrum came from
-        :func:`~hispecdrp.utils.spectral_template_utils.load_btsettl_spectrum` with default
-        air handling).
+        Spectrum wavelength in **micron**.
     flux_erg_scm2_um : np.ndarray
         :math:`F_\\lambda` in erg s\\ :sup:`−1` cm\\ :sup:`−2` µm\\ :sup:`−1`.
     filter_wl_um : np.ndarray
