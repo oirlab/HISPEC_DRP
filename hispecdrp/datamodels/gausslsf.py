@@ -130,7 +130,7 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
         kernel_size_sigma: float = 5.0,
     ) -> np.ndarray:
         """Convolve ``spec`` on uniform ``wave`` with this fiber/order LSF."""
-        from ..primitives.lsf.lsf_convolve import convolve_numba_1d_chromatic
+        from ..primitives.utils.convolve import convolve_numba_1d_chromatic
 
         _, kernels = self.make_kernels(
             wave=wave,

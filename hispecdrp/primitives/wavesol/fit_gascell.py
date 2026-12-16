@@ -26,7 +26,7 @@ from numba import njit, prange
 from numpy.polynomial import chebyshev as C
 from scipy.optimize import least_squares
 
-from ..lsf.lsf_convolve import convolve_numba_1d_chromatic
+from ..utils.convolve import convolve_numba_1d_chromatic
 from ..utils.array_utils import solve_chebyshev2d_ols
 
 
