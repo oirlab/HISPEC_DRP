@@ -45,7 +45,8 @@ def get_barycorrpy_star_data(input_model : datamodels.L2Model) -> BarycorrpyStar
     pm_ra = input_model.meta.target_gaia_rapm or 0.0
     pm_dec = input_model.meta.target_gaia_decpm or 0.0
     px = input_model.meta.target_gaia_px or 0.0
-    rvsys = input_model.meta.target_gaia_rvsys or 0.0
+    # Gaia RVs are in km/s, barycorrpy takes m/s.
+    rvsys = (input_model.meta.target_gaia_rvsys or 0.0) * 1000
 
     return BarycorrpyStarData(
         ra=ra, dec=dec, epoch=epoch,

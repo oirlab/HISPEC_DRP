@@ -86,7 +86,7 @@ def _get_sim_berv(meta: dict, mjd_mid: float) -> float:
         pm_ra=meta.get("target_gaia_rapm") or 0.0,
         pm_dec=meta.get("target_gaia_decpm") or 0.0,
         px=meta.get("target_gaia_px") or 0.0,
-        rvsys=meta.get("target_gaia_rvsys") or 0.0,
+        rvsys=(meta.get("target_gaia_rvsys") or 0.0) * 1000,
     )
     _, berv = calc_barycenter_corrections(mjd_mid, star, observatory=meta.get("telescope", "Keck-II"))
     return float(np.ravel(berv)[0])

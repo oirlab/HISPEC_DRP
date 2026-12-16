@@ -194,6 +194,7 @@ def simulate_L0(
 
     # ---------------- Output model ----------------
     meta["exposure_time"] = float(exposure_time)
+    meta["mjd_mid"] = meta["mjd_start"] + exposure_time / 2 / 86400
     meta["noiseless"] = max_snr is None
     meta["object_fiber1"] = object_fibers[1]
     meta["object_fiber2"] = object_fibers[2]
@@ -204,7 +205,7 @@ def simulate_L0(
         rate_var_rnoise=np.zeros(rate.shape, dtype=np.float32),
         rate_var_poisson=var_poisson.astype(np.float32),
         dq=np.zeros(rate.shape, dtype=np.uint32),
-        mid_time=np.full(rate.shape, meta["mjd_start"] + meta["exposure_time"] / 2 / 86400),
+        mid_time=np.full(rate.shape, meta["mjd_mid"]),
         meta=meta,
     )
     return model_L0
