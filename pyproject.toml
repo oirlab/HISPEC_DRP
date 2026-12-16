@@ -92,8 +92,6 @@ namespaces = false
 hispecdrp = [
   "datamodels/metadata/*.yaml",
   "configs/*.yaml",
-  "data/wavesol/*",
-  "data/filters/*",
 ]
 
 [tool.pytest.ini_options]

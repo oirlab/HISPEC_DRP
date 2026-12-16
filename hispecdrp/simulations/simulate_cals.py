@@ -42,8 +42,9 @@ from ..calibrations import HISPECCalibrationStore
 from ..pipelines import ProcessFiberflatsPipeline, ProcessHCLPipeline, ProcessLFCPipeline, Stage1Pipeline
 from ..primitives.blaze_correction.blaze_correction_primitive import lamp_spectrum_shape
 from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
-from ..primitives.line_fitting.fit_hcl_lines_primitive import LINELIST_DIR, _read_linelist
+from ..primitives.line_fitting.fit_hcl_lines_primitive import HCL_LINELIST_FILENAME, _read_linelist
 from ..primitives.wavesol.gascell_utils import read_gascell_fts
+from ..utils.resources import get_resource_path
 from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 
 __all__ = [
@@ -511,7 +512,8 @@ def make_hcl_L0(
     fits. Each line is rendered as an unresolved line with a photon rate equal to its relative flux,
     in ph/s. By default all three fibers are lit.
     """
-    wave, flux = _read_linelist(os.path.join(LINELIST_DIR, "HCL_lines_nir.txt"))
+    linelist_path = get_resource_path(HCL_LINELIST_FILENAME)
+    wave, flux = _read_linelist(linelist_path)
     srm = SimulateRateMap(spectrograph)
     if do_fibers is None:
         do_fibers = FIBERS

@@ -4,14 +4,12 @@ from ... import datamodels
 from .fit_lines import (fit_lines_gauss, LINE_DQ_FLAGS, flag_low_amplitude_lines,
                         flag_fwhm_outliers, flag_redchi2_outliers)
 from ..utils.spectral_utils import delta_pix_to_delta_wave
+from ...utils.resources import get_resource_path
 
 import numpy as np
-import os
 from astropy.table import Table
 
 import plotly.graph_objects as go
-
-from pathlib import Path
 
 import logging
 
@@ -20,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 __all__ = ['FitHCLLinesPrimitive']
 
-LINELIST_DIR = (Path(__file__).resolve().parents[2] / "data" / "wavesol").resolve()
+# Uranium HCL line list, downloaded from Google Drive into the resource cache
+HCL_LINELIST_FILENAME = "HCL_lines_nir.txt"
 
 
 class FitHCLLinesPrimitive(BasePrimitive):
@@ -108,7 +107,8 @@ class FitHCLLinesPrimitive(BasePrimitive):
         do_fibers, do_orders = self.get_do_traces(input_model, self.do_fibers, self.do_orders)
         order_start = input_model.meta.order_start
 
-        lamp_wvl, lamp_flux = _read_linelist(os.path.join(LINELIST_DIR, "HCL_lines_nir.txt"))
+        linelist_path = get_resource_path(HCL_LINELIST_FILENAME)
+        lamp_wvl, lamp_flux = _read_linelist(linelist_path)
         logger.info(f'{len(lamp_wvl)} usable lines in the lamp line list')
 
         for fiber in do_fibers:

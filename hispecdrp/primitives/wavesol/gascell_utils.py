@@ -1,10 +1,10 @@
 """Helpers for the gas cell wavelength solution."""
 from __future__ import annotations
 
-import importlib.resources
-
 import h5py
 import numpy as np
+
+from ...utils.resources import get_resource_path
 
 __all__ = [
     "GASCELL_FTS_FILENAME",
@@ -12,7 +12,7 @@ __all__ = [
 ]
 
 # JPL FTS transmission spectra of the HISPEC gas cells (session B0215, the "a" scan of each cell and the
-# no-cell scan), bundled in hispecdrp/data/wavesol
+# no-cell scan), downloaded from Google Drive into the resource cache
 GASCELL_FTS_FILENAME = "B0215.HISPEC.gascells.JPL-FTS.h5"
 
 
@@ -27,8 +27,8 @@ def read_gascell_fts(filepath : str | None = None) -> dict:
     Parameters
     ----------
     filepath : str | None
-        Path to the HDF5 file. Default is the bundled `GASCELL_FTS_FILENAME` in
-        ``hispecdrp/data/templates``.
+        Path to the HDF5 file. Default is `GASCELL_FTS_FILENAME` in the resource cache, downloaded
+        from Google Drive by `~hispecdrp.utils.resources.get_resource_path`.
 
     Returns
     -------
@@ -46,7 +46,7 @@ def read_gascell_fts(filepath : str | None = None) -> dict:
         readme table row (e.g. ``meta["N2O"]["pressures_Torr"]``).
     """
     if filepath is None:
-        filepath = importlib.resources.files("hispecdrp.data.templates") / GASCELL_FTS_FILENAME
+        filepath = get_resource_path(GASCELL_FTS_FILENAME)
     with h5py.File(filepath, "r") as f:
         out = {"wavelength": f["wavelength"][:], "meta": dict(f.attrs)}
         out["meta"]["cells"] = list(f["cells"])

@@ -1,20 +1,22 @@
 """
 Telescope + instrument throughput and echelle blaze efficiency for simulated spectra.
 
-The end-to-end transmission curves (without blaze) live in ``hispecdrp/data/throughput/``.
+The end-to-end transmission curves (without blaze) are downloaded from Google Drive into the
+resource cache by `~hispecdrp.utils.resources.get_resource_path`.
 The blaze efficiency uses a sinc^2 approximation (:func:`blaze_efficiency_sinc`) and is
 applied separately from the throughput.
 """
 
 from __future__ import annotations
 
-import importlib.resources
 import logging
 
 import astropy.units as u
 import numpy as np
 from astropy.units import Quantity
 from scipy.interpolate import interp1d
+
+from ..utils.resources import get_resource_path
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +33,8 @@ _BSPEC_RSPEC_SPLIT = 1.4 * u.micron
 
 
 def _throughput_files(mode: str):
-    throughput_directory = importlib.resources.files('hispecdrp.data.throughput')
-    bspec_file = throughput_directory / f'transmission_total_BSPEC_endTOend_{mode}_woBlaze.txt'
-    rspec_file = throughput_directory / f'transmission_total_RSPEC_endTOend_{mode}_woBlaze.txt'
+    bspec_file = get_resource_path(f'transmission_total_BSPEC_endTOend_{mode}_woBlaze.txt')
+    rspec_file = get_resource_path(f'transmission_total_RSPEC_endTOend_{mode}_woBlaze.txt')
     return bspec_file, rspec_file
 
 

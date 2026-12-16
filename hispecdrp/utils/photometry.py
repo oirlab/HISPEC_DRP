@@ -3,8 +3,9 @@
 
 Notes
 -----
-- **2MASS filter curves** prefer bundled Cohen/IPAC RSR files under
-  ``hispecdrp/data/filters/``; SVO (``_SVO_FILTER_URL``) is only tried if those are missing.
+- **2MASS filter curves** prefer the Cohen/IPAC RSR files from Google Drive (see
+  `~hispecdrp.utils.resources.get_resource_path`); SVO (``_SVO_FILTER_URL``) is only tried if they
+  cannot be downloaded.
 - **2MASS magnitudes** are Vega in the catalog; template normalization uses AB, converted
   with the fixed offsets in :data:`TWOMASS_VEGA_TO_AB`.
 
@@ -14,22 +15,19 @@ References
 """
 from __future__ import annotations
 
-import importlib.resources
 import logging
-import os
 import urllib.request
 
 import astropy.units as u
 import numpy as np
 import scipy.constants
 
+from .resources import get_resource_path
+
 logger = logging.getLogger(__name__)
 
 # SVO Filter Profile Service (https://svo2.cab.inta-csic.es/theory/fps3/)
 _SVO_FILTER_URL = "https://svo2.cab.inta-csic.es/theory/fps3/getdata.php?format=ascii&id=2MASS/2MASS.{band}"
-
-# Bundled Cohen/IPAC 2MASS RSR curves (same source SVO cites); used offline first.
-_FILTER_DATA_DIR = str(importlib.resources.files("hispecdrp") / "data" / "filters")
 
 __all__ = [
     "TWOMASS_VEGA_TO_AB",
@@ -113,9 +111,9 @@ def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
     """
     Returns a 2MASS filter bandpass as wavelengths in microns and transmission.
 
-    Prefers the bundled Cohen/IPAC RSR file under ``hispecdrp/data/filters/``.
-    If that file is missing, falls back to downloading from the SVO Filter
-    Profile Service (``_SVO_FILTER_URL``).
+    Prefers the Cohen/IPAC RSR file ``2MASS.<band>.dat`` in the resource cache, downloaded from
+    Google Drive by `~hispecdrp.utils.resources.get_resource_path`. If that download fails, falls
+    back to downloading from the SVO Filter Profile Service (``_SVO_FILTER_URL``).
 
     Parameters
     ----------
@@ -134,7 +132,7 @@ def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
     ValueError
         If ``band`` is not one of J, H, K, or if the table is not 2-column.
     urllib.error.URLError
-        On network failure or timeout (30 s) when the bundled file is absent.
+        On network failure or timeout (30 s) when the Google Drive file cannot be downloaded.
 
     References
     ----------
@@ -143,9 +141,9 @@ def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
       https://svo2.cab.inta-csic.es/theory/fps3/
     """
     band = normalize_2mass_band(band)
-    bundled = os.path.join(_FILTER_DATA_DIR, f"2MASS.{band}.dat")
-    if os.path.isfile(bundled):
-        return _load_2mass_filter_table(bundled)
+    path = get_resource_path(f"2MASS.{band}.dat")
+    if path is not None:
+        return _load_2mass_filter_table(path)
 
     url = _SVO_FILTER_URL.format(band=band)
     with urllib.request.urlopen(url, timeout=30) as resp:
