@@ -143,12 +143,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         ``|RV − center| <= rv_outlier_sigma * max(MAD, σ_i)`` (see
         :func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.combine_rvs_median_mad`).
         ``None`` rejects none.
-    chunk_rv_max_abs_m_s : float
-        **Obsolete and ignored.** It used to exclude chunks with ``|RV|`` above this limit
-        before aggregation.
-    chunk_rv_prior_half_width_m_s : float or None
-        **Obsolete and ignored.** It used to keep only chunks within this half-width of
-        ``ccf_input_velocity`` before aggregation.
     vel_step : float
         **Default:** ``50.0``. The step (m/s) of the CCF velocity grid.
     ccf_input_velocity : float or None
@@ -182,9 +176,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.run_ccf_line_mask_for_fiber` / chunk loops.
         ``None`` lets :func:`~hispecdrp.utils.parallelization_utils.resolve_numba_threads` pick a
         host-appropriate count; ``1`` forces single-threaded, reproducible runs.
-    debug_ccf : bool
-        **Default:** ``False``. Extra logging and diagnostics. For ``template``, forces
-        the slower non-Numba CCF path instead of the parallel driver.
     """
 
     PARAMETERS = {
@@ -211,15 +202,14 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "chunk_mode": "order",  # "order" or None (one chunk per order), or "lbl" (one chunk per line)
         "rv_outlier_sigma": None, # None -> no outlier rejection
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
-        "vel_step": 50.0,  # m/s; step of the CCF velocity grid
+        "vel_step": 40.0,  # m/s; step of the CCF velocity grid
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
-        "vel_half_window": 15000.0,  # m/s; half width of the CCF velocity grid
+        "vel_half_window": 10000.0,  # m/s; half width of the CCF velocity grid
         "vel_bc": None,  # m/s; None -> meta.target_barycentric_velocity
         "ccf_min_good_pixels": 9,
         # --- Output & compute ---
         "output_model": "L2Model",
         "max_cores": None,
-        "debug_ccf": False,
     }
 
     def _perform(self):
