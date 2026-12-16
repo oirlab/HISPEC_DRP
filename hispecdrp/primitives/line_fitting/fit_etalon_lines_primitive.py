@@ -19,8 +19,9 @@ class FitEtalonLinesPrimitive(BasePrimitive):
 
     Parameters
     ----------
-    input : str or L2Model
-        Input level 2 model or path to a level 2 file.
+    input : str, L1Model or L2Model
+        An L1 or L2 model or the path to one. The lines of an L2 are fit in its blaze-corrected
+        spectrum and those of an L1 in its uncalibrated spectrum.
     fwhm_bounds : tuple, optional
         Bounds on the full width at half maximum (FWHM) of the etalon lines in pixels, given as a tuple (min, max).
     suffix : str, optional
@@ -41,7 +42,7 @@ class FitEtalonLinesPrimitive(BasePrimitive):
     Returns
     -------
     output_model
-        The input model with the Table attribute ``etalon_fitparams_fib#`` populated.
+        An L2 model made from the input, with the Table attribute ``etalon_fitparams_fib#`` populated.
     """
 
     PARAMETERS = {
@@ -52,12 +53,13 @@ class FitEtalonLinesPrimitive(BasePrimitive):
         'max_fit_window' : None,
         'do_fibers' : None,
         'do_orders' : None,
+        'output_model' : 'L2Model',
     }
 
     def _perform(self):
 
         input_model = datamodels.open(self.dataset)
-        output_model = self.get_output_model(input_model)
+        output_model = self.get_output_model(input_model, include_data=True)
 
         # Which traces to process
         do_fibers, do_orders = self.get_do_traces(input_model, self.do_fibers, self.do_orders)
@@ -65,29 +67,36 @@ class FitEtalonLinesPrimitive(BasePrimitive):
         fit_results = {fiber : [] for fiber in do_fibers}
 
         for fiber in do_fibers:
-            wave = getattr(input_model, f'wave_fib{fiber}')
-            spec = getattr(input_model, f'spec_fib{fiber}')
-            spec_err = getattr(input_model, f'spec_err_fib{fiber}')
-            spec_dq = getattr(input_model, f'spec_dq_fib{fiber}')
+            # The blaze-corrected spectrum of an L2, else the uncalibrated spectrum of an L1.
+            wave = input_model[fiber].wave
+            if input_model.has_extension(f'spec_fib{fiber}'):
+                spec = input_model[fiber].spec
+                spec_err = input_model[fiber].spec_err
+                spec_dq = input_model[fiber].spec_dq
+            else:
+                spec = input_model[fiber].spec_uncal
+                spec_err = input_model[fiber].spec_uncal_err
+                spec_dq = input_model[fiber].spec_uncal_dq
             xarr = np.arange(wave.shape[1])
             for order in do_orders:
 
                 # Relative order index
                 oi = np.abs(order - input_model.meta.order_start)
 
-                good = np.where(spec_dq[oi, :] > 0)[0]
+                good = np.where(spec_dq[oi, :] == 0)[0]
                 ki, kf = good[0], good[-1]
                 min_line_spacing = _get_etalon_spacing_pixels(self.fsr_estimate, wave[oi, ki:kf+1])
                 min_line_spacing = int(np.nanmin(min_line_spacing))
-                lines = find_emission_lines(spec[oi, :], spec_dq[oi, :], min_line_spacing=min_line_spacing)
+                line_centers, _ = find_emission_lines(spec[oi, :], spec_dq[oi, :], min_line_spacing=min_line_spacing)
 
-                # Lorentzian fit to lines
+                # Gaussian fit to lines
                 _fit_results = fit_lines_gauss(
-                    spec[oi, :], spec_err[oi, :], spec_dq[oi, :],
-                    lines=lines,
+                    xarr, spec[oi, :], spec_err[oi, :], spec_dq[oi, :],
+                    line_centers=line_centers,
                     fwhm_bounds=self.fwhm_bounds, mu_bounds=self.mu_bounds,
                     max_fit_window=self.max_fit_window,
                     absorption=False,
+                    noiseless=input_model.meta.noiseless,
                 )
                 fit_results[fiber].append(_fit_results)
 

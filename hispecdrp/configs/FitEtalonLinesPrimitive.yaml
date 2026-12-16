@@ -1,0 +1,4 @@
+class: FitEtalonLinesPrimitive
+description: Standard fit etalon lines configuration.
+context: {}
+parameters: {}

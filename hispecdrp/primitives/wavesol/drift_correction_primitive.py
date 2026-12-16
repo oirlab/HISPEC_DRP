@@ -94,12 +94,12 @@ class CalculateEtalonDriftCorrectionPrimitive(BasePrimitive):
                     logger.info(f'No etalon lines found for {order=}, {fiber=}. Skipping.')
                     continue
 
-                drifts = calculate_etalon_drifts_pix(lcs, lcs_err, lcs_ref, lcs_ref_err)
+                drifts = calculate_drifts_from_line_centers(lcs, lcs_err, lcs_ref, lcs_ref_err)
                 n_lines = len(drifts)
 
                 for i in range(n_lines):
                     r = {
-                        'PIXEL' : drifts[i]['PIXEL'],
+                        'PIXEL' : drifts[i]['MU_REF'],
                         'ORDER' : order,
                         'DRIFT_PIX' : drifts[i]['DRIFT'],
                         'DRIFT_ERR_PIX' : drifts[i]['DRIFT_ERR']
@@ -129,8 +129,8 @@ class CalculateEtalonDriftCorrectionPrimitive(BasePrimitive):
                     drift_order_err /= np.sqrt(np.count_nonzero(good) - 1)
                     if noiseless:
                         drift_order_err = 0.0
-                    pixels = np.array([d['PIXEL'] for d in drift_results[fiber] if d['ORDER'] == order])
-                    
+                    pixels = np.array([d['PIXEL'] for d in drift_results[fiber] if d['ORDER'] == order])[good]
+
                     pix_eff = weighted_quantile(pixels[drift_mask], w=w[drift_mask])
                     wave_eff = np.interp(pix_eff, xarr, wave[oi, :], left=wave[oi, 0], right=wave[oi, -1])
                 else:
