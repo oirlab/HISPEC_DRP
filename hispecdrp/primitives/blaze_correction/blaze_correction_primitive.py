@@ -514,12 +514,15 @@ def apply_blaze(
         Normalized blaze dq used to propagate dq flags to science spectrum.
     """
 
+    # Fractional science error, taken before the flux is divided
+    if science_err is not None and blaze_err is not None:
+        frac_science = science_err / science_flux
+
     # Correct the science flux
     science_flux /= blaze
 
     # Propagate errors
     if science_err is not None and blaze_err is not None:
-        frac_science = science_err / science_flux
         frac_blaze = blaze_err / blaze
         science_err[:] = np.abs(science_flux) * np.sqrt(
             frac_science**2 + frac_blaze**2
