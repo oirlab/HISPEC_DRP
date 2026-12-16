@@ -1,41 +1,28 @@
 import os
-import yaml
 
 from datetime import datetime
 
-from hispecdrp import datamodels
-from hispecdrp.utils import download_gdrive_file
 from hispecdrp.pipelines import Stage1Pipeline
+from hispecdrp.simulations.simulate_cals import get_zemax_sim_cal_paths
+from hispecdrp.simulations.simulate_level0 import simulate_L0
 
 from .utils import _run_pipeline_perf
 
-
-def _create_stage1_cals(
-    output_dir : str | None = None
-) -> dict:
-
-    tracepos_path = download_gdrive_file('HISPEC/Cals/HR.20231006.00000.00.mastercal-tracepos.fits', output_dir=output_dir)
-    traceprof_path = download_gdrive_file('HISPEC/Cals/HR.20231006.00000.00.mastercal-traceprof.fits', output_dir=output_dir)
-
-    cals = {
-        'tracepos' : datamodels.open(tracepos_path),
-        'traceprof' : datamodels.open(traceprof_path),
-    }
-
-    return cals
+# The star is a PHOENIX model.
+TEMPLATE = {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
 
 
 def _get_stage1_prim_args(cals : dict, max_cores : int, quicklook : bool = False) -> dict:
+    """Returns the arguments of each Stage 1 primitive, with the calibration file paths in ``cals``."""
     prim_args = {prim: {} for prim in Stage1Pipeline.PRIMITIVES.keys()}
     prim_args['spec_extract']['method'] = 'optimal'
     prim_args['spec_extract']['tracepos'] = cals['tracepos']
     prim_args['spec_extract']['traceprof'] = cals['traceprof']
-    #prim_args['set_wavesol']['wavesol'] = cals['wavesol']
-    prim_args['set_wavesol']['run'] = False
+    prim_args['set_wavesol']['wavesol'] = cals['zemax_wavesol']
 
     for prim in prim_args:
         prim_args[prim]['max_cores'] = max_cores
-    
+
     if quicklook:
         prim_args['spec_extract']['method'] = 'box'
         prim_args['spec_extract']['extraction_aperture'] = 3
@@ -43,31 +30,22 @@ def _get_stage1_prim_args(cals : dict, max_cores : int, quicklook : bool = False
     return prim_args
 
 
-def _make_stage1_config_file(
-    cals : dict,
-    max_cores : int,
-    output_dir : str | None = None,
-    save_result : bool = True,
-    quicklook : bool = False,
-):
-    prim_args = _get_stage1_prim_args(cals=cals, max_cores=max_cores, quicklook=quicklook)
-    config = {
-        'class' : 'Stage1Pipeline',
-        'arguments' : {
-            'save_result' : save_result,
-            'output_dir' : output_dir,
-        },
-        'primitives' : {},
-    }
-    for prim in Stage1Pipeline.PRIMITIVES.keys():
-        config['primitives'][prim] = {'arguments' : {}}
-        config['primitives'][prim]['arguments'] = prim_args[prim]
-        for arg in config['primitives'][prim]['arguments']:
-            if arg in cals:
-                cal = config['primitives'][prim]['arguments'][arg]
-                config['primitives'][prim]['arguments'][arg] = cal._filepath
-    
-    return config
+def _create_stage1_input(spectrograph : str, output_dir : str) -> str:
+    """Simulates a noiseless L0 of a star in fiber 1, saves it and returns its path."""
+
+    # The light is placed with the Zemax model's own wavelengths, which the Zemax cals go with.
+    model_L0 = simulate_L0(
+        spectrograph=spectrograph,
+        template=TEMPLATE,
+        mag_vega=8.0,
+        filter_band='J',
+        wavesol=None,
+    )
+
+    filepath = os.path.join(output_dir, "simulated_L0.fits")
+    model_L0.save(filepath=filepath)
+    return filepath
+
 
 def run_perf_stage1(
     output_dir : str,
@@ -75,33 +53,22 @@ def run_perf_stage1(
     save_result : bool = True,
     quicklook : bool = False
 ):
-    
-    # Download cals
-    cals = _create_stage1_cals(output_dir=output_dir)
+    """Runs Stage 1 on a simulated BSPEC L0 with the Zemax simulated cals and saves the runtime and peak memory of each primitive to a CSV file in ``output_dir``."""
+    spectrograph = 'BSPEC'
+    cals = get_zemax_sim_cal_paths(spectrograph)
 
-    # Download a fiberflat as a dummy input model
-    input_filepath = download_gdrive_file('HISPEC/L0/HR.20231006.00000.00_rate-FIBERFLAT-FIB1.fits', output_dir=output_dir)
+    input_filepath = _create_stage1_input(spectrograph, output_dir)
 
-    config = _make_stage1_config_file(
-        cals=cals,
-        max_cores=max_cores,
-        output_dir=output_dir,
-        save_result=save_result,
-        quicklook=quicklook,
-    )
-
-    config_filepath = os.path.join(output_dir, "stage1_config.yaml")
-    with open(config_filepath, 'w') as f:
-        yaml.dump(config, f)
-
-    del cals
+    prim_args = _get_stage1_prim_args(cals=cals, max_cores=max_cores, quicklook=quicklook)
 
     results = _run_pipeline_perf(
         pipeline_class=Stage1Pipeline,
         input=input_filepath,
-        config_file=config_filepath,
+        primitives=prim_args,
+        output_dir=output_dir,
+        save_result=save_result,
     )
-    
+
     # Save timing results
     output_path = os.path.join(
         output_dir,

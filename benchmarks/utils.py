@@ -89,13 +89,19 @@ def _get_primitive_runtime(receipt, i):
 def _run_pipeline_perf(
     pipeline_class : type,
     input : datamodels.DataModel | str,
-    config_file : str,
+    primitives : dict,
+    output_dir : str | None = None,
+    save_result : bool = True,
 ):
-
-    stage0_pipe = pipeline_class(config=config_file)
+    """Runs a pipeline on the input with the given primitive parameters and returns a table of the runtime of each primitive and of the whole pipeline, and the peak memory."""
 
     with benchmark_wrapper() as records:
-        model_result = stage0_pipe.apply(input)
+        model_result = pipeline_class.call(
+            input,
+            primitives=primitives,
+            output_dir=output_dir,
+            save_result=save_result,
+        )
 
     receipt = model_result.receipt
     results = Table(names=("CLASS", "RUNTIME", "PEAK_MEM_GB"), dtype=("U32", "f8", "f8"))
