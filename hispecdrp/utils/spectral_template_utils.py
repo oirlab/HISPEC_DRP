@@ -6,7 +6,7 @@ vacuum wavelength grid, and builds :math:`(\\ln\\lambda, \\mathrm{flux})` grids 
 :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`.
 Also generates etalon line lists. Scaling to 2MASS magnitudes lives in
 :mod:`hispecdrp.utils.photometry`, and sky background spectra live in
-:mod:`hispecdrp.primitives.utils.sky`.
+:mod:`hispecdrp.utils.sky`.
 
 Submodules and data
 -------------------

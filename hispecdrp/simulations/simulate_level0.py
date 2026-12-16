@@ -29,9 +29,9 @@ from astropy.units import Quantity
 
 from .. import datamodels
 from ..datamodels import hispec_config
-from ..primitives.utils.sky import get_sky_spectrum
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
+from ..utils.sky import get_sky_spectrum
 from .etalon import make_etalon_transmission
 from .simulate_level1 import _get_wavesol
 from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
@@ -289,7 +289,7 @@ def make_rate_map(
     wave1, flux1 = star_wave[keep], star_flux[keep]
 
     if sky_fiber:
-        sky_wave, sky_flux = get_sky_spectrum()
+        sky_wave, sky_flux = get_sky_spectrum(resolution=3e5)
         keep = (sky_wave >= wl_min) & (sky_wave <= wl_max)
         sky_wave, sky_flux = sky_wave[keep], sky_flux[keep].to(_FLUX_UNIT)
         # Sum the star and the sky on the union of their grids, so neither loses resolution. Each

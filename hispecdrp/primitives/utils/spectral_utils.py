@@ -1,6 +1,7 @@
 """
 Wavelength conversions: air ↔ vacuum, Doppler shifts, and wavelength / velocity / pixel deltas,
-and reading the orders of one fiber from an L2 spectrum.
+resampling a spectrum onto a log-spaced grid, and reading the orders of one fiber from an L2
+spectrum.
 
 Template files (paths, BT-Settl loading, 2MASS scaling) live in
 :mod:`hispecdrp.utils.spectral_template_utils`.
@@ -25,6 +26,8 @@ from __future__ import annotations
 import numpy as np
 import scipy.constants
 
+from .cubic_spline import cubic_spline_build, cubic_spline_eval
+
 __all__ = [
     "air_wavelength_nm_to_vacuum_nm",
     "vacuum_wavelength_nm_to_air_nm",
@@ -33,6 +36,7 @@ __all__ = [
     "delta_wave_to_delta_vel",
     "doppler_shift_wave",
     "get_fiber_spectrum",
+    "resample_spectrum",
 ]
 
 
@@ -276,6 +280,67 @@ def delta_pix_to_delta_wave(
     disp = np.interp(x, np.arange(len(dispersion)), dispersion)
     dw = disp * delta_pix
     return dw
+
+
+# -----------------------------------------------------------------------------
+# Resampling
+# -----------------------------------------------------------------------------
+
+def resample_spectrum(
+    wave: np.ndarray,
+    flux: np.ndarray,
+    output_sampling_resolution: float = 3E5,
+    samples_per_resolution: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Resample a spectrum onto a new log-spaced wavelength array (in microns)
+    with at least Nyquist sampling relative to ``output_sampling_resolution``.
+
+    Parameters
+    ----------
+    wave : np.ndarray
+        Strictly increasing 1D wavelength array in microns.
+    flux : np.ndarray
+        1D flux array matching ``wavelengths_micron``.
+    output_sampling_resolution : float, optional
+        Resolving power ``R = lambda / delta_lambda_res`` defining the resolution
+        element size (default: ``3e5``).
+    samples_per_resolution : float, optional
+        Minimum number of grid samples per resolution element. ``2.0`` corresponds
+        to Nyquist sampling (default: ``2.0``).
+    """
+
+    # Validate inputs
+    if wave.size < 2:
+        return wave.copy(), flux.copy()
+    if wave.shape != flux.shape:
+        raise ValueError("Wavelengths and flux must have the same shape.")
+    if np.any(wave <= 0.0):
+        raise ValueError("Wavelengths (in microns) must be strictly positive for log-spaced sampling.")
+    if not np.all(np.diff(wave) > 0.0):
+        raise ValueError("Wavelengths (in microns) must be strictly increasing.")
+
+    min_R = float(output_sampling_resolution)
+    if min_R <= 0.0 or not np.isfinite(min_R):
+        raise ValueError("output_sampling_resolution must be a positive finite number.")
+
+    n_per_res = float(samples_per_resolution)
+    if n_per_res <= 0.0 or not np.isfinite(n_per_res):
+        raise ValueError("samples_per_resolution must be a positive finite number.")
+
+    # Build a new log-spaced wavelength array with desired sampling
+    dlog_lam = 1.0 / (min_R * n_per_res)
+    log_start = np.log(wave[0])
+    log_end = np.log(wave[-1])
+    n_samples = max(1, int(np.ceil((log_end - log_start) / dlog_lam))) + 1
+    new_wl = np.exp(log_start + np.arange(n_samples, dtype=np.float64) * dlog_lam)
+    new_wl[-1] = min(new_wl[-1], wave[-1])
+
+    # Build and evaluate the spline
+    spline = cubic_spline_build(wave, flux)
+    new_fl = cubic_spline_eval(spline, new_wl)
+
+    return new_wl, new_fl
 
 
 # -----------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 """
 Sky background spectra: file paths, loading, and sampling onto a wavelength grid.
 
-Sky files live under ``hispecdrp/data/atmosphere/``.
+Sky files are downloaded from Google Drive into the resource cache by
+`~hispecdrp.utils.resources.get_resource_path`.
 """
 from __future__ import annotations
 
@@ -11,15 +12,14 @@ import astropy.units as u
 import numpy as np
 from astropy.units import Quantity
 
+from ..primitives.utils.spectral_utils import resample_spectrum
+from .resources import get_resource_path
+
 __all__ = [
     "get_sky_spectrum",
     "get_skybackground_path",
     "load_sky_spectrum",
 ]
-
-_DEFAULT_SKYBKGND_DATA_DIR = os.path.join(
-    os.path.dirname(__file__), "..", "..", "data", "atmosphere"
-)
 
 
 def get_skybackground_path(path: str, base_dir: str | None = None) -> str:
@@ -31,8 +31,8 @@ def get_skybackground_path(path: str, base_dir: str | None = None) -> str:
     path : str
         An absolute path, which is returned unchanged, or a filename relative to ``base_dir``.
     base_dir : str or None
-        The directory that a relative ``path`` is joined to. If None, the bundled
-        ``hispecdrp/data/atmosphere/`` directory is used.
+        The directory that a relative ``path`` is joined to. If None, ``path`` is the name of a file
+        in the resource cache, which is downloaded from Google Drive if it is not there yet.
 
     Returns
     -------
@@ -42,7 +42,7 @@ def get_skybackground_path(path: str, base_dir: str | None = None) -> str:
     if os.path.isabs(path):
         return path
     if base_dir is None:
-        base_dir = _DEFAULT_SKYBKGND_DATA_DIR
+        return get_resource_path(path)
     return os.path.join(base_dir, path)
 
 
@@ -102,6 +102,7 @@ def load_sky_spectrum(filepath: str, wl_min_um: float = 0.8, wl_max_um: float = 
 
 def get_sky_spectrum(
     wavelength: Quantity | None = None,
+    resolution: float | None = None,
     sky_filename: str = 'mk_skybg_zm_1.0_1.0_ph.dat',
 ) -> tuple[Quantity, Quantity]:
     """
@@ -110,10 +111,15 @@ def get_sky_spectrum(
     Parameters
     ----------
     wavelength : Quantity or None
-        Wavelength grid to interpolate the sky onto. If None, the sky is returned on its own grid,
-        upsampled to R >= 3e5.
+        The wavelength grid to interpolate the sky onto. If None, the sky is returned on the sky
+        file's own grid, or on the grid set by ``resolution``.
+    resolution : float or None
+        The resolving power that the returned grid Nyquist samples, used only when ``wavelength``
+        is None. The sky is resampled with a cubic spline onto a log-spaced grid with two samples
+        per resolution element, and the values below zero that the spline makes next to the
+        emission lines are set to zero. If None, the sky is not resampled.
     sky_filename : str
-        Sky background file in the atmosphere data directory.
+        The name of the sky background file in the resource cache.
 
     Returns
     -------
@@ -125,10 +131,14 @@ def get_sky_spectrum(
 
     sky_wl, sky_flux = load_sky_spectrum(get_skybackground_path(sky_filename))
 
-    if wavelength is None:
-        from hispecdrp.simulations.simulate_rate_map import _upsample_spectrum
+    if wavelength is not None:
+        sky_flux_interp = np.interp(wavelength.value, sky_wl.to_value(wavelength.unit), sky_flux.value) * sky_flux.unit
+        return wavelength, sky_flux_interp
 
-        return _upsample_spectrum(sky_wl, sky_flux, desired_sampling_resolution=3e5)
+    if resolution is None:
+        return sky_wl, sky_flux
 
-    sky_flux_interp = np.interp(wavelength.value, sky_wl.to_value(wavelength.unit), sky_flux.value) * sky_flux.unit
-    return wavelength, sky_flux_interp
+    sky_wl_um = sky_wl.to_value(u.micron)
+    new_wl_um, new_flux = resample_spectrum(sky_wl_um, sky_flux.value, output_sampling_resolution=resolution)
+    new_flux = np.maximum(new_flux, 0.0)
+    return new_wl_um * u.micron, new_flux * sky_flux.unit
