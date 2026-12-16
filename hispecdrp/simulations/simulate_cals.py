@@ -71,6 +71,9 @@ DATETIME_OBS = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
 SHAPE = datamodels.HISPECConfig.DETECTOR_SIZE
 FIBERS = [i for i in range(1, datamodels.HISPECConfig.num_fibers+1)]
 
+# Temperature (K) of the white-light lamp of the simulated fiberflats and gas-cell frames.
+LAMP_TEMPERATURE = 1000.0
+
 # Module-level generator: reproducible across a session, but each call draws new noise,
 # without reseeding the global np.random state.
 RNG = np.random.default_rng(1)
@@ -362,7 +365,7 @@ def make_fiberflat_L0(
     mjd_start = astropy.time.Time(meta['datetime_obs'], format='isot', scale='utc').mjd
 
     input_wave = np.arange(0.9, 2.5, 2.5e-6) * u.micron
-    input_flux = normalize_whitelight(input_wave.value, lamp_spectrum_shape(input_wave.value, temperature_k=1000.0))
+    input_flux = normalize_whitelight(input_wave.value, lamp_spectrum_shape(input_wave.value, temperature_k=LAMP_TEMPERATURE))
     srm = SimulateRateMap(spectrograph)
     for fiber in do_fibers:
         srm.set_fiber_spectrum(
@@ -466,20 +469,24 @@ def make_lfc_L0(
     return model
 
 
-def make_lfc_cals(lfc_L0, tracepos, traceprof, fiberflat, register: bool = True) -> dict:
+def make_lfc_cals(lfc_L0, tracepos, traceprof, fiberflat, register: bool = True, wavesol=None) -> dict:
     """Run Stage1Pipeline and then ProcessLFCPipeline with default settings on the LFC L0 (a model or path)
     to make the LFC wavesol and LSF cals.
 
     The LFC is extracted with the trace position and trace profile cals ``tracepos`` and
     ``traceprof`` and blaze corrected with the ``fiberflat`` cal (models or paths), not with the
-    ones in the store. All three fibers carry the LFC, so there is one fiber group with one
-    wavesol and one LSF. Returns ``{name: path}`` of the registered cals, or ``{name: model}`` if
-    register is False.
+    ones in the store. The initial wavesol is ``wavesol`` (a model, path or cal ID) if given, and
+    otherwise comes from the store. All three fibers carry the LFC, so there is one fiber group
+    with one wavesol and one LSF. Returns ``{name: path}`` of the registered cals, or
+    ``{name: model}`` if register is False.
     """
+    stage1_primitives = {'spec_extract': {'tracepos': tracepos, 'traceprof': traceprof}}
+    if wavesol is not None:
+        stage1_primitives['set_wavesol'] = {'wavesol': wavesol}
     models_L1 = Stage1Pipeline.call(
         [datamodels.open(lfc_L0)],
         save_result=False,
-        primitives={'spec_extract': {'tracepos': tracepos, 'traceprof': traceprof}},
+        primitives=stage1_primitives,
     )
     primitives = {
         'blaze_corr': {'fiberflat': fiberflat},
@@ -572,7 +579,7 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
     spectrograph = 'RSPEC'
     fts = read_gascell_fts()
     wave, transmission = fts['wavelength'], fts['transmission_tot']
-    flux = normalize_whitelight(wave, lamp_spectrum_shape(wave, temperature_k=1000.0)) * transmission
+    flux = normalize_whitelight(wave, lamp_spectrum_shape(wave, temperature_k=LAMP_TEMPERATURE)) * transmission
     srm = SimulateRateMap(spectrograph)
     if do_fibers is None:
         do_fibers = FIBERS
@@ -661,9 +668,11 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
     ``'nonlin'``, ``'saturation'``, ``'gain'``, ``'bias'``, ``'rn'``, ``'dark'`` and
     ``'detflat'``), the ``'zemax_wavesol'``, and the ``'tracepos'``, ``'traceprof'`` and
     ``'fiberflat'`` cals made from one fiberflat per fiber rendered with the Zemax wavelengths
-    (``wavesol=None``) and given the ``zemax_wavesol``. None of them is saved or registered in a
-    cal DB. The fiberflat L0 frames they are made from are saved in a temporary directory that is
-    deleted afterward.
+    (``wavesol=None``) and given the ``zemax_wavesol``. They also hold the ``'lfc_wavesol'`` and
+    ``'lsf'`` cals of `make_lfc_cals`, made from one noiseless LFC rate map rendered with the Zemax
+    wavelengths, extracted with those fiberflat cals and given the ``zemax_wavesol`` as its initial
+    wavesol. None of them is saved or registered in a cal DB. The fiberflat L0 frames they are made
+    from are saved in a temporary directory that is deleted afterward.
 
     Parameters
     ----------
@@ -689,6 +698,15 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
     with tempfile.TemporaryDirectory() as tmp_dir:
         ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, tmp_dir, wavesol=None) for fiber in FIBERS]
         cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
+    lfc_model_L0 = make_lfc_L0(spectrograph)
+    cals.update(make_lfc_cals(
+        lfc_model_L0,
+        cals['tracepos'],
+        cals['traceprof'],
+        cals['fiberflat'],
+        register=False,
+        wavesol=cals['zemax_wavesol'],
+    ))
     return cals
 
 
@@ -718,7 +736,7 @@ def get_zemax_sim_cal_paths(spectrograph: str, remake: bool = False) -> dict[str
 
     spectrograph = spectrograph.upper()
     cal_dir = os.path.join(get_cache_dir(), 'test_calibrations', spectrograph)
-    names = ('dq', 'nonlin', 'saturation', 'gain', 'bias', 'rn', 'dark', 'detflat', 'zemax_wavesol', 'tracepos', 'traceprof', 'fiberflat')
+    names = ('dq', 'nonlin', 'saturation', 'gain', 'bias', 'rn', 'dark', 'detflat', 'zemax_wavesol', 'tracepos', 'traceprof', 'fiberflat', 'lfc_wavesol', 'lsf')
     paths = {}
     for name in names:
         paths[name] = os.path.join(cal_dir, f'{name}.fits')

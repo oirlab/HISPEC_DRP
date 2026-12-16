@@ -22,9 +22,11 @@ from astropy.table import Table
 from .. import datamodels
 from ..datamodels import hispec_config
 from ..datamodels.dqflags import DQ_FLAGS
-from ..primitives.utils.sky import get_sky_spectrum
+from ..primitives.utils.convolve import make_fine_uniform_grid
+from ..primitives.telluric_correction.telluric_models import get_telluric_transmission
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
+from ..utils.sky import get_sky_spectrum
 from .etalon import make_etalon_transmission
 from .lsf import convolve_epsf_lsf, make_epsf_fine_grid, make_zemax_epsf_lsfs
 from .simulate_rate_map import get_zemax_hdf_data
@@ -41,11 +43,6 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 __all__ = ["simulate_L1"]
-
-# Fine uniform wavelength grid for the LSF convolution: samples per detector pixel
-# (at the order's smallest dispersion), and padding beyond each end of the order in pixels.
-_FINE_SAMPLES_PER_PIXEL = 8
-_FINE_PAD_PIXELS = 20
 
 # Cal types selected for wavesol='lfc' and wavesol='zemax'.
 _WAVESOL_CAL_TYPES = {"lfc": "lfc_wavesol", "zemax": "zemax_wavesol"}
@@ -68,22 +65,28 @@ def simulate_L1(
     throughput: bool = True,
     sky_fiber: bool = False,
     etalon_fiber: bool = False,
+    drift_etalon: float = 0.0,
     tellurics: bool = False,
+    flux_density: bool = False,
     seed: int | None = None,
 ) -> tuple[datamodels.L1Model, dict[str, datamodels.CalibrationModel]]:
     """
-    Simulates an L1 spectrum of a star directly in 1D and returns it with the calibrations it used.
+    Simulates an L1 spectrum of a star, an etalon or both directly in 1D and returns it with the
+    calibrations it used.
 
     The star is scaled to the given 2MASS magnitude, Doppler shifted and put in fiber 1. With
     ``sky_fiber``, the sky is added to fiber 1 and is also put alone in fiber 2. With
-    ``etalon_fiber``, the etalon's Airy transmission is put in fiber 3 and scaled so its brightest
-    pixel equals the brightest pixel of fiber 1. For each fiber and order, the spectrum is converted
+    ``etalon_fiber``, the etalon's Airy transmission, Doppler shifted by ``drift_etalon``, is put in
+    fiber 3 and scaled so its brightest pixel equals the brightest pixel of fiber 1. Without a
+    template, fiber 1 is left out and the etalon keeps the flux of a peak of 1 erg/s/cm²/Å.
+    For each fiber and order, the spectrum is converted
     to a photon rate with the telescope area, multiplied by the throughput (not for the etalon) and
     the blaze, convolved with the LSF on a fine uniform grid, and sampled at the pixel centres of
     the wavelength solution times the pixel width, which gives e-/s per pixel.
 
     The magnitude always sets the flux. Noise is added only when ``max_snr`` is given: the exposure
-    time is then chosen so the brightest pixel of fiber 1 has a Poisson SNR of ``max_snr``, and
+    time is then chosen so the brightest pixel of fiber 1 (of fiber 3 without a template) has a
+    Poisson SNR of ``max_snr``, and
     Poisson noise for that exposure time is added to all fibers. Without ``max_snr`` the spectrum is
     noiseless, its errors are 0, and ``exposure_time`` (0 if unset) only goes in the metadata.
 
@@ -96,13 +99,14 @@ def simulate_L1(
     ----------
     spectrograph : str
         The spectrograph, 'BSPEC' or 'RSPEC'.
-    template : str, path, tuple or dict
+    template : str, path, tuple, dict or None
         The stellar template. A str or path is a BT-Settl file name or path. A tuple is
         ``(wavelength, flux)`` as astropy Quantities, with the flux a flux density. A dict holds
         PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
-        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
+        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`. None leaves out the
+        star and fiber 1, which then requires ``etalon_fiber``.
     mag_ab, mag_vega : float or None
-        The 2MASS magnitude of the star, in AB or Vega. One of them is required.
+        The 2MASS magnitude of the star, in AB or Vega. One of them is required with a template.
     filter_band : str
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
     vel_star : float
@@ -117,7 +121,8 @@ def simulate_L1(
         The exposure time in seconds of a noiseless spectrum. If None, 0 is used. It can't be
         combined with ``max_snr``.
     max_snr : float or None
-        The Poisson SNR of the brightest fiber 1 pixel. If given, the exposure time is set from it
+        The Poisson SNR of the brightest fiber 1 pixel, or of the brightest fiber 3 pixel without
+        a template. If given, the exposure time is set from it
         and Poisson noise is added. It can't be combined with ``exposure_time``.
     wavesol : str or CalibrationModel
         The wavelength solution. 'lfc' selects the ``lfc_wavesol`` from the calibration DB and
@@ -138,16 +143,26 @@ def simulate_L1(
         Whether to add the sky to fiber 1 and put it alone in fiber 2.
     etalon_fiber : bool
         Whether to put a simultaneous etalon in fiber 3.
+    drift_etalon : float
+        The drift of the etalon in m/s. Its lines are Doppler shifted by this velocity.
     tellurics : bool
-        Whether to apply telluric absorption. This is not implemented yet.
+        Whether to multiply the star by the telluric transmission of
+        :func:`~hispecdrp.primitives.telluric_correction.telluric_models.get_telluric_transmission`
+        at the mean of ``meta['airmass_start']`` and ``meta['airmass_end']``, which are then
+        required. The sky is not multiplied by it.
+    flux_density : bool
+        Whether to divide each fiber's spectrum by its pixel width in microns (the absolute
+        gradient of its wavelengths along the order), which gives e-/s/µm in place of e-/s per
+        pixel. The errors are divided by the same width and the variances by its square.
     seed : int or None
         The seed of the random number generator for the noise.
 
     Returns
     -------
     l1 : L1Model
-        The simulated spectra in e-/s per pixel. For each simulated fiber it holds the spectra,
-        their errors and DQ, the wavelengths, the mid-exposure times and a ``BARYCORR`` table.
+        The simulated spectra in e-/s per pixel, or in e-/s/µm with ``flux_density``. For each
+        simulated fiber it holds the spectra, their errors and DQ, the wavelengths, the
+        mid-exposure times and a ``BARYCORR`` table.
     cals : dict
         The calibrations that were used: ``'wavesol'``, ``'lsf'`` (when the LSF is a calibration
         model) and ``'fiberflat'``. The fiberflat's spectrum is the blaze × throughput applied to
@@ -156,19 +171,18 @@ def simulate_L1(
     spectrograph = spectrograph.upper()
 
     # ---------------- Validate options ----------------
-    if template is None:
-        raise ValueError("A stellar template is required.")
+    if template is None and not etalon_fiber:
+        raise ValueError("Give a stellar template, an etalon (etalon_fiber=True) or both.")
     if exposure_time is not None and max_snr is not None:
         raise ValueError("Set exposure_time or max_snr, not both.")
     if exposure_time is not None and exposure_time <= 0:
         raise ValueError(f"exposure_time must be positive, got {exposure_time}.")
     if max_snr is not None and max_snr <= 0:
         raise ValueError(f"max_snr must be positive, got {max_snr}.")
-    if tellurics:
-        raise NotImplementedError("Tellurics are not implemented yet.")
-    mag_ab, filter_band = resolve_twomass_mag_ab(mag_ab=mag_ab, mag_vega=mag_vega, filter_band=filter_band)
-    if mag_ab is None:
-        raise ValueError("Give the star's magnitude with mag_ab or mag_vega, and filter_band.")
+    if template is not None:
+        mag_ab, filter_band = resolve_twomass_mag_ab(mag_ab=mag_ab, mag_vega=mag_vega, filter_band=filter_band)
+        if mag_ab is None:
+            raise ValueError("Give the star's magnitude with mag_ab or mag_vega, and filter_band.")
 
     all_orders = hispec_config.HISPECConfig.get_order_list(spectrograph)
     if orders is None:
@@ -176,7 +190,9 @@ def simulate_L1(
     unknown_orders = sorted(set(orders) - set(all_orders))
     if unknown_orders:
         raise ValueError(f"Orders {unknown_orders} are not {spectrograph} orders ({all_orders[0]} to {all_orders[-1]}).")
-    fibers = [1]
+    fibers = []
+    if template is not None:
+        fibers.append(1)
     if sky_fiber:
         fibers.append(2)
     if etalon_fiber:
@@ -188,7 +204,7 @@ def simulate_L1(
     berv = _get_sim_berv(meta, mjd_start + (exposure_time or 0.0) / 2 / 86400)
     meta["target_barycentric_velocity"] = berv
     meta["noiseless"] = max_snr is None
-    meta["object_fiber1"] = "SCIENCE"
+    meta["object_fiber1"] = "SCIENCE" if template is not None else "BLOCKED"
     meta["object_fiber2"] = "SKY" if sky_fiber else "BLOCKED"
     meta["object_fiber3"] = f"ETALON-{spectrograph[0]}" if etalon_fiber else "BLOCKED"
     l1 = datamodels.L1Model(meta=meta)
@@ -211,16 +227,22 @@ def simulate_L1(
         wave[fiber] = np.stack([cal_wave[wavesol_model.order_index(order)] for order in all_orders])
 
     # ---------------- Input spectra (erg/s/cm²/Å, wavelength in microns) ----------------
-    star_wave, star_flux = _load_template(template)
-    star_flux = scale_to_2mass_mag(star_wave, star_flux, mag_ab=mag_ab, filter_band=filter_band)
-    star = (
-        doppler_shift_wave(star_wave, vel_star, berv).to_value(u.micron),
-        star_flux.to_value(_FLUX_UNIT),
-    )
+    star = None
+    if template is not None:
+        star_wave, star_flux = _load_template(template)
+        star_flux = scale_to_2mass_mag(star_wave, star_flux, mag_ab=mag_ab, filter_band=filter_band)
+        star = (
+            doppler_shift_wave(star_wave, vel_star, berv).to_value(u.micron),
+            star_flux.to_value(_FLUX_UNIT),
+        )
     sky = None
     if sky_fiber:
-        sky_wave, sky_flux = get_sky_spectrum()
+        sky_wave, sky_flux = get_sky_spectrum(resolution=3e5)
         sky = (sky_wave.to_value(u.micron), sky_flux.to_value(_FLUX_UNIT))
+    telluric = None
+    if tellurics:
+        airmass = np.mean([meta["airmass_start"], meta["airmass_end"]])
+        telluric = get_telluric_transmission(airmass)
 
     # ---------------- Simulate e-/s per pixel ----------------
     area = np.pi * (_get_telescope_primary_diameter() / 2.0) ** 2
@@ -240,13 +262,17 @@ def simulate_L1(
                 psf_wavelengths, epsf_lsfs, oversample = make_zemax_epsf_lsfs(zemax_data, fiber, order)
                 x_fine, w_fine = make_epsf_fine_grid(w_pix, oversample, epsf_lsfs.shape[1])
             else:
-                w_fine = _make_fine_grid(w_pix)
+                w_fine = make_fine_uniform_grid(w_pix)
 
             # Flux density and applied response on the fine grid and at the pixels.
             if fiber == 3:
-                flux = make_etalon_transmission(w_fine, fsr, finesse)
+                # The transmission at the rest wavelengths w / (1 + drift / c) moves the lines by the drift.
+                w_rest = doppler_shift_wave(w_fine, vel_bc=drift_etalon)
+                flux = make_etalon_transmission(w_rest, fsr, finesse)
             else:
                 flux = np.interp(w_fine, star[0], star[1], left=0.0, right=0.0) if fiber == 1 else np.zeros_like(w_fine)
+                if telluric is not None:
+                    flux = flux * np.interp(w_fine, telluric[0], telluric[1])
                 if sky is not None:
                     flux = flux + np.interp(w_fine, sky[0], sky[1], left=0.0, right=0.0)
             response_fine = np.ones_like(w_fine)
@@ -276,19 +302,21 @@ def simulate_L1(
                 rate[fiber][i] = np.interp(w_pix, w_fine, density) * np.abs(np.gradient(w_pix))
             fiberflat_spec[fiber][i] = response_pix
 
-    if etalon_fiber:
+    if etalon_fiber and template is not None:
         rate[3] = rate[3] * (np.nanmax(rate[1]) / np.nanmax(rate[3]))
 
     # ---------------- Noise ----------------
+    snr_fiber = 1 if template is not None else 3
     if max_snr is None:
         if exposure_time is None:
             exposure_time = 0.0
     else:
-        exposure_time = float(max_snr) ** 2 / np.nanmax(rate[1])
+        exposure_time = float(max_snr) ** 2 / np.nanmax(rate[snr_fiber])
         logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
     rng = np.random.default_rng(seed)
     mid_time = mjd_start + exposure_time / 2 / 86400
     l1.meta.exposure_time = float(exposure_time)
+    l1.meta.mjd_mid = mid_time
     for fiber in fibers:
         r = rate[fiber]
         if max_snr is None:
@@ -300,6 +328,11 @@ def simulate_L1(
             spec = np.where(np.isfinite(r), rng.poisson(expected * exposure_time) / exposure_time, np.nan)
             var_poisson = expected / exposure_time
             spec_err = np.sqrt(var_poisson)
+        if flux_density:
+            pixel_width = np.abs(np.gradient(wave[fiber], axis=1))
+            spec = spec / pixel_width
+            spec_err = spec_err / pixel_width
+            var_poisson = var_poisson / pixel_width**2
         dq = np.where(np.isfinite(spec), 0, DQ_FLAGS["DO_NOT_USE"]).astype(np.uint32)
         setattr(l1, f"spec_uncal_fib{fiber}", spec.astype(np.float32))
         setattr(l1, f"spec_uncal_err_fib{fiber}", spec_err.astype(np.float32))
@@ -427,20 +460,6 @@ def _get_blaze(blaze_params, order: int, wave: np.ndarray) -> np.ndarray:
     return np.nan_to_num(efficiency, nan=0.0)
 
 
-def _make_fine_grid(wave_pix: np.ndarray) -> np.ndarray:
-    """
-    Returns a uniform wavelength grid in microns for the LSF convolution of one order.
-
-    The grid covers the order plus some padding at each end, and its step is smaller than the
-    order's smallest pixel width.
-    """
-    dispersion = np.abs(np.gradient(wave_pix))
-    step = float(np.min(dispersion)) / _FINE_SAMPLES_PER_PIXEL
-    pad = _FINE_PAD_PIXELS * float(np.max(dispersion))
-    lo, hi = float(np.min(wave_pix)) - pad, float(np.max(wave_pix)) + pad
-    return lo + step * np.arange(int(np.ceil((hi - lo) / step)) + 1)
-
-
 def _convolve_gaussian(wave: np.ndarray, spec: np.ndarray, fwhm: np.ndarray) -> np.ndarray:
     """
     Convolves a spectrum with a Gaussian whose width changes along the spectrum, and returns it.
@@ -449,7 +468,7 @@ def _convolve_gaussian(wave: np.ndarray, spec: np.ndarray, fwhm: np.ndarray) -> 
     units as ``wave``.
     """
     from ..datamodels.gausslsf import _make_gaussians_chromatic, _make_kernel_grid
-    from ..primitives.lsf.lsf_convolve import convolve_numba_1d_chromatic
+    from ..primitives.utils.convolve import convolve_numba_1d_chromatic
 
     step = float(wave[1] - wave[0])
     kernel_grid = _make_kernel_grid(step, fwhm, 5.0)
