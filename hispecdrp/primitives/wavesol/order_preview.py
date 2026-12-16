@@ -375,9 +375,8 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
 
 def write_order_preview(primitive, fig, base_path):
     """
-    Saves the preview as HTML and PNG next to ``base_path`` if ``primitive.save_preview``, shows it
-    if ``primitive.show_preview``, and stores ``dict(html, png, fig)`` in
-    ``primitive._output['preview']``.
+    Saves the preview as HTML next to ``base_path`` if ``primitive.save_preview``, shows it if
+    ``primitive.show_preview``, and stores ``dict(html, fig)`` in ``primitive._output['preview']``.
 
     Parameters
     ----------
@@ -386,22 +385,19 @@ def write_order_preview(primitive, fig, base_path):
     fig : plotly.graph_objects.Figure
         The figure from :func:`add_order_controls`.
     base_path : str
-        The path of the primitive's output FITS file; the previews end in ``_preview.html`` and
-        ``_preview.png`` in place of ``.fits``.
+        The path of the primitive's output FITS file; the preview ends in ``_preview.html`` in
+        place of ``.fits``.
     """
     output_path_html = base_path.replace('.fits', '_preview.html')
-    output_path_png = base_path.replace('.fits', '_preview.png')
 
     if primitive.save_preview:
         fig.write_html(output_path_html, include_plotlyjs='cdn', include_mathjax=MATHJAX_URL, post_script=ORDER_PREVIEW_SCRIPT)
-        fig.write_image(output_path_png, scale=2)
 
     if primitive.show_preview:
         show_figure(fig, post_script=ORDER_PREVIEW_SCRIPT)
 
     primitive._output['preview'] = {
         'html': output_path_html,
-        'png': output_path_png,
         'fig': fig,
     }
 

@@ -56,7 +56,9 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
     ftol : float
         Relative decrease in chi^2 below which the fit is considered converged (``ftol`` of ``scipy.optimize.least_squares``).
     use_opt_weights : bool
-        Whether to weight each pixel by the inverse variance from ``spec_err``. If False, all unmasked pixels are weighted equally. Default is True.
+        Whether to weight each pixel by the inverse variance from ``spec_err``. If False, all unmasked pixels are weighted equally. Default is True. Noiseless spectra (``meta.noiseless``, or all valid errors zero) are always weighted equally, and their reduced chi^2 is NaN.
+    Nedge : int
+        The number of pixels at each end of every order that are left out of the fit, about two resolution elements. Default is 5.
     fit_orders : list of int or None
         List of orders to fit. If None, all orders will be fit. Orders with no pixels inside the FTS wavelength range are skipped.
     do_fibers : list of int or None
@@ -84,6 +86,7 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
         'max_iters' : 50,
         'ftol' : 1E-9,
         'use_opt_weights' : True,
+        'Nedge' : 5,
         'fit_orders' : None,
         'do_fibers' : None,
     }
@@ -144,20 +147,20 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
             spec = getattr(input_model, f'spec_fib{fiber}')
             spec_err = getattr(input_model, f'spec_err_fib{fiber}')
             spec_dq = getattr(input_model, f'spec_dq_fib{fiber}')
-            nx = spec.shape[1]
+            Ncols = spec.shape[1]
             wave0 = getattr(input_model, f'wave_fib{fiber}')
 
-            # Noiseless spectra are weighted equally, with an error of 1e-3 of the median flux
-            # (SNR 1000), and the fit gets a zero covariance below.
+            # Noiseless spectra are weighted equally; the fit gets a zero covariance and a NaN
+            # reduced chi2 below.
             valid = np.isfinite(spec) & ((spec_dq & DQ_FLAGS['DO_NOT_USE']) == 0)
-            noiseless = False
-            if np.any(valid):
-                spec_err, noiseless = get_noiseless_errors(
-                    spec_err, 1e-3 * np.median(np.abs(spec[valid])), valid=valid, noiseless=input_model.meta.noiseless
-                )
+            spec_err, noiseless = get_noiseless_errors(spec_err, 1.0, valid=valid, noiseless=input_model.meta.noiseless)
 
-            # Only fit pixels inside the FTS wavelength range
+            # Only fit pixels inside the FTS wavelength range, and leave out the Nedge pixels at
+            # each end of every order
             in_ref = (wave0 >= lam_ref[0]) & (wave0 <= lam_ref[-1])
+            use_pix = in_ref.copy()
+            use_pix[:, :self.Nedge] = False
+            use_pix[:, Ncols - self.Nedge:] = False
             oi_fit = np.array([oi for oi, order in enumerate(order_vec) if order in fit_orders and np.any(in_ref[oi])], dtype=int)
             orders = order_vec[oi_fit]
             skipped = np.setdiff1d(fit_orders, orders)
@@ -169,7 +172,7 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
 
             # Forward model setup
             kernels = _make_gaussian_lsf_kernels(
-                lsf_model, fiber, orders, nx, self.osamp, self.kernel_size_sigma,
+                lsf_model, fiber, orders, Ncols, self.osamp, self.kernel_size_sigma,
                 fts_resolution=fts_resolution,
             )
             sigma = spec_err[oi_fit].astype(np.float64)
@@ -180,9 +183,9 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
                 orders, spec[oi_fit].astype(np.float64), sigma,
                 lam_ref, F_ref, kernels, self.osamp,
                 deg_intra_order, deg_inter_order,
-                dq=np.where(in_ref[oi_fit], spec_dq[oi_fit], 1),
+                dq=np.where(use_pix[oi_fit], spec_dq[oi_fit], 1),
                 continuum_deg_intra_order=self.continuum_deg_intra_order,
-                order_bounds=wavesol_norm_bounds(nx, order_vec)[1],
+                order_bounds=wavesol_norm_bounds(Ncols, order_vec)[1],
             )
 
             # Fit, starting from the starting wavelength solution (wave0)
@@ -191,15 +194,17 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
                 cmat, amat, cov, chi2_red, info = fit_wavelength_solution(ctx, c0, max_nfev=self.max_iters, ftol=self.ftol)
                 model = evaluate_forward_model(cmat, amat, ctx)
             ctx['pool'].shutdown()
-            if noiseless and cov is not None:
-                cov = np.zeros_like(cov)
+            if noiseless:
+                chi2_red = np.nan
+                if cov is not None:
+                    cov = np.zeros_like(cov)
             logger.info(f"Fiber {fiber}: {info['nfev']} evaluations, converged={info['converged']} ({info['message']}), chi2_red={chi2_red:.3f}.")
             if amat is None:
                 continuum_model = 'none'
                 continuum = np.ones_like(model)
             else:
                 continuum_model = '1d'
-                continuum = build_continuum_1d(amat, np.arange(nx), ctx['pixel_bounds'])
+                continuum = build_continuum_1d(amat, np.arange(Ncols), ctx['pixel_bounds'])
             residuals = spec[oi_fit] - model
             residuals_norm = residuals / spec_err[oi_fit]
             # Reduced chi2 per order with the fit's weights and mask. Each order has its own
@@ -209,6 +214,8 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
             chi2_orders = np.sum(np.where(isig > 0, residuals * isig, 0.0)**2, axis=1)
             dof_orders = np.count_nonzero(isig, axis=1) - ctx['Q'] - ctx['nc'] / len(orders)
             chi2_red_orders = np.where(dof_orders > 0, chi2_orders / np.where(dof_orders > 0, dof_orders, 1), np.nan)
+            if noiseless:
+                chi2_red_orders = np.full(len(orders), np.nan)
             fit_results.append(dict(
                 fiber=fiber, orders=orders, wave_coeffs=cmat, continuum_coeffs=amat, continuum_model=continuum_model,
                 # (Norders fit, Ncols) on the pixel grid
@@ -220,7 +227,7 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
             # Set results in model
             setattr(output_model, f'cheb_coeffs_fib{fiber}', cmat)
             wavesol_full = _build_wavesol_poly2d_structured(
-                cmat, np.arange(nx), order_vec,
+                cmat, np.arange(Ncols), order_vec,
                 ctx['pixel_bounds'], ctx['order_bounds'],
             )
             setattr(output_model, f'wave_fib{fiber}', wavesol_full)
@@ -268,9 +275,9 @@ class FitGasCellWavesolPrimitive(BasePrimitive):
         create_gascell_preview(self)
 
 
-def _make_gaussian_lsf_kernels(lsf_model, fiber, orders, nx, osamp, kernel_size_sigma, fts_resolution=0.0):
+def _make_gaussian_lsf_kernels(lsf_model, fiber, orders, Ncols, osamp, kernel_size_sigma, fts_resolution=0.0):
     """
-    Gaussian LSF kernels (Norders, nx*osamp, Ks) on the oversampled pixel grid, in the layout of make_fit_context.
+    Returns the Gaussian LSF kernels of the orders on the oversampled pixel grid, in the layout of make_fit_context, with shape (Norders, Ncols*osamp, Ks).
 
     The LSF FWHM (microns) is evaluated at each oversampled pixel from the GaussianLSFModel coefficients
     and converted to pixels with the dispersion of the LSF model's own wavelength grid. If fts_resolution
@@ -283,8 +290,8 @@ def _make_gaussian_lsf_kernels(lsf_model, fiber, orders, nx, osamp, kernel_size_
     lsf_wave = getattr(lsf_model, f'wave_fib{fiber}')
     pixel_bounds, order_bounds = wavesol_norm_bounds(lsf_wave.shape[1], lsf_model.make_order_vec())
 
-    pix = np.arange(nx)
-    pix_s = (np.arange(nx * osamp) - osamp // 2) / osamp
+    pix = np.arange(Ncols)
+    pix_s = (np.arange(Ncols * osamp) - osamp // 2) / osamp
     sigma_pix = np.empty((len(orders), len(pix_s)))
     for o, order in enumerate(orders):
         fwhm_wave = _build_lsf_poly2d_unstructured(coeffs, pix_s, np.full(len(pix_s), order), pixel_bounds, order_bounds)

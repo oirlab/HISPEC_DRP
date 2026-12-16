@@ -27,9 +27,9 @@ def create_gascell_preview(primitive):
     traces, and the controls only toggle their visibility. The controls come from
     :func:`.order_preview.add_order_controls`.
 
-    Reads ``output`` and ``fit_results`` from ``primitive._output``, saves the HTML and PNG if
+    Reads ``output`` and ``fit_results`` from ``primitive._output``, saves the HTML if
     ``primitive.save_preview``, shows the figure if ``primitive.show_preview``, and stores
-    ``dict(html, png, fig)`` in ``primitive._output['preview']``.
+    ``dict(html, fig)`` in ``primitive._output['preview']``.
     """
     output_model = primitive._output['output']
     fit_results = primitive._output['fit_results']
@@ -41,7 +41,7 @@ def create_gascell_preview(primitive):
     if not fit_results:
         logger.warning("No gas cell fits available to preview.")
         fig.update_layout(title='No gas cell fits available to preview.')
-        primitive._output['preview'] = dict(html=None, png=None, fig=fig)
+        primitive._output['preview'] = dict(html=None, fig=fig)
         return
 
     order_vec = output_model.make_order_vec()

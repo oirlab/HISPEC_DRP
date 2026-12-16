@@ -8,16 +8,18 @@ import logging
 
 import numpy as np
 import plotly.graph_objects as go
+from plotly.colors import qualitative
 
 logger = logging.getLogger(__name__)
 
 __all__ = ['create_wavesol_cheb2d_preview']
 
-# Marker style of each line status, in the order the traces are drawn (kept lines on top)
+# Marker style of each line status, in the order the traces are drawn (kept lines on top). The
+# color is that of the line's order.
 _STYLES = {
-    _STATUS_FLAGGED: dict(label='Rejected (LINE_DQ)', color='lightgray', symbol='circle-open', size=6),
-    _STATUS_CLIPPED: dict(label='Clipped by fit', color='darkorange', symbol='x', size=7),
-    _STATUS_KEPT: dict(label='Used in fit', color='royalblue', symbol='circle', size=6),
+    _STATUS_FLAGGED: dict(label='Rejected (LINE_DQ)', symbol='circle-open', size=6, opacity=0.4),
+    _STATUS_CLIPPED: dict(label='Clipped by fit', symbol='x', size=7, opacity=1.0),
+    _STATUS_KEPT: dict(label='Used in fit', symbol='circle', size=6, opacity=1.0),
 }
 
 
@@ -32,9 +34,9 @@ def create_wavesol_cheb2d_preview(primitive):
     Full bandpass buttons are those of the gas cell preview, from
     :func:`.order_preview.add_order_controls`.
 
-    Reads ``output``, ``line_data`` and ``source`` from ``primitive._output``, saves the HTML and
-    PNG if ``primitive.save_preview``, shows the figure if ``primitive.show_preview``, and stores
-    ``dict(html, png, fig)`` in ``primitive._output['preview']``.
+    Reads ``output``, ``line_data`` and ``source`` from ``primitive._output``, saves the HTML if
+    ``primitive.save_preview``, shows the figure if ``primitive.show_preview``, and stores
+    ``dict(html, fig)`` in ``primitive._output['preview']``.
     """
     output_model = primitive._output['output']
     line_data = primitive._output.get('line_data') or {}
@@ -79,6 +81,10 @@ def create_wavesol_cheb2d_preview(primitive):
         # below and the traces follow this sequence, so index 0 is the shortest wavelength.
         o_sorted = np.argsort(mean_waves, kind='stable')
         orders = fit_orders[o_sorted]
+        # One color per order from a qualitative palette, so neighboring orders stand apart. The
+        # palette repeats after 24 orders.
+        palette = qualitative.Dark24
+        order_colors = [palette[k % len(palette)] for k in range(len(orders))]
         finite = np.isfinite(d['resid_vel'])
         kept = finite & (d['status'] == _STATUS_KEPT)
 
@@ -110,13 +116,14 @@ def create_wavesol_cheb2d_preview(primitive):
             oi = np.flatnonzero(order_vec == order)[0]
             w = wave[oi].astype(np.float32)
             order_first = len(fig.data)
+            color = order_colors[k]
 
             # ±RMS of the used lines as dashed lines over the whole order. The +RMS line comes
             # first and holds the full order row, so the preview script reads pixels from it.
             for sign, showlegend in ((1, True), (-1, False)):
                 fig.add_trace(go.Scatter(
                     x=w, y=np.full(w.size, sign * st['rms'], dtype=np.float32), mode='lines', name='±RMS (order)',
-                    line=dict(color='royalblue', width=1, dash='dash'),
+                    line=dict(color=color, width=1, dash='dash'),
                     hoverinfo='skip', legendgroup='rms', showlegend=showlegend, visible=is_visible,
                 ))
 
@@ -125,10 +132,10 @@ def create_wavesol_cheb2d_preview(primitive):
                 sel = in_o & (d['status'] == status)
                 fig.add_trace(go.Scatter(
                     x=d['wave'][sel], y=d['resid_vel'][sel], mode='markers', name=sty['label'],
-                    marker=dict(color=sty['color'], symbol=sty['symbol'], size=sty['size'],
-                                line=dict(width=1, color=sty['color'])),
+                    marker=dict(color=color, symbol=sty['symbol'], size=sty['size'], opacity=sty['opacity'],
+                                line=dict(width=1, color=color)),
                     error_y=dict(type='data', array=d['err_vel'][sel], visible=status == _STATUS_KEPT,
-                                 thickness=0.8, width=0, color='rgba(65,105,225,0.5)'),
+                                 thickness=0.8, width=0, color=color),
                     customdata=np.column_stack([
                         d['pixel'][sel], d['resid_px'][sel], d['err_vel'][sel], d['line_dq'][sel], d['order'][sel],
                     ]),

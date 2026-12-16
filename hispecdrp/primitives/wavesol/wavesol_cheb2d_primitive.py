@@ -4,7 +4,7 @@ import logging
 
 from ..utils.spectral_utils import delta_wave_to_delta_vel
 from ..utils.array_utils import auto_deg_inter_order, solve_chebyshev2d_ols
-from ..line_fitting.fit_lines import LINE_DQ_FLAGS
+from ...datamodels.dqflags import LINE_DQ_FLAGS
 from ..utils.stats import get_noiseless_errors
 import numpy as np
 
@@ -12,16 +12,14 @@ logger = logging.getLogger(__name__)
 
 __all__ = ['CalculateChebyshev2DWLSPrimitive', 'wavesol_norm_bounds']
 
-WAVE_MODEL_CHEBYSHEV2D = "chebyshev2d"
-WAVE_MODEL_CUBIC_SPLINE_1D = "cubic_spline_1d"
-WAVE_MODELS = (WAVE_MODEL_CHEBYSHEV2D, WAVE_MODEL_CUBIC_SPLINE_1D)
 DEFAULT_DEG_INTRA_ORDER = 6
 
 
 # ---------------------------------------------------------------------------
 # Per-source configuration: the only place source-specific names/defaults live.
 # ---------------------------------------------------------------------------
-# input_model_class : name of the input datamodel class in `datamodels` (used for source detection)
+# input_model_classes : names of the input datamodel classes in `datamodels` (used for source detection).
+#                       Etalon lines come in an L2Model from FitEtalonLinesPrimitive or a ReferenceEtalonModel.
 # table_prefix      : input table attribute is f'{table_prefix}_fitparams_fib{fiber}'
 # model_class       : name of the output datamodel class in `datamodels`
 # defaults          : fit settings used when the user leaves a parameter as None.
@@ -29,28 +27,28 @@ DEFAULT_DEG_INTRA_ORDER = 6
 #                     HCL values are PLACEHOLDERS: tune on real data.
 SOURCE_CONFIG = {
     'lfc': dict(
-        input_model_class='LFCFitParamsModel',  
+        input_model_classes=('LFCFitParamsModel',),
         table_prefix='lfc',
         model_class='LFCWavesolModel',
-        defaults=dict(wave_model=WAVE_MODEL_CHEBYSHEV2D, deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
+        defaults=dict(deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
                       deg_inter_order='auto', max_iters=100, sigma_cut=4, max_vel_cut=1E3,
                       opt_weights=True),
     ),
     'etalon': dict(
-        input_model_class='EtalonRefModel',  
+        input_model_classes=('L2Model', 'ReferenceEtalonModel'),
         table_prefix='etalon',
         model_class='EtalonWavesolModel',
-        defaults=dict(wave_model=WAVE_MODEL_CHEBYSHEV2D, deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
+        defaults=dict(deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
                       deg_inter_order='auto', max_iters=100, sigma_cut=4, max_vel_cut=1E3,
                       opt_weights=True),
     ),
     'hcl': dict(
-        input_model_class='HCLFitParamsModel',
+        input_model_classes=('HCLFitParamsModel',),
         table_prefix='hcl',
         model_class='HCLWavesolModel',
         # m*lambda varies more along an order than across orders, so intra > inter
         # ('auto' would give inter=10 for 39 orders). Outliers are removed by sigma_cut alone.
-        defaults=dict(wave_model=WAVE_MODEL_CHEBYSHEV2D, deg_intra_order=5,
+        defaults=dict(deg_intra_order=5,
                       deg_inter_order=4, max_iters=100, sigma_cut=4, max_vel_cut=None,
                       opt_weights=True),
     ),
@@ -78,11 +76,7 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
 
     The calibration source is autodetected from the class of the input datamodel. The source sets the input table, the output datamodel, and the default fit settings.
 
-    The default ``wave_model='chebyshev2d'`` fits a 2D Chebyshev polynomial
-    to ``{pixel, order, m*λ}`` (a grating-equation expansion).
-    ``wave_model='cubic_spline_1d'`` instead interpolates each order with a
-    cubic spline through ``(MU_PIX, WAVE)``. The spline is optional and is
-    not the default.
+    The solution is a 2D Chebyshev polynomial fit to ``{pixel, order, m*λ}`` (a grating-equation expansion).
 
     Any parameter left as None uses the default for the detected source (see SOURCE_CONFIG).
 
@@ -90,10 +84,8 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
     ----------
     source : {'lfc', 'etalon', 'hcl'} or None
         Calibration source. If None, autodetected from the input model class. Set explicitly to override.
-    wave_model : {'chebyshev2d', 'cubic_spline_1d'} or None
-        Wavelength model used to fill ``wave_fib*``.
     deg_intra_order : int, 'auto' or None
-        Degree of the polynomial within an order (Chebyshev model only).
+        Degree of the polynomial within an order.
         ``'auto'`` uses :data:`DEFAULT_DEG_INTRA_ORDER`.
     deg_inter_order : int, 'auto' or None
         Degree of the polynomial between orders. If 'auto', it will be set based on the number of orders being fit.
@@ -130,7 +122,6 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
     # None means "use the per-source default from SOURCE_CONFIG"
     PARAMETERS = {
         'source' : None,
-        'wave_model' : None,
         'deg_intra_order' : None,
         'deg_inter_order' : None,
         'max_iters' : None,
@@ -152,8 +143,8 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
 
         found = []
         for name, cfg in SOURCE_CONFIG.items():
-            cls = getattr(datamodels, cfg['input_model_class'], None)
-            if cls is not None and isinstance(input_model, cls):
+            classes = tuple(getattr(datamodels, class_name) for class_name in cfg['input_model_classes'])
+            if isinstance(input_model, classes):
                 found.append(name)
 
         if len(found) == 1:
@@ -162,7 +153,7 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
             raise ValueError(
                 f"Could not detect a calibration source from input model type "
                 f"{type(input_model).__name__}. Expected one of "
-                f"{[c['input_model_class'] for c in SOURCE_CONFIG.values()]}, or set the 'source' parameter."
+                f"{[c['input_model_classes'] for c in SOURCE_CONFIG.values()]}, or set the 'source' parameter."
             )
         raise ValueError(f"Input model matches several sources {found}. Set the 'source' parameter.")
 
@@ -179,34 +170,27 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         cfg = SOURCE_CONFIG[source]
         s = {k: (getattr(self, k) if getattr(self, k) is not None else v) for k, v in cfg['defaults'].items()}
 
-        wave_model = str(s['wave_model']).lower()
-        if wave_model not in WAVE_MODELS:
-            raise ValueError(
-                f"wave_model={s['wave_model']!r} is invalid; expected one of {WAVE_MODELS}"
-            )
-
         if s['deg_intra_order'] == 'auto':
             deg_intra_order = DEFAULT_DEG_INTRA_ORDER
             logger.info(f"deg_intra_order='auto', using {deg_intra_order=}.")
         else:
             deg_intra_order = int(s['deg_intra_order'])
 
-        # Inter order deg (Chebyshev model only)
+        # Inter order deg
         deg_inter_order = s['deg_inter_order']
-        if wave_model == WAVE_MODEL_CHEBYSHEV2D:
-            if deg_inter_order == 'auto':
-                deg_inter_order = auto_deg_inter_order(len(fit_orders))
-                logger.info(f"deg_inter_order='auto', using {deg_inter_order=}.")
-            deg_inter_order = int(deg_inter_order)
-            max_allowed = max(len(fit_orders) - 1, 0)
-            if deg_inter_order > max_allowed:
-                logger.warning(
-                    f"deg_inter_order={deg_inter_order} exceeds what {len(fit_orders)} order(s) "
-                    f"can constrain; using {max_allowed}."
-                )
-                deg_inter_order = max_allowed
+        if deg_inter_order == 'auto':
+            deg_inter_order = auto_deg_inter_order(len(fit_orders))
+            logger.info(f"deg_inter_order='auto', using {deg_inter_order=}.")
+        deg_inter_order = int(deg_inter_order)
+        max_allowed = max(len(fit_orders) - 1, 0)
+        if deg_inter_order > max_allowed:
+            logger.warning(
+                f"deg_inter_order={deg_inter_order} exceeds what {len(fit_orders)} order(s) "
+                f"can constrain; using {max_allowed}."
+            )
+            deg_inter_order = max_allowed
 
-        logger.info(f"Detected source '{source}', {wave_model=}, {deg_intra_order=}, {deg_inter_order=}, "
+        logger.info(f"Detected source '{source}', {deg_intra_order=}, {deg_inter_order=}, "
                     f"max_iters={s['max_iters']}, sigma_cut={s['sigma_cut']}, max_vel_cut={s['max_vel_cut']}.")
 
         fit_results = []
@@ -225,8 +209,6 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         output_model = model_cls.from_datamodels(
             input_model, include_data=True, primitive=self
         )
-        if hasattr(output_model.meta, "wave_model"):
-            output_model.meta.wave_model = wave_model
 
         for fiber in do_fibers:
 
@@ -262,28 +244,21 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
             pixel_vec = np.arange(nx)
             order_vec = output_model.make_order_vec()
 
-            if wave_model == WAVE_MODEL_CUBIC_SPLINE_1D:
-                fit_result = fit_wavesol_spline_1d(
-                    pixels, orders, waves, pixel_vec, order_vec, weights=weights
-                )
-                wavesol_full = fit_result["wave_grid"]
-            else:
-                pixel_bounds, order_bounds = wavesol_norm_bounds(nx, order_vec)
-                fit_result = fit_wavesol_chebyshev2d(
-                    pixels, orders, waves,
-                    deg_intra_order=deg_intra_order, deg_inter_order=deg_inter_order,
-                    pixel_bounds=pixel_bounds, order_bounds=order_bounds,
-                    max_iters=s['max_iters'], sigma_cut=s['sigma_cut'], max_vel_cut=s['max_vel_cut'],
-                    weights=weights,
-                )
-                if fit_result["coeffs"] is not None:
-                    setattr(output_model, f'cheb_coeffs_fib{fiber}', fit_result['coeffs'])
-                wavesol_full = _build_wavesol_poly2d_structured(
-                    fit_result['coeffs'],
-                    pixel_vec,
-                    order_vec,
-                    fit_result['pixel_bounds'], fit_result['order_bounds']
-                )
+            pixel_bounds, order_bounds = wavesol_norm_bounds(nx, order_vec)
+            fit_result = fit_wavesol_chebyshev2d(
+                pixels, orders, waves,
+                deg_intra_order=deg_intra_order, deg_inter_order=deg_inter_order,
+                pixel_bounds=pixel_bounds, order_bounds=order_bounds,
+                max_iters=s['max_iters'], sigma_cut=s['sigma_cut'], max_vel_cut=s['max_vel_cut'],
+                weights=weights,
+            )
+            setattr(output_model, f'cheb_coeffs_fib{fiber}', fit_result['coeffs'])
+            wavesol_full = _build_wavesol_poly2d_structured(
+                fit_result['coeffs'],
+                pixel_vec,
+                order_vec,
+                fit_result['pixel_bounds'], fit_result['order_bounds']
+            )
             fit_results.append(fit_result)
 
             # Residuals of every line in the fit orders (kept, clipped and flag-rejected) against
@@ -292,7 +267,7 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
                 params_table, mask, fit_result, wavesol_full, np.asarray(order_vec), fit_orders,
             )
 
-            if self.debug and wave_model != WAVE_MODEL_CUBIC_SPLINE_1D and fit_result['coeffs'] is not None:
+            if self.debug:
                 # Must run before wave_fib is overwritten: it compares against the input solution.
                 fit_result['debug'] = _debug_check_wavesol(
                     fiber=fiber,
@@ -327,17 +302,6 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
                         dq[oi, :k1] |= flag_value
                     if k2 < nx - 1:
                         dq[oi, k2+1:] |= flag_value
-                    if wave_model == WAVE_MODEL_CUBIC_SPLINE_1D:
-                        # Spline WAVE in the first / last knot interval
-                        # rests on a boundary segment of the spline and
-                        # shows the largest interpolation error; flag it
-                        # as unreliable like the out-of-range pixels.
-                        centers = np.sort(np.asarray(line_centers_pix, dtype=float))
-                        if centers.size >= 2:
-                            b1 = int(np.floor(centers[1])) + 1
-                            dq[oi, k1:b1] |= flag_value
-                            b2 = int(np.ceil(centers[-2]))
-                            dq[oi, b2:k2 + 1] |= flag_value
             setattr(output_model, f'spec_dq_fib{fiber}', dq)
 
         return dict(output=output_model, fit_results=fit_results, source=source, line_data=line_data)
@@ -367,8 +331,7 @@ def _collect_preview_lines(params_table, mask, fit_result, wavesol_full, order_v
     ``mask`` selects the rows passed to the fit (fit orders, not rejected by LINE_DQ) and
     ``fit_result['good']`` indexes those rows. Each returned line gets a status: kept in the
     fit, passed to the fit but clipped, or rejected by LINE_DQ before the fit. Residuals of
-    rejected lines are evaluated from the final model (exactly for Chebyshev, by interpolating
-    ``wavesol_full`` for the spline).
+    rejected lines are evaluated from the final Chebyshev model.
     """
     colnames = params_table.colnames
     pix = _filled_float(params_table['MU_PIX'])
@@ -391,11 +354,9 @@ def _collect_preview_lines(params_table, mask, fit_result, wavesol_full, order_v
 
     model = np.full(n, np.nan)
     disp = np.full(n, np.nan)
-    coeffs = fit_result.get('coeffs')
-    if coeffs is not None:
-        sel = use & (ords != 0)
-        model[sel] = _build_wavesol_poly2d_unstructured(
-            coeffs, pix[sel], ords[sel], fit_result['pixel_bounds'], fit_result['order_bounds'])
+    sel = use & (ords != 0)
+    model[sel] = _build_wavesol_poly2d_unstructured(
+        fit_result['coeffs'], pix[sel], ords[sel], fit_result['pixel_bounds'], fit_result['order_bounds'])
     for m in np.unique(ords[use]):
         r = row_of.get(float(m))
         if r is None:
@@ -406,9 +367,7 @@ def _collect_preview_lines(params_table, mask, fit_result, wavesol_full, order_v
         if fin.sum() < 2:
             continue
         disp[sel] = np.interp(pix[sel], xg, np.gradient(row))
-        if coeffs is None:
-            model[sel] = np.interp(pix[sel], xg[fin], row[fin], left=np.nan, right=np.nan)
-    # Lines that went into the fit: use the fit's own model values (identical for Chebyshev)
+    # Lines that went into the fit: use the fit's own model values
     model[idx_fit] = np.asarray(fit_result['model'], dtype=float)
 
     resid_wave = waves - model
@@ -431,91 +390,6 @@ def _normalize_val(x, lo, hi):
     if s == 0:
         return np.zeros_like(np.asarray(x, dtype=float))
     return 2 * (x - mu) / s
-
-def fit_wavesol_spline_1d(
-    pixels: np.ndarray,
-    orders: np.ndarray,
-    waves: np.ndarray,
-    pixel_vec: np.ndarray,
-    order_vec: np.ndarray,
-    weights: np.ndarray | None = None,
-) -> dict:
-    """Per-order cubic spline through fitted line ``(MU_PIX, WAVE)``."""
-    from scipy.interpolate import CubicSpline
-
-    pixels = np.asarray(pixels, dtype=float)
-    orders = np.asarray(orders, dtype=int)
-    waves = np.asarray(waves, dtype=float)
-    pixel_vec = np.asarray(pixel_vec, dtype=float)
-    order_vec = np.asarray(order_vec, dtype=int)
-    if weights is None:
-        weights = np.ones(pixels.shape, dtype=float)
-    else:
-        weights = np.asarray(weights, dtype=float)
-
-    wave_grid = np.full((order_vec.size, pixel_vec.size), np.nan, dtype=float)
-    model_at_lines = np.full(pixels.shape, np.nan, dtype=float)
-    good_mask = np.zeros(pixels.size, dtype=bool)
-
-    for i, od in enumerate(order_vec):
-        sel = (
-            (orders == int(od))
-            & np.isfinite(pixels)
-            & np.isfinite(waves)
-            & np.isfinite(weights)
-            & (weights > 0)
-        )
-        n_sel = int(sel.sum())
-        if n_sel < 4:
-            logger.warning(
-                "Order %s has %s usable lines; need 4 for a cubic spline.",
-                od,
-                n_sel,
-            )
-            continue
-        x = pixels[sel]
-        y = waves[sel]
-        order = np.argsort(x)
-        x, y = x[order], y[order]
-        _, uniq = np.unique(np.round(x, 6), return_index=True)
-        x, y = x[uniq], y[uniq]
-        if x.size < 4:
-            logger.warning(
-                "Order %s has %s unique line pixels; need 4 for a cubic spline.",
-                od,
-                x.size,
-            )
-            continue
-        fn = CubicSpline(x, y, extrapolate=False)
-        inside = (pixel_vec >= x[0]) & (pixel_vec <= x[-1])
-        wave_grid[i, inside] = fn(pixel_vec[inside])
-        at_x = fn(pixels[sel])
-        model_at_lines[sel] = at_x
-        good_mask[sel] = np.isfinite(at_x)
-
-    residuals = waves - model_at_lines
-    residuals_vel = delta_wave_to_delta_vel(residuals, waves)
-    if pixels.size == 0:
-        pixel_bounds = (0.0, 1.0)
-        order_bounds = (0.0, 1.0)
-    else:
-        pixel_bounds = (float(np.nanmin(pixels)) - 10.0, float(np.nanmax(pixels)) + 10.0)
-        order_bounds = (float(np.nanmin(orders)) - 1.0, float(np.nanmax(orders)) + 1.0)
-    return dict(
-        coeffs=None,
-        good=np.where(good_mask)[0],
-        iterations=1,
-        pixels=pixels,
-        wave=waves,
-        model=model_at_lines,
-        residuals=residuals,
-        residuals_vel=residuals_vel,
-        order_bounds=order_bounds,
-        pixel_bounds=pixel_bounds,
-        wave_grid=wave_grid,
-        wave_model=WAVE_MODEL_CUBIC_SPLINE_1D,
-    )
-
 
 def fit_wavesol_chebyshev2d(
     pixels : np.ndarray,
