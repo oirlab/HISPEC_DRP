@@ -25,7 +25,7 @@ def test_nonlin_primitive():
     nonlin_dq = np.array([[0, 1], [0, 0]], dtype=np.uint32)
     nonlin_model = datamodels.NonlinearCorrectionModel(coeffs=coeffs, nonlin_max=nonlin_max, dq=nonlin_dq)
 
-    model_result = NonlinearCorrectionPrimitive.call(ramp_model, nonlin=nonlin_model)
+    model_result = NonlinearCorrectionPrimitive.call(ramp_model, nonlin=nonlin_model, save_result=False)
 
     # The polynomial acts on the signal above the first read, and the first read is added back.
     ramp_float = ramp_data.astype(np.float32)

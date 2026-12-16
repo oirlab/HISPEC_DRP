@@ -20,7 +20,7 @@ def test_dark_subtraction_primitive():
     dark_dq = np.array([[0, 1], [2, 4]], dtype=np.uint32)
     dark_model = datamodels.DarkModel(rate=dark_rate, rate_err=dark_err, dq=dark_dq)
 
-    model_result = DarkSubtractionPrimitive.call(input_model, dark=dark_model)
+    model_result = DarkSubtractionPrimitive.call(input_model, dark=dark_model, save_result=False)
 
     np.testing.assert_array_equal(model_result.rate, rate - dark_rate)
     np.testing.assert_array_equal(model_result.rate_err, np.sqrt(rate_err**2 + dark_err**2))

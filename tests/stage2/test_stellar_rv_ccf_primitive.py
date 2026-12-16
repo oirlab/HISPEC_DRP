@@ -7,6 +7,8 @@ from hispecdrp import BlazeCorrectionPrimitive, StellarRVCCFPrimitive
 from hispecdrp.primitives.utils.ccf.line_masks import make_line_mask_from_template
 from hispecdrp.simulations.simulate_level1 import simulate_L1
 
+import pytest
+
 # The star is a PHOENIX model, and the CCF uses the intrinsic line mask of the same model.
 TEMPLATE = {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
 
@@ -44,6 +46,7 @@ def measure_rv(model_L1, fiberflat, vel_star, chunk_mode="order", mask_line_widt
         do_fibers=[1],
         show_preview=False,
         save_preview=False,
+        save_result=False,
     )
     return StellarRVCCFPrimitive.call(
         model_L2,
@@ -57,6 +60,7 @@ def measure_rv(model_L1, fiberflat, vel_star, chunk_mode="order", mask_line_widt
         do_fibers=["1"],
         show_preview=False,
         save_preview=False,
+        save_result=False,
     )
 
 
@@ -95,7 +99,7 @@ def test_stellar_rv_noiseless(zemax_cals):
     assert np.all(np.abs(np.median(order_bis, axis=1)) < 20.0)
     assert np.all(np.abs(order_bis) < 200.0)
 
-
+@pytest.mark.slow
 def test_stellar_rv_snr200(zemax_cals):
     """Recovers ten injected RVs from spectra with a mean SNR of 200 per pixel, in every order, with RVs and BIS that match the noiseless ones within their errors."""
     for i, vel_star in enumerate(VEL_STAR):

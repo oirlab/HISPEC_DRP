@@ -6,7 +6,7 @@ import os
 import copy
 import numpy as np
 
-from tests.utils import make_ramp_model
+from tests.test_utils import make_ramp_model
 from hispecdrp.simulations.simulate_cals import make_stage0_cals
 
 def test_save_result_primitive(tmp_path):
@@ -88,7 +88,7 @@ def test_save_result_primitive(tmp_path):
     assert result_model._filepath is None
 
 
-def test_save_result_pipeline(tmp_path):
+def test_save_result_pipeline(tmp_path, monkeypatch):
     
     np.random.seed(12345)
     
@@ -186,7 +186,9 @@ def test_save_result_pipeline(tmp_path):
         }
     }
 
-    # Test that pipeline saves automatically with nothing explicity specified.
+    # Test that pipeline saves automatically with nothing explicity specified, in the current
+    # directory, which is tmp_path here so nothing is written in the repository.
+    monkeypatch.chdir(tmp_path)
     model_result = Stage0Pipeline.call(ramp_model, primitives=primitives)
     output_path = os.path.join(os.getcwd(), model_result.generate_filename())
     assert os.path.isfile(output_path)

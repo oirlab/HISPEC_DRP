@@ -2,15 +2,13 @@
 """
 import astropy.units as u
 import numpy as np
-import pytest
 
 from hispecdrp import SkySubtractionPrimitive
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 from hispecdrp.simulations.simulate_level1 import simulate_L1
 
 
-@pytest.mark.cal_db
-def test_sky_subtraction_primitive():
+def test_sky_subtraction_primitive(zemax_cals):
     """Subtracting the sky of fiber 2 from fiber 1 of a simulated L1 leaves the flat spectrum alone."""
 
     # The same noiseless flat spectrum without and with the sky, in every BSPEC order, with no blaze
@@ -22,7 +20,8 @@ def test_sky_subtraction_primitive():
         template=(wave, flux),
         mag_vega=8.0,
         filter_band='J',
-        wavesol='zemax',
+        wavesol=zemax_cals['BSPEC']['zemax_wavesol'],
+        lsf=zemax_cals['BSPEC']['lsf'],
         blaze=False,
         flux_density=True,
     )
@@ -31,10 +30,11 @@ def test_sky_subtraction_primitive():
         template=(wave, flux),
         mag_vega=8.0,
         filter_band='J',
-        wavesol='zemax',
+        wavesol=zemax_cals['BSPEC']['zemax_wavesol'],
+        lsf=zemax_cals['BSPEC']['lsf'],
         blaze=False,
         flux_density=True,
-        sky_fiber=True,
+        fibers={1: ['star', 'sky'], 2: 'sky'},
     )
 
     sky_subtracted = SkySubtractionPrimitive.call(
@@ -42,6 +42,7 @@ def test_sky_subtraction_primitive():
         fiberflat=cals['fiberflat'],
         show_preview=False,
         save_preview=False,
+        save_result=False,
     )
 
     # The pixels of fiber 1 outside the wavelengths of fiber 2 are flagged DO_NOT_USE.

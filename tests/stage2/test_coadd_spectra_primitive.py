@@ -24,7 +24,7 @@ def test_coadd_spectra_primitive():
         model.generate_filename()
         models.append(model)
 
-    output = CoaddSpectraPrimitive.call(models, do_fibers=[1])
+    output = CoaddSpectraPrimitive.call(models, do_fibers=[1], save_result=False)
 
     # The weights are 1 / err² = 1, 1/4 and 1/4, which sum to 1.5.
     np.testing.assert_allclose(output[1].spec, (1 + 2 / 4 + 4 / 4) / 1.5, rtol=1e-6)

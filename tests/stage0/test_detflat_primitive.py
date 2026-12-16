@@ -20,7 +20,7 @@ def test_detflat_primitive():
     flat_dq = np.array([[0, 1], [2, 4]], dtype=np.uint32)
     detflat_model = datamodels.DetectorFlatModel(flat=flat, flat_err=flat_err, dq=flat_dq)
 
-    model_result = DetectorFlatCorrectionPrimitive.call(input_model, detflat=detflat_model)
+    model_result = DetectorFlatCorrectionPrimitive.call(input_model, detflat=detflat_model, save_result=False)
 
     expected_rate = rate / flat
     np.testing.assert_array_equal(model_result.rate, expected_rate)

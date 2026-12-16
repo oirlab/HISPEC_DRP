@@ -9,7 +9,7 @@ from koa_middleware.utils import generate_md5_file
 import astropy.time
 import numpy as np
 
-from tests.utils import SAFE_TEST_MJD
+from tests.test_utils import SAFE_TEST_MJD
 
 # Fixed epoch for cal-db ordering tests: spread over ~4 years without entering
 # ERFA "dubious year" territory (IERS leap-second tables are unreliable past ~2028).

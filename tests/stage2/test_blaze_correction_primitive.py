@@ -28,6 +28,7 @@ def test_blaze_correction_primitive(zemax_cals):
         fiberflat=fiberflat,
         remove_lamp_spectrum=True,
         lamp_temperature_k=LAMP_TEMPERATURE,
+        save_result=False,
     )
 
     for fiber in range(1, science.num_fibers + 1):

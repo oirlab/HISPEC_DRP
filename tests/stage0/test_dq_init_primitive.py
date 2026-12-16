@@ -38,7 +38,7 @@ def test_dq_init_primitive():
     )
     dq_model = datamodels.DQModel(dq=cal_dq)
 
-    model_result = DQInitPrimitive.call(input_model, dq=dq_model)
+    model_result = DQInitPrimitive.call(input_model, dq=dq_model, save_result=False)
 
     expected_dq = np.array(
         [

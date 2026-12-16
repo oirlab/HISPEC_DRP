@@ -38,6 +38,7 @@ def test_spectral_extraction_primitive(zemax_cals):
             method=method,
             tracepos=zemax_cals[spectrograph]['tracepos'],
             traceprof=zemax_cals[spectrograph]['traceprof'],
+            save_result=False,
         )
         for fiber in (1, 2, 3):
             for i, order in enumerate(L1_model.orders):

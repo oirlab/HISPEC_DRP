@@ -17,7 +17,7 @@ from hispecdrp.simulations.simulate_up_the_ramp import (
     create_wavelength_solution_model_from_sim,
     register_sim_lfc_wavesol,
 )
-from tests.utils import SAFE_TEST_MJD, repo_root
+from tests.test_utils import SAFE_TEST_MJD, repo_root
 
 
 @pytest.fixture

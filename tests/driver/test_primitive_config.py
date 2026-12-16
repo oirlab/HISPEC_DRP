@@ -6,7 +6,7 @@ from hispecdrp import datamodels
 
 from hispecdrp.driver import ConfigFile
 
-from tests.utils import save_config_yaml, make_ramp_model
+from tests.test_utils import save_config_yaml, make_ramp_model
 
 import numpy as np
 import os
@@ -111,6 +111,7 @@ def test_primitive_call_interface(tmp_path):
         gain=datamodels.GainModel(gain=np.ones(input_model.data.shape[1:])),
         method=method,
         mcds_num_coadd=mcds_num_coadd,
+        save_result=False,
         return_instance=True
     )
     assert isinstance(model_L0, datamodels.L0Model)

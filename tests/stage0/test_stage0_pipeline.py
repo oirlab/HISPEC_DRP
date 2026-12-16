@@ -5,10 +5,10 @@ import numpy as np
 from hispecdrp import Stage0Pipeline
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 from hispecdrp.simulations.simulate_cals import make_stage0_cals
-from tests.utils import make_ramp_model
+from tests.test_utils import make_ramp_model
 
 
-def test_stage0_pipeline(tmp_path):
+def test_stage0_pipeline():
     """Checks that the stage 0 pipeline turns a noiseless ramp with a nonlinearity, a dark current and a jump into the injected rate, and that a row flagged DO_NOT_USE in the DQ cal stays flagged. The reference pixel correction is skipped."""
     np.random.seed(12345)
 
@@ -104,7 +104,7 @@ def test_stage0_pipeline(tmp_path):
             'detflat': cals['detflat'],
         }
     }
-    model_result = Stage0Pipeline.call(ramp_model, primitives=primitives, output_dir=tmp_path)
+    model_result = Stage0Pipeline.call(ramp_model, primitives=primitives, save_result=False)
 
     # The row flagged in the DQ cal is still DO_NOT_USE in the L0 output.
     assert np.all(model_result.dq[5] & DQ_FLAGS["DO_NOT_USE"])

@@ -45,7 +45,7 @@ def test_fit_ramp_mid_time_mjd():
     first_read_mjd = model.get_first_read_mjd()
     times = model.get_delta_readtimes()
 
-    model_result = FitRampPrimitive.call(model, gain=gain_model, rn=rn_model)
+    model_result = FitRampPrimitive.call(model, gain=gain_model, rn=rn_model, save_result=False)
 
     # With no flagged reads, the mid time is halfway between the first and last read.
     expected_mid_offset_sec = (times[-1] - times[0]) / 2

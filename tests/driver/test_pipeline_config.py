@@ -5,7 +5,7 @@ from hispecdrp import datamodels
 
 from hispecdrp.driver import ConfigFile
 
-from tests.utils import save_config_yaml, make_ramp_model
+from tests.test_utils import save_config_yaml, make_ramp_model
 from hispecdrp.simulations.simulate_cals import make_stage0_cals
 
 import numpy as np
@@ -258,6 +258,7 @@ def test_pipeline_call_interface(tmp_path):
     result, pipe = Stage0Pipeline.call(
         input_model,
         primitives=primitives,
+        save_result=False,
         return_instance=True
     )
     assert isinstance(result, datamodels.L0Model)

@@ -6,7 +6,7 @@ import pytest
 from hispecdrp import FitRampPrimitive
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 from hispecdrp.simulations.simulate_cals import make_stage0_cals
-from tests.utils import make_ramp_model
+from tests.test_utils import make_ramp_model
 
 Nrows, Ncols = 100, 100
 gain = 3.0  # e-/DN
@@ -48,7 +48,7 @@ def test_fit_ramp_primitive_readnoise_dominated(cals):
         clip_ramps=True,
     )
 
-    model_result = FitRampPrimitive.call(ramp_model, method='cython_likely', gain=cals['gain'], rn=cals['rn'])
+    model_result = FitRampPrimitive.call(ramp_model, method='cython_likely', gain=cals['gain'], rn=cals['rn'], save_result=False)
 
     where_good = (model_result.dq & DQ_FLAGS["DO_NOT_USE"]) == 0
     rel_residuals = np.abs(model_result.rate[where_good] - true_rate[where_good]) / model_result.rate_err[where_good]
@@ -88,7 +88,7 @@ def test_fit_ramp_primitive_photon_dominated(cals):
         clip_ramps=True,
     )
 
-    model_result = FitRampPrimitive.call(ramp_model, method='cython_likely', gain=cals['gain'], rn=cals['rn'])
+    model_result = FitRampPrimitive.call(ramp_model, method='cython_likely', gain=cals['gain'], rn=cals['rn'], save_result=False)
 
     where_good = (model_result.dq & DQ_FLAGS["DO_NOT_USE"]) == 0
     rel_residuals = np.abs(model_result.rate[where_good] - true_rate[where_good]) / model_result.rate_err[where_good]
@@ -122,7 +122,7 @@ def test_fit_ramp_algorithms(cals):
 
     methods = ['ols', 'mcds', 'cds', 'jwst_fixsen', 'jwst_likely', 'cython_likely']
     for method in methods:
-        model_result = FitRampPrimitive.call(ramp_model.copy(), method=method, gain=cals['gain'], rn=cals['rn'])
+        model_result = FitRampPrimitive.call(ramp_model.copy(), method=method, gain=cals['gain'], rn=cals['rn'], save_result=False)
 
         where_good = (model_result.dq & DQ_FLAGS["DO_NOT_USE"]) == 0
         rel_residuals = np.abs(model_result.rate[where_good] - true_rate[where_good]) / model_result.rate_err[where_good]

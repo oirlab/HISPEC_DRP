@@ -24,7 +24,7 @@ def test_bias_subtraction_primitive():
     bias_dq = np.array([[0, 1], [2, 4]], dtype=np.uint32)
     bias_model = datamodels.BiasModel(bias=bias_map, dq=bias_dq)
 
-    out = BiasSubtractionPrimitive.call(ramp_model, bias=bias_model)
+    out = BiasSubtractionPrimitive.call(ramp_model, bias=bias_model, save_result=False)
 
     np.testing.assert_array_equal(out.data, ramp_data - bias_map[None, :, :])
     np.testing.assert_array_equal(out.dq, bias_dq)

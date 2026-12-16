@@ -17,7 +17,7 @@ def test_calculate_etalon_drift_primitive(zemax_cals):
     cals = zemax_cals['BSPEC']
     l1_ref, _ = simulate_L1(
         spectrograph='BSPEC',
-        etalon_fiber=True,
+        fibers={3: 'etalon'},
         drift_etalon=0.0,
         max_snr=200,
         wavesol=cals['zemax_wavesol'],
@@ -28,7 +28,7 @@ def test_calculate_etalon_drift_primitive(zemax_cals):
     )
     l1_drift, _ = simulate_L1(
         spectrograph='BSPEC',
-        etalon_fiber=True,
+        fibers={3: 'etalon'},
         drift_etalon=10.0,
         max_snr=200,
         wavesol=cals['zemax_wavesol'],
@@ -39,15 +39,14 @@ def test_calculate_etalon_drift_primitive(zemax_cals):
     )
 
     # Fit the etalon lines of both, and make the reference etalon from the undrifted one.
-    fit_ref = FitEtalonLinesPrimitive.call(l1_ref, fsr_estimate=30, do_fibers=[3])
-    fit_drift = FitEtalonLinesPrimitive.call(l1_drift, fsr_estimate=30, do_fibers=[3])
+    fit_ref = FitEtalonLinesPrimitive.call(l1_ref, fsr_estimate=30, do_fibers=[3], save_result=False)
+    fit_drift = FitEtalonLinesPrimitive.call(l1_drift, fsr_estimate=30, do_fibers=[3], save_result=False)
     ref_etalon = datamodels.ReferenceEtalonModel(meta={'spectrograph': 'BSPEC'})
     ref_etalon.etalon_fitparams_fib3 = fit_ref.etalon_fitparams_fib3
 
-    output = CalculateEtalonDriftCorrectionPrimitive.call(fit_drift, ref_etalon=ref_etalon, do_fibers=[3])
+    output = CalculateEtalonDriftCorrectionPrimitive.call(fit_drift, ref_etalon=ref_etalon, do_fibers=[3], save_result=False)
 
     # Every order measures a drift within 5 times its error of 10 m/s.
     drift_table = output.drift_fib3
     np.testing.assert_array_equal(drift_table['ORDER'], np.arange(110, 149))
     assert np.all(np.abs(drift_table['DRIFT_VEL'] - 10.0) < 5 * drift_table['DRIFT_ERR_VEL'])
-

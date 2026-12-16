@@ -33,7 +33,7 @@ def _test_barycorr_star():
         }
     )
 
-    output_model = BarycenterCorrectionPrimitive.call(model)
+    output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
 
     # Gaia RVs are in km/s and barycorrpy takes m/s.
     star_data = BarycorrpyStarData(
@@ -60,7 +60,7 @@ def test_barycorr_solar():
     mjd_mid = 60577.0
     model = datamodels.L1Model(meta={"target_name": "Sun", "mjd_mid": mjd_mid})
 
-    output_model = BarycenterCorrectionPrimitive.call(model)
+    output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
 
     mbjd, vel_bc = calc_solar_barycenter_corrections(mjd_mid, observatory="Keck-II")
     assert output_model.meta.target_barycentric_velocity == vel_bc[0]
@@ -79,7 +79,7 @@ def test_barycorr_preset_berv():
         }
     )
 
-    output_model = BarycenterCorrectionPrimitive.call(model)
+    output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
 
     assert output_model.meta.target_barycentric_velocity == 1244.0
     for fiber in range(1, model.num_fibers + 1):

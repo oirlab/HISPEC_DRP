@@ -4,7 +4,7 @@ import numpy as np
 
 from hispecdrp import JumpDetectionPrimitive
 from hispecdrp import datamodels
-from tests.utils import make_ramp_model
+from tests.test_utils import make_ramp_model
 
 
 def test_jump_detection_primitive():
@@ -43,12 +43,12 @@ def test_jump_detection_primitive():
         expected_dq_raw[read, row, col] = np.uint8(datamodels.DQ_FLAGS['JUMP_DET'])
 
     model_result = JumpDetectionPrimitive.call(
-        ramp_model.copy(), gain=gain_model, rn=rn_model, method='jwst', rejection_threshold=6.0
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='jwst', rejection_threshold=6.0, save_result=False
     )
     np.testing.assert_array_equal(model_result.dq_raw, expected_dq_raw)
 
     model_result = JumpDetectionPrimitive.call(
-        ramp_model.copy(), gain=gain_model, rn=rn_model, method='tpd', rejection_threshold=5.0
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='tpd', rejection_threshold=5.0, save_result=False
     )
     np.testing.assert_array_equal(model_result.dq_raw, expected_dq_raw)
 
@@ -56,11 +56,11 @@ def test_jump_detection_primitive():
     no_jumps = np.zeros(ramp_model.dq_raw.shape, dtype=np.uint8)
 
     model_result = JumpDetectionPrimitive.call(
-        ramp_model.copy(), gain=gain_model, rn=rn_model, method='jwst', rejection_threshold=100.0
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='jwst', rejection_threshold=100.0, save_result=False
     )
     np.testing.assert_array_equal(model_result.dq_raw, no_jumps)
 
     model_result = JumpDetectionPrimitive.call(
-        ramp_model.copy(), gain=gain_model, rn=rn_model, method='tpd', rejection_threshold=100.0
+        ramp_model.copy(), gain=gain_model, rn=rn_model, method='tpd', rejection_threshold=100.0, save_result=False
     )
     np.testing.assert_array_equal(model_result.dq_raw, no_jumps)

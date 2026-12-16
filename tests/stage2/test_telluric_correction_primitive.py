@@ -49,6 +49,7 @@ def test_telluric_correction_primitive(zemax_cals):
         lsf=cals['lsf'],
         show_preview=False,
         save_preview=False,
+        save_result=False,
     )
 
     # The pixels where the telluric model is below 0.5 are flagged TELLURIC.

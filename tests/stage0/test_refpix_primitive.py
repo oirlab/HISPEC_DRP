@@ -3,7 +3,7 @@
 import numpy as np
 
 from hispecdrp import RefPixelCorrectionPrimitive
-from tests.utils import make_ramp_model
+from tests.test_utils import make_ramp_model
 
 
 def test_refpix_primitive():
@@ -39,6 +39,7 @@ def test_refpix_primitive():
         n_ref_left=4,
         n_ref_right=4,
         run=True,
+        save_result=False,
     )
 
     for i in range(Nreads):

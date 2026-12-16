@@ -28,7 +28,7 @@ def test_gain_primitive():
         dq=np.zeros_like(gain_map, dtype=np.uint32),
     )
 
-    out = GainCorrectionPrimitive.call(l0_model, gain=gain_model)
+    out = GainCorrectionPrimitive.call(l0_model, gain=gain_model, save_result=False)
 
     # Rate should be rate_dn_s * gain -> e-/s
     expected_rate = rate_dn_s * gain_map
