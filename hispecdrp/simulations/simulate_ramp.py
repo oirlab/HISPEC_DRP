@@ -1,5 +1,6 @@
 """
-This module simulates up-the-ramp (UTR) reads of a star, so an L0 comes out of real ramp fitting.
+This module simulates up-the-ramp (UTR) reads of a star and the calibration sources, so an L0
+comes out of real ramp fitting.
 
 :func:`simulate_ramp` renders the same noiseless rate map as
 :func:`~hispecdrp.simulations.simulate_level0.simulate_L0` with
@@ -42,8 +43,7 @@ def simulate_ramp(
     wavesol: Any = "lfc",
     blaze: bool = True,
     throughput: bool = True,
-    sky_fiber: bool = False,
-    etalon_fiber: bool = False,
+    fibers: dict | None = None,
     tellurics: bool = False,
     gain: np.ndarray | float | bool | None = None,
     flat: np.ndarray | float | bool | None = None,
@@ -56,10 +56,11 @@ def simulate_ramp(
     seed: int | None = None,
 ) -> tuple[datamodels.RampModel, dict[str, datamodels.CalibrationModel]]:
     """
-    Simulates a ramp of a star and returns it with the detector calibrations it was made with.
+    Simulates a ramp of a star, the sky and the calibration sources and returns it with the
+    detector calibrations it was made with.
 
     The noiseless rate map comes from :func:`~hispecdrp.simulations.simulate_level0.make_rate_map`,
-    so the star, sky and etalon are rendered exactly as in
+    so the sources of each fiber are rendered exactly as in
     :func:`~hispecdrp.simulations.simulate_level0.simulate_L0`, and :func:`make_ramp_from_rate_map`
     reads it out. By default the gain, detector flat, bias, kTC noise, dark and read noise are
     taken from the calibration DB, Poisson noise is added and no nonlinearity is applied, which
@@ -67,10 +68,10 @@ def simulate_ramp(
     given as a value, or turned off.
 
     The length of the ramp is set by ``max_snr`` or by ``n_reads``; give exactly one of them. With
-    ``max_snr``, the exposure time is chosen as in ``simulate_L0``, so the brightest pixel of fiber 1
-    collects ``max_snr**2`` electrons, and the number of reads is rounded up to cover it. The signal
-    collects between the first and the last read, so the exposure time is
-    ``(n_reads - 1) * readtime``.
+    ``max_snr``, the exposure time is chosen as in ``simulate_L0``, so the brightest pixel of the
+    fibers that hold the star (of all fibers without a star) collects ``max_snr**2`` electrons,
+    and the number of reads is rounded up to cover it. The signal collects between the first and
+    the last read, so the exposure time is ``(n_reads - 1) * readtime``.
 
     The star is Doppler shifted by ``vel_star`` and by the exposure's barycentric velocity (BERV),
     which is written to ``meta.target_barycentric_velocity`` so Stage 2 uses the same value. The
@@ -83,10 +84,11 @@ def simulate_ramp(
     ----------
     spectrograph : str
         The spectrograph, 'BSPEC' or 'RSPEC'.
-    template : str, path, tuple or dict
-        The stellar template, as for ``simulate_L0``.
+    template : str, path, tuple, dict or None
+        The stellar template, as for ``simulate_L0``. It is required when a fiber holds the star,
+        and only then.
     mag_ab, mag_vega : float or None
-        The 2MASS magnitude of the star, in AB or Vega. One of them is required.
+        The 2MASS magnitude of the star, in AB or Vega. One of them is required with a template.
     filter_band : str
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
     vel_star : float
@@ -98,8 +100,8 @@ def simulate_ramp(
         Metadata of the exposure, as for ``simulate_L0``. Its ``mjd_start`` is the MJD of the first
         read.
     max_snr : float or None
-        The Poisson SNR of the brightest fiber 1 pixel, which sets the number of reads. It can't be
-        combined with ``n_reads``.
+        The Poisson SNR of the brightest pixel of the fibers that hold the star, or of all fibers
+        without a star, which sets the number of reads. It can't be combined with ``n_reads``.
     n_reads : int or None
         The number of reads in the ramp, at least 2. It can't be combined with ``max_snr``.
     readtime : float
@@ -110,10 +112,10 @@ def simulate_ramp(
         Whether to apply the sinc² blaze of the HDF model.
     throughput : bool
         Whether to apply the telescope and instrument throughput to the star and the sky.
-    sky_fiber : bool
-        Whether to add the sky to fiber 1 and render it alone in fiber 2.
-    etalon_fiber : bool
-        Whether to render a simultaneous etalon in fiber 3.
+    fibers : dict or None
+        The sources of each fiber, as for
+        :func:`~hispecdrp.simulations.simulate_level0.make_rate_map`. If None, the star is put
+        alone in fiber 1.
     tellurics : bool
         Whether to apply telluric absorption. This is not implemented yet.
     gain : np.ndarray, float, bool or None
@@ -176,7 +178,7 @@ def simulate_ramp(
     meta["target_barycentric_velocity"] = berv
 
     # ---------------- Noiseless rate map ----------------
-    rate, peak_rate_fib1, object_fibers = make_rate_map(
+    rate, peak_rate, object_fibers = make_rate_map(
         spectrograph=spectrograph,
         template=template,
         mag_ab=mag_ab,
@@ -189,14 +191,13 @@ def simulate_ramp(
         wavesol=wavesol,
         blaze=blaze,
         throughput=throughput,
-        sky_fiber=sky_fiber,
-        etalon_fiber=etalon_fiber,
+        fibers=fibers,
         tellurics=tellurics,
     )
 
     # ---------------- Number of reads ----------------
     if max_snr is not None:
-        n_reads = int(np.ceil(float(max_snr) ** 2 / peak_rate_fib1 / readtime)) + 1
+        n_reads = int(np.ceil(float(max_snr) ** 2 / peak_rate / readtime)) + 1
         n_reads = max(n_reads, 2)
         logger.info("max_snr=%.1f gives n_reads=%d with readtime=%.3g s.", max_snr, n_reads, readtime)
     exposure_time = (n_reads - 1) * readtime
@@ -204,9 +205,8 @@ def simulate_ramp(
     # ---------------- Metadata ----------------
     meta["mjd_mid"] = meta["mjd_start"] + exposure_time / 2 / 86400
     meta["exposure_time"] = float(exposure_time)
-    meta["object_fiber1"] = object_fibers[1]
-    meta["object_fiber2"] = object_fibers[2]
-    meta["object_fiber3"] = object_fibers[3]
+    for fiber, label in object_fibers.items():
+        meta[f"object_fiber{fiber}"] = label
     meta.setdefault("filename", "simulated_ramp.fits")
 
     # ---------------- Detector calibrations ----------------

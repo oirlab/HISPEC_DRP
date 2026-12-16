@@ -5,25 +5,9 @@ Port of the scripts ``create_hispec_detector_cals.py``, ``create_hispec_wavesol_
 ``create_hispec_fiberflat_cals.py`` and ``create_hispec_lfc_cals.py``. Calibrations are registered
 in the calibration store at ``KOA_CALIBRATION_CACHE`` unless ``register=False``.
 
-`make_hispec_cals` makes the calibrations for BSPEC and RSPEC in dependency order:
-
-1. Detector cals (`make_stage0_cals` defaults at full detector size, reference pixels flagged in the DQ),
-   with a straight-line nonlinearity cal, since the simulated reads are linear.
-2. ZEMAX wavelength solution from the HDF model (``zemax_wavesol``), the initial wavesol of the
-   fiberflat pipeline.
-3. First-pass trace positions, trace profiles and fiberflat from fiberflat rate maps rendered with
-   the ZEMAX model's wavelengths, and a first-pass LFC wavesol from one noiseless simulated LFC
-   rate map extracted with them. None of these are registered.
-4. Second-pass fiberflat cals from fiberflat rate maps rendered with the first-pass LFC wavesol,
-   not registered, and the LFC wavesol and LSF from the same LFC rate map extracted with them.
-5. Trace positions, trace profiles and fiberflat from fiberflat rate maps rendered with the LFC
-   wavesol of step 4, like the star spectra of ``simulate_L0``. A rate map holds the flux density
-   times each pixel's wavelength width, so a fiberflat rendered with other wavelengths than the star
-   has other pixel widths, and dividing the star by it leaves their ratio in the blaze-corrected
-   spectrum.
-6. HCL wavesol from one noiseless simulated HCL rate map, extracted with the cals of step 5.
-
-Every input frame is noiseless, and each cal is made from one frame, except the fiberflat cals,
+`get_zemax_sim_cals` makes the calibrations that go with stars rendered with the Zemax model's
+own wavelengths, and `get_zemax_sim_cal_paths` saves them in the HISPEC DRP cache. Every input
+frame is noiseless, and each cal is made from one frame, except the fiberflat cals,
 which need one frame per illuminated fiber. Nothing is coadded.
 
 `make_gascell_L0` simulates gas cell inputs; nothing from it goes in the calibrations.
@@ -49,14 +33,12 @@ from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 
 __all__ = [
     "add_noise_L0",
-    "get_sim_cal",
     "get_zemax_sim_cal_paths",
     "get_zemax_sim_cals",
     "make_dq_array_refchan",
     "make_fiberflat_L0",
     "make_fiberflat_cals",
     "make_gascell_L0",
-    "make_hispec_cals",
     "make_lfc_L0",
     "make_lfc_cals",
     "make_stage0_cals",
@@ -86,21 +68,6 @@ def _register(model, register: bool = True):
     with HISPECCalibrationStore(connect_remote=False) as store:
         path, _ = store.register_calibration(model)
     return path
-
-
-def get_sim_cal(cal_type: str, spectrograph: str) -> datamodels.CalibrationModel:
-    """
-    Returns the calibration of the given type and spectrograph from the calibration store that
-    KOA_CALIBRATION_CACHE points at, opened as a model.
-
-    The store must hold exactly one calibration of that type for that spectrograph, as a store
-    made by `make_hispec_cals` does, so no selection by date is needed.
-    """
-    with HISPECCalibrationStore(connect_remote=False) as store:
-        records = [r for r in store.query(cal_type=cal_type) if r['spectrograph'] == spectrograph]
-        assert len(records) == 1, f"Expected one {cal_type} for {spectrograph} in the cal DB, found {len(records)}."
-        path, _ = store.get_calibration(records[0])
-    return datamodels.open(path)
 
 
 #######################
@@ -183,6 +150,7 @@ def add_noise_L0(
     model.rate_err = rate_err.astype(np.float32)
     model.rate_var_poisson = var_poisson.astype(np.float32)
     model.rate_var_rnoise = var_rnoise.astype(np.float32)
+    model.meta.noiseless = False
     return model
 
 
@@ -351,13 +319,14 @@ def normalize_whitelight(wave: np.ndarray, spec: np.ndarray, flux_int: float = 1
 def make_fiberflat_L0(
     spectrograph: str,
     do_fibers: int | list[int],
-    output_dir: str,
+    output_dir: str | None = None,
     wavesol: datamodels.CalibrationModel | None = None,
 ) -> datamodels.L0Model:
-    """Simulate a noiseless 1000 K white-light rate map in the fibers do_fibers, save it as L0 and return the model.
+    """Simulate a noiseless 1000 K white-light rate map in the fibers do_fibers and return it as an L0 model.
 
     The rate map is rendered with the wavelengths of ``wavesol``, or of the ZEMAX model when it is
-    None. The file goes in output_dir with the suffix ``FIBERFLAT-FIB<fibers>`` (e.g. ``FIBERFLAT-FIB2``).
+    None. If output_dir is given, the L0 is also saved there with the suffix
+    ``FIBERFLAT-FIB<fibers>`` (e.g. ``FIBERFLAT-FIB2``); otherwise nothing is saved.
     """
     do_fibers = [int(f) for f in np.atleast_1d(do_fibers)]
     dq = make_dq_array_refchan()
@@ -394,7 +363,8 @@ def make_fiberflat_L0(
             'WHITELIGHT' if fiber in do_fibers else 'BLOCKED'
         )
     #model.config.set_meta_defaults(model)
-    model.save(output_dir=output_dir, suffix='FIBERFLAT-FIB' + ''.join(str(f) for f in do_fibers))
+    if output_dir is not None:
+        model.save(output_dir=output_dir, suffix='FIBERFLAT-FIB' + ''.join(str(f) for f in do_fibers))
     return model
 
 
@@ -613,66 +583,21 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
 #### All calibrations ####
 ###########################
 
-def make_hispec_cals(output_dir: str) -> dict[str, dict[str, str]]:
-    """Build and register all shared calibrations; L0/L1 inputs are saved under output_dir.
-
-    For BSPEC and RSPEC: the detector cals, the simulated wavesol, the fiberflat cals, the LFC wavesol
-    and LSF, and the HCL wavesol. Returns ``{spectrograph: {name: path}}``.
-    """
-    os.makedirs(output_dir, exist_ok=True)
-    paths = {}
-    for spectrograph in ('BSPEC', 'RSPEC'):
-        out = paths[spectrograph] = {}
-        out.update(make_stage0_cals(
-            shape=SHAPE,
-            nonlin_coeffs=np.array([1.0, 0.0]),  # A straight line: the reads are linear.
-            dq=make_dq_array_refchan(),
-            meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
-        ))
-        out['zemax_wavesol'] = make_zemax_wavesol(spectrograph)
-        # One noiseless LFC rate map; simulated cals never need coadding.
-        lfc_model_L0 = make_lfc_L0(spectrograph)
-        lfc_model_L0.save(output_dir=output_dir, suffix='LFC')
-        out['lfc_L0'] = lfc_model_L0._filepath
-        # First pass: fiberflat cals rendered with the ZEMAX wavelengths, and the LFC cals extracted
-        # with them. Neither is registered. The fiberflat L0 files are overwritten by later passes.
-        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir) for fiber in FIBERS]
-        ff_cals = make_fiberflat_cals(ff_models_L0, register=False)
-        lfc_cals = make_lfc_cals(lfc_model_L0, ff_cals['tracepos'], ff_cals['traceprof'], ff_cals['fiberflat'], register=False)
-        # Second pass: fiberflat cals rendered with the first-pass LFC wavesol, and the registered
-        # LFC cals extracted with them.
-        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir, wavesol=lfc_cals['lfc_wavesol']) for fiber in FIBERS]
-        ff_cals = make_fiberflat_cals(ff_models_L0, register=False)
-        out.update(make_lfc_cals(lfc_model_L0, ff_cals['tracepos'], ff_cals['traceprof'], ff_cals['fiberflat']))
-        del lfc_model_L0, lfc_cals, ff_cals
-        # The registered fiberflat cals are rendered with the registered LFC wavesol, like the star spectra.
-        lfc_wavesol = get_sim_cal('lfc_wavesol', spectrograph)
-        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, output_dir, wavesol=lfc_wavesol) for fiber in FIBERS]
-        out['fiberflat_L0'] = [model._filepath for model in ff_models_L0]
-        out.update(make_fiberflat_cals(ff_models_L0))
-        del ff_models_L0
-        hcl_model_L0 = make_hcl_L0(spectrograph)
-        hcl_model_L0.save(output_dir=output_dir, suffix='HCL')
-        out['hcl_L0'] = hcl_model_L0._filepath
-        out.update(make_hcl_cals(hcl_model_L0))
-        del hcl_model_L0
-    return paths
-
-
 def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationModel]:
     """
     Builds the simulated calibrations that go with stars rendered with the Zemax model's own
     wavelengths and returns them in memory.
 
-    They are the stage 0 detector cals, made as `make_hispec_cals` makes them (``'dq'``,
-    ``'nonlin'``, ``'saturation'``, ``'gain'``, ``'bias'``, ``'rn'``, ``'dark'`` and
-    ``'detflat'``), the ``'zemax_wavesol'``, and the ``'tracepos'``, ``'traceprof'`` and
+    They are the stage 0 detector cals (``'dq'``, ``'nonlin'``, ``'saturation'``, ``'gain'``,
+    ``'bias'``, ``'rn'``, ``'dark'`` and ``'detflat'``), made with `make_stage0_cals` at the full
+    detector size with the reference pixels flagged in the DQ and a straight-line nonlinearity cal,
+    the ``'zemax_wavesol'``, and the ``'tracepos'``, ``'traceprof'`` and
     ``'fiberflat'`` cals made from one fiberflat per fiber rendered with the Zemax wavelengths
     (``wavesol=None``) and given the ``zemax_wavesol``. They also hold the ``'lfc_wavesol'`` and
     ``'lsf'`` cals of `make_lfc_cals`, made from one noiseless LFC rate map rendered with the Zemax
     wavelengths, extracted with those fiberflat cals and given the ``zemax_wavesol`` as its initial
-    wavesol. None of them is saved or registered in a cal DB. The fiberflat L0 frames they are made
-    from are saved in a temporary directory that is deleted afterward.
+    wavesol. None of them, nor the fiberflat L0 frames they are made from, is saved or registered
+    in a cal DB.
 
     Parameters
     ----------
@@ -684,8 +609,6 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
     dict
         The calibration models, keyed by the names above.
     """
-    import tempfile
-
     spectrograph = spectrograph.upper()
     cals = make_stage0_cals(
         shape=SHAPE,
@@ -695,9 +618,8 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
         register=False,
     )
     cals['zemax_wavesol'] = make_zemax_wavesol(spectrograph, register=False)
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, tmp_dir, wavesol=None) for fiber in FIBERS]
-        cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
+    ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, wavesol=None) for fiber in FIBERS]
+    cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
     lfc_model_L0 = make_lfc_L0(spectrograph)
     cals.update(make_lfc_cals(
         lfc_model_L0,
