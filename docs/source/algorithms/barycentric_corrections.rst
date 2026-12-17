@@ -19,7 +19,7 @@ The velocity is ``get_BC_vel`` with ``zmeas=0`` and ``predictive=False``. ``bary
 
    1 + z_\mathrm{true} = (1 + z_B)(1 + z_\mathrm{meas}),
 
-so with :math:`z_\mathrm{meas} = 0` it returns :math:`v_\mathrm{bc} = c\,z_B`. The correction is multiplicative in :math:`1 + z`, not a velocity to be subtracted, which is why the CCF (see :doc:`stellar_rvs_ccf`) divides the mask wavelengths by :math:`1 + v_\mathrm{bc}/c`. The time stamp ``MBJD`` is the BJD_TDB from ``JDUTC_to_BJDTDB`` minus 2400000.5.
+so with :math:`z_\mathrm{meas} = 0` it returns :math:`v_\mathrm{BERV} = c\,z_B`. The correction is multiplicative in :math:`1 + z`, not a velocity to be subtracted, which is why the CCF (see :doc:`stellar_rvs_ccf`) divides the mask wavelengths by :math:`1 + v_\mathrm{BERV}/c`. The time stamp ``MBJD`` is the BJD_TDB from ``JDUTC_to_BJDTDB`` minus 2400000.5.
 
 Solar RVs and Heliocentric Corrections
 --------------------------------------
@@ -28,6 +28,6 @@ The target is treated as the Sun when ``solar=True``, or, when ``solar`` is None
 
 .. math::
 
-   1 + \frac{v_\mathrm{bc}}{c} = \frac{1}{1 + z_\mathrm{pred}},
+   1 + \frac{v_\mathrm{BERV}}{c} = \frac{1}{1 + z_\mathrm{pred}},
 
 so that the CCF, used in the same way as for a star, gives an RV of zero for a quiet Sun. The RV that remains is the Sun's own: activity, and the convective blueshift that ``barycorrpy`` leaves out. With ``predictive=False`` (:math:`z_B`), the RV would keep the planets' reflex motion and the gravitational redshift. The time stamp is the heliocentric HJD_TDB from ``JDUTC_to_HJDTDB``, minus 2400000.5, and is stored in the same ``MBJD`` column.
