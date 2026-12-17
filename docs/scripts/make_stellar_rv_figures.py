@@ -1,11 +1,8 @@
 """
 Makes the schematic figures of the stellar line mask and stellar RV CCF pages of the documentation.
 
-The figures show made-up lines, spectra and CCFs, not real data. The line masks are found with
-:func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines` and filtered with
-:func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`, and the CCFs are fit with
-:func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`, so the figures show what the
-code does with these inputs. Run it from the repository root with::
+The figures show made-up lines, spectra and CCFs, not real data, and don't use the DRP. Run it
+from the repository root with::
 
     python docs/scripts/make_stellar_rv_figures.py
 
@@ -20,22 +17,12 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import scipy.constants
 from matplotlib.patches import ConnectionPatch, FancyArrowPatch, FancyBboxPatch
 from scipy.interpolate import CubicSpline
 
-from hispecdrp.primitives.utils.ccf.ccf_fitting import calc_ccf_metrics
-from hispecdrp.primitives.utils.ccf.line_masks import filter_blended_lines, find_stellar_lines, LineMask
-
 OUTPUT_DIR = Path(__file__).resolve().parents[1] / "source" / "_static" / "images" / "algorithms"
 
-# The speed of light in km/s
-C_KM_S = scipy.constants.c / 1e3
-
-# The primitive's default line filters
-BLEND_SEPARATION = 10.0e3
-MAX_BLEND_RATIO = 0.1
-MIN_DEPTH = 0.02
+# The primitive's default asymmetry cut
 MAX_ASYMMETRY = 0.075
 
 KEPT_COLOR = "crimson"
@@ -64,6 +51,22 @@ def make_gaussian_lines(x, centers, depths, sigma):
     for center, depth in zip(centers, depths):
         flux -= depth * np.exp(-0.5 * ((x - center) / sigma) ** 2)
     return flux
+
+
+def get_bottom(spline, lo, hi):
+    """Returns the velocity of the lowest point of a spline between lo and hi (km/s), on a 0.0001 km/s grid."""
+    vel = np.arange(lo, hi, 1e-4)
+    return vel[np.argmin(spline(vel))]
+
+
+def get_asymmetry(spline, bottom):
+    """Returns the asymmetry of a line about its bottom out to 2 km/s, as defined on the line mask page."""
+    shift = np.linspace(0.0, 2.0, 200)
+    f_red = spline(bottom + shift)
+    f_blue = spline(bottom - shift)
+    f_sym = 0.5 * (f_red + f_blue)
+    f_asym = 0.5 * (f_red - f_blue)
+    return np.trapezoid(np.abs(f_asym), shift) / np.trapezoid(np.abs(1.0 - f_sym), shift)
 
 
 FLOW_COLOR = "#4a6fa5"
@@ -170,40 +173,34 @@ def make_line_mask_example():
     """Makes the figure of the lines a mask holds over its spectrum, and which ones the CCF keeps."""
     # Lines 1 km/s wide (sigma), like PHOENIX lines at their native resolution, on a velocity axis
     vel = np.arange(-90.0, 110.0, 0.1)
-    wave = 1.0 * (1 + vel / C_KM_S)
-    centers = [-65.0, -40.0, -8.0, -3.0, 30.0, 31.8, 55.0, 85.0]
-    depths = [0.55, 0.30, 0.50, 0.35, 0.60, 0.40, 0.015, 0.45]
-    flux = make_gaussian_lines(vel, centers, depths, 1.0)
+    flux = make_gaussian_lines(
+        vel, [-65.0, -40.0, -8.0, -3.0, 30.0, 31.8, 55.0, 85.0], [0.55, 0.30, 0.50, 0.35, 0.60, 0.40, 0.015, 0.45], 1.0,
+    )
+    spline = CubicSpline(vel, flux)
 
-    line_centers, line_depths, asymmetry, prominence = find_stellar_lines(wave, flux)
-    line_mask = LineMask(line_centers, line_depths, asymmetry=asymmetry, prominence=prominence)
-    kept = filter_blended_lines(line_mask, BLEND_SEPARATION, MAX_BLEND_RATIO, MIN_DEPTH, MAX_ASYMMETRY)
-    blend_only = filter_blended_lines(line_mask, BLEND_SEPARATION, MAX_BLEND_RATIO, 0.0, np.inf)
-    line_vel = (line_centers / 1.0 - 1) * C_KM_S
+    # The lines of the mask and why the CCF keeps or rejects each one. The lines at 30 and 31.8 km/s
+    # blend into a single minimum, which is the mask's only line there.
+    blend_bottom = get_bottom(spline, 28.0, 34.0)
+    line_vel = np.array([-65.0, -40.0, -8.0, -3.0, blend_bottom, 55.0, 85.0])
+    line_depths = 1.0 - spline(line_vel)
+    reasons = ["kept", "kept", "blended", "blended", f"asymmetric\n({get_asymmetry(spline, blend_bottom):.3f})", "shallow", "kept"]
 
     fig, ax = plt.subplots(figsize=(10, 3.4))
     ax.plot(vel, flux, color="black", linewidth=1)
     n_blended = 0
-    for i in range(len(line_mask)):
-        is_kept = np.isin(line_centers[i], kept.centers)
+    for v, depth, reason in zip(line_vel, line_depths, reasons):
+        is_kept = reason == "kept"
         color = KEPT_COLOR if is_kept else REJECTED_COLOR
-        ax.plot([line_vel[i], line_vel[i]], [1.0, 1.0 - line_depths[i]], color=color, linewidth=2.5)
+        ax.plot([v, v], [1.0, 1.0 - depth], color=color, linewidth=2.5)
         xytext = (0, -14)
         ha = "center"
-        if is_kept:
-            reason = "kept"
-        elif not np.isin(line_centers[i], blend_only.centers):
-            reason = "blended"
+        if reason == "blended":
             # The two lines of the blended pair are labeled on their outer sides
             xytext = (-6, -14) if n_blended == 0 else (6, -14)
             ha = "right" if n_blended == 0 else "left"
             n_blended += 1
-        elif line_depths[i] < MIN_DEPTH:
-            reason = "shallow"
-        else:
-            reason = f"asymmetric\n({asymmetry[i]:.3f})"
         ax.annotate(
-            reason, (line_vel[i], 1.0 - line_depths[i]), xytext=xytext, textcoords="offset points",
+            reason, (v, 1.0 - depth), xytext=xytext, textcoords="offset points",
             ha=ha, va="top", fontsize=8, color=color if is_kept else "dimgray",
         )
     ax.annotate(
@@ -223,10 +220,10 @@ def make_line_mask_example():
 def make_asymmetric_line_figure():
     """Makes the figure of two nearly blended lines with a single minimum, which the asymmetry cut rejects."""
     vel = np.arange(-40.0, 40.0, 0.02)
-    wave = 1.0 * (1 + vel / C_KM_S)
     flux = make_gaussian_lines(vel, [0.0, 1.8], [0.6, 0.4], 1.0)
-    line_centers, line_depths, asymmetry, prominence = find_stellar_lines(wave, flux)
-    bottom = (line_centers[0] - 1.0) * C_KM_S
+    spline = CubicSpline(vel, flux)
+    bottom = get_bottom(spline, -2.0, 4.0)
+    asymmetry = get_asymmetry(spline, bottom)
 
     fig, (ax_line, ax_fold) = plt.subplots(1, 2, figsize=(10, 3.4), gridspec_kw={"width_ratios": [1.3, 1]})
 
@@ -234,7 +231,7 @@ def make_asymmetric_line_figure():
     ax_line.plot(vel, make_gaussian_lines(vel, [0.0], [0.6], 1.0), color="gray", linestyle=":", linewidth=1, label="Line 1")
     ax_line.plot(vel, make_gaussian_lines(vel, [1.8], [0.4], 1.0), color="gray", linestyle="--", linewidth=1, label="Line 2")
     ax_line.plot(vel, flux, color="black", linewidth=1.5, label="Spectrum")
-    ax_line.plot(bottom, 1.0 - line_depths[0], "o", color=KEPT_COLOR, label="The only minimum found")
+    ax_line.plot(bottom, spline(bottom), "o", color=KEPT_COLOR, label="The only minimum found")
     ax_line.annotate(
         "the red side almost\nlevels off, but has\nno minimum of its own", xy=(2.3, 0.55), xytext=(3.4, 0.38),
         fontsize=8, arrowprops={"arrowstyle": "->", "color": "dimgray"},
@@ -243,11 +240,10 @@ def make_asymmetric_line_figure():
     ax_line.set_xlabel("Velocity (km/s)")
     ax_line.set_ylabel("Flux / continuum")
     ax_line.legend(loc="lower left", frameon=False, fontsize=8)
-    ax_line.set_title("(a) Two lines blended into one minimum", fontsize=10)
+    ax_line.set_title("(a) Two lines blended into one minimum", fontsize=12)
 
     # The two sides of the minimum folded onto each other
     shift = np.linspace(0.0, 4.0, 400)
-    spline = CubicSpline(vel, flux)
     f_red = spline(bottom + shift)
     f_blue = spline(bottom - shift)
     ax_fold.plot(shift, f_blue, color=BLUE, label=r"blue side, $f(\lambda_0 - x)$")
@@ -257,13 +253,13 @@ def make_asymmetric_line_figure():
     ax_fold.axvline(2.0, color="dimgray", linestyle="--", linewidth=1)
     ax_fold.text(2.05, 0.5, "2 km/s", fontsize=8, color="dimgray")
     ax_fold.text(
-        0.97, 0.05, f"asymmetry = {asymmetry[0]:.3f} > {MAX_ASYMMETRY}\nso the line is rejected",
+        0.97, 0.05, f"asymmetry = {asymmetry:.3f} > {MAX_ASYMMETRY}\nso the line is rejected",
         transform=ax_fold.transAxes, ha="right", va="bottom", fontsize=8.5,
     )
     ax_fold.set_xlabel("Distance from the minimum, x (km/s)")
     ax_fold.set_ylabel("Flux / continuum")
     ax_fold.legend(loc="upper left", frameon=False, fontsize=8)
-    ax_fold.set_title("(b) The two sides of the minimum", fontsize=10)
+    ax_fold.set_title("(b) The two sides of the minimum", fontsize=12)
     fig.tight_layout()
     save_figure(fig, "line_mask_asymmetric_blend")
 
@@ -278,14 +274,14 @@ def make_mask_ccf_figure():
     ccf = np.array([np.sum(line_depth * np.interp(line_x + v, x, flux)) / np.sum(line_depth) for v in vel_grid])
 
     trial_vels = [-2.5, 0.0, 4.0]
-    labels = [r"$v_1 < v_\star$", r"$v_2 = v_\star$", r"$v_3 > v_\star$"]
+    labels = [r"$v_1$", r"$v_2$", r"$v_3$"]
     fig = plt.figure(figsize=(11, 5.2))
     grid = fig.add_gridspec(3, 2, width_ratios=[1.6, 1], wspace=0.35, hspace=0.45)
     ax_ccf = fig.add_subplot(grid[:, 1])
     ax_ccf.plot(vel_grid, ccf, color="black", linewidth=1.5)
-    ax_ccf.set_xlabel("Trial velocity v (km/s)")
-    ax_ccf.set_ylabel("CCF: weighted mean flux of the lines")
-    ax_ccf.set_title("The CCF", fontsize=10)
+    ax_ccf.set_xlabel("Trial velocity v (km/s)", fontsize=12)
+    ax_ccf.set_ylabel("CCF: weighted mean flux of the lines", fontsize=12)
+    ax_ccf.set_title("The CCF", fontsize=12)
 
     for row, (v, label) in enumerate(zip(trial_vels, labels)):
         ax = fig.add_subplot(grid[row, 0])
@@ -299,14 +295,14 @@ def make_mask_ccf_figure():
         ax.set_xlim(-45, 45)
         ax.set_yticks([])
         ax.spines["left"].set_visible(False)
-        ax.text(0.01, 0.06, f"mask at {label}", transform=ax.transAxes, fontsize=9)
+        ax.text(0.01, 0.06, f"mask at {label}", transform=ax.transAxes, fontsize=12)
         if row == 0:
-            ax.set_title("Mask lines (weight = stick length) shifted to a trial velocity", fontsize=10)
+            ax.set_title("Mask lines (weight = stick length) shifted to a trial velocity", fontsize=12)
         if row == 2:
-            ax.set_xlabel("Velocity along the spectrum (km/s)")
+            ax.set_xlabel("Velocity along the spectrum (km/s)", fontsize=12)
         ccf_value = np.interp(v, vel_grid, ccf)
         ax_ccf.plot(v, ccf_value, "o", color=KEPT_COLOR, markersize=7)
-        ax_ccf.annotate(label, (v, ccf_value), xytext=(8, -4), textcoords="offset points", fontsize=9)
+        ax_ccf.annotate(label, (v, ccf_value), xytext=(8, -4), textcoords="offset points", fontsize=18)
         arrow = ConnectionPatch(
             xyA=(45, 0.65), coordsA=ax.transData, xyB=(v, ccf_value), coordsB=ax_ccf.transData,
             arrowstyle="-|>", color="dimgray", linewidth=1, mutation_scale=12,
@@ -344,7 +340,7 @@ def make_line_sampling_figure():
     ax_delta.annotate("delta line at its\nshifted center", xy=(center, 0.95), xytext=(1.3, 0.95), fontsize=8,
                       arrowprops={"arrowstyle": "->", "color": "dimgray"})
     ax_delta.set_ylabel("Flux")
-    ax_delta.set_title("(a) Delta line: the interpolant at one point", fontsize=10)
+    ax_delta.set_title("(a) Delta line: the interpolant at one point", fontsize=12)
     ax_delta.legend(loc="lower left", frameon=False, fontsize=8)
 
     # A tophat line takes the mean of the interpolant over its shifted edges
@@ -360,7 +356,7 @@ def make_line_sampling_figure():
     ax_tophat.annotate("", xy=(left, 1.08), xytext=(right, 1.08), arrowprops={"arrowstyle": "<->", "color": KEPT_COLOR})
     ax_tophat.text(0.5 * (left + right), 1.1, "mask_line_width", ha="center", va="bottom", fontsize=8, color=KEPT_COLOR)
     ax_tophat.set_ylim(0.3, 1.18)
-    ax_tophat.set_title("(b) Tophat line: the mean over its width", fontsize=10)
+    ax_tophat.set_title("(b) Tophat line: the mean over its width", fontsize=12)
     fig.tight_layout()
     save_figure(fig, "stellar_rv_line_sampling")
 
@@ -401,33 +397,31 @@ def make_chunking_figure():
 
 def make_gaussian_fit_figure():
     """Makes the figure of the Gaussian fit to a CCF and the window of its RV error."""
+    # A made-up CCF: a Gaussian plus noise. The "fit" drawn is the Gaussian it was made from.
     rng = np.random.default_rng(3)
     vel = np.arange(-10000.0, 10000.0 + 20.0, 40.0)
-    ccf_true = 0.95 - 0.35 * np.exp(-0.5 * ((vel - 400.0) / 3000.0) ** 2)
-    ccf_err = np.full(len(vel), 0.004)
-    ccf = ccf_true + ccf_err * rng.standard_normal(len(vel))
-    metrics = calc_ccf_metrics(vel, -ccf, 0.0, ccf_err, absorption=False, calc_bis=False)
-    sigma = metrics.fwhm / (2 * np.sqrt(2 * np.log(2)))
-    model = -(metrics.contrast * np.exp(-0.5 * ((vel - metrics.rv) / sigma) ** 2) + metrics.offset)
-    offset = -metrics.offset
+    rv = 400.0
+    sigma = 3000.0
+    fwhm = 2 * np.sqrt(2 * np.log(2)) * sigma
+    contrast = 0.35
+    offset = 0.95
+    model = offset - contrast * np.exp(-0.5 * ((vel - rv) / sigma) ** 2)
+    ccf = model + 0.004 * rng.standard_normal(len(vel))
 
     v = vel / 1e3
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.plot(v[::5], ccf[::5], ".", color="gray", markersize=4, label="CCF (every 5th point)")
     ax.plot(v, model, color=KEPT_COLOR, linewidth=1.8, label="Gaussian fit")
-    half = 0.425 * metrics.fwhm / 1e3
-    ax.axvspan(metrics.rv / 1e3 - half, metrics.rv / 1e3 + half, color=BLUE, alpha=0.12, label="RV_ERR window, ±0.425 FWHM")
+    half = 0.5 * fwhm / 1e3
+    ax.axvspan(rv / 1e3 - half, rv / 1e3 + half, color=BLUE, alpha=0.12, label="RV_ERR window, ±0.5 FWHM")
     ax.axhline(offset, color="dimgray", linestyle="--", linewidth=1)
     ax.text(-9.8, offset + 0.01, "offset", fontsize=8, color="dimgray")
-    ax.axvline(metrics.rv / 1e3, color="black", linewidth=1)
-    ax.text(metrics.rv / 1e3 + 0.15, 0.53, f"RV = {metrics.rv:.0f} m/s", fontsize=9)
-    half_level = offset - 0.5 * metrics.contrast
-    ax.annotate("", xy=(metrics.rv / 1e3 - 0.5 * metrics.fwhm / 1e3, half_level), xytext=(metrics.rv / 1e3 + 0.5 * metrics.fwhm / 1e3, half_level),
+    ax.axvline(rv / 1e3, color="black", linewidth=1)
+    ax.text(rv / 1e3 + 0.15, 0.53, f"RV = {rv:.0f} m/s", fontsize=9)
+    half_level = offset - 0.5 * contrast
+    ax.annotate("", xy=(rv / 1e3 - 0.5 * fwhm / 1e3, half_level), xytext=(rv / 1e3 + 0.5 * fwhm / 1e3, half_level),
                 arrowprops={"arrowstyle": "<->", "color": "black"})
-    ax.text(metrics.rv / 1e3 + 0.5 * metrics.fwhm / 1e3 + 0.2, half_level, "FWHM", va="center", fontsize=9)
-    ax.annotate("", xy=(6.5, offset - metrics.contrast), xytext=(6.5, offset), arrowprops={"arrowstyle": "<->", "color": "black"})
-    ax.text(6.7, offset - 0.5 * metrics.contrast, "contrast", va="center", fontsize=9)
-    ax.axhline(offset - metrics.contrast, xmin=0.7, xmax=0.85, color="black", linewidth=0.8, linestyle=":")
+    ax.text(rv / 1e3 + 0.5 * fwhm / 1e3 + 0.2, half_level, "FWHM", va="center", fontsize=9)
     ax.set_xlabel("Trial velocity (km/s)")
     ax.set_ylabel("CCF")
     ax.set_ylim(0.5, 1.0)
@@ -439,13 +433,21 @@ def make_bisector_figure():
     """Makes the figure of the line bisector of an asymmetric CCF and its bisector inverse slope."""
     vel = np.arange(-10000.0, 10000.0 + 20.0, 40.0)
     ccf = 1.0 - 0.36 * np.exp(-0.5 * (vel / 3000.0) ** 2) - 0.1 * np.exp(-0.5 * ((vel - 3500.0) / 2500.0) ** 2)
-    metrics = calc_ccf_metrics(vel, -ccf, 0.0, np.zeros(len(vel)), absorption=False, calc_bis=True)
 
-    # The bisector code measures depth from the mean of the CCF's two ends toward its minimum
+    # The bisector as the CCF page describes it: the depth is measured from the mean of the CCF's two
+    # ends toward its minimum, and at 99 levels from 1% to 99% of the depth the midpoint of the two
+    # flanks, found by linear interpolation outward from the minimum, is the bisector.
     continuum = 0.5 * (ccf[0] + ccf[-1])
     full_depth = continuum - ccf.min()
-    levels = continuum - metrics.bis_levels * full_depth
     i_min = np.argmin(ccf)
+    fractions = np.arange(1, 100) / 100
+    levels = continuum - fractions * full_depth
+    bisector = 0.5 * (
+        np.interp(levels, ccf[:i_min + 1][::-1], vel[:i_min + 1][::-1]) + np.interp(levels, ccf[i_min:], vel[i_min:])
+    )
+    bis_shallow = np.mean(bisector[(fractions >= 0.10) & (fractions <= 0.40)])
+    bis_core = np.mean(bisector[(fractions >= 0.55) & (fractions <= 0.90)])
+    bis = bis_shallow - bis_core
 
     fig, (ax_ccf, ax_bis) = plt.subplots(1, 2, figsize=(10, 4.2), sharey=True, gridspec_kw={"width_ratios": [1.3, 1]})
     ax_ccf.plot(vel / 1e3, ccf, color="black", linewidth=1.5, label="CCF")
@@ -456,28 +458,28 @@ def make_bisector_figure():
         ax_ccf.plot([v_blue / 1e3, v_red / 1e3], [level, level], color="gray", linewidth=0.8)
         ax_ccf.plot([v_blue / 1e3, v_red / 1e3], [level, level], "o", color="gray", markersize=3)
         ax_ccf.plot(0.5 * (v_blue + v_red) / 1e3, level, "o", color=KEPT_COLOR, markersize=4)
-    ax_ccf.plot(metrics.bisector / 1e3, levels, color=KEPT_COLOR, linewidth=1.5, label="bisector (midpoints)")
+    ax_ccf.plot(bisector / 1e3, levels, color=KEPT_COLOR, linewidth=1.5, label="bisector (midpoints)")
     ax_ccf.set_xlabel("Trial velocity (km/s)")
     ax_ccf.set_ylabel("CCF")
     ax_ccf.legend(loc="lower left", frameon=False, fontsize=8)
-    ax_ccf.set_title("(a) Midpoints of the CCF at each level", fontsize=10)
+    ax_ccf.set_title("(a) Midpoints of the CCF at each level", fontsize=12)
 
     # The bisector stretched in velocity, with the shallow and core regions
-    for (lo, hi), name in (((0.10, 0.40), "shallow, 10–40%"), ((0.55, 0.90), "core, 55–90%")):
+    for (lo, hi), name in (((0.10, 0.40), "shallow, 10–40%"), ((0.55, 0.90), "core, 55-90%")):
         ax_bis.axhspan(continuum - hi * full_depth, continuum - lo * full_depth, color=BLUE, alpha=0.1)
         ax_bis.text(0.02, continuum - 0.5 * (lo + hi) * full_depth, name, transform=ax_bis.get_yaxis_transform(), ha="left", va="center", fontsize=8)
-    ax_bis.plot(metrics.bisector, levels, color=KEPT_COLOR, linewidth=1.5)
+    ax_bis.plot(bisector, levels, color=KEPT_COLOR, linewidth=1.5)
     y_shallow = continuum - 0.25 * full_depth
     y_core = continuum - 0.725 * full_depth
-    ax_bis.plot([metrics.bis_shallow] * 2, [continuum - 0.4 * full_depth, continuum - 0.1 * full_depth], color="black", linewidth=1.5)
-    ax_bis.plot([metrics.bis_core] * 2, [continuum - 0.9 * full_depth, continuum - 0.55 * full_depth], color="black", linewidth=1.5)
-    ax_bis.text(metrics.bis_shallow, continuum - 0.08 * full_depth, r"$v_\mathrm{shallow}$", ha="center", va="bottom", fontsize=9)
-    ax_bis.text(metrics.bis_core, continuum - 0.92 * full_depth, r"$v_\mathrm{core}$", ha="center", va="top", fontsize=9)
+    ax_bis.plot([bis_shallow] * 2, [continuum - 0.4 * full_depth, continuum - 0.1 * full_depth], color="black", linewidth=1.5)
+    ax_bis.plot([bis_core] * 2, [continuum - 0.9 * full_depth, continuum - 0.55 * full_depth], color="black", linewidth=1.5)
+    ax_bis.text(bis_shallow, continuum - 0.08 * full_depth, r"$v_\mathrm{shallow}$", ha="center", va="bottom", fontsize=9)
+    ax_bis.text(bis_core, continuum - 0.92 * full_depth, r"$v_\mathrm{core}$", ha="center", va="top", fontsize=9)
     y_arrow = 0.5 * (y_shallow + y_core)
-    ax_bis.annotate("", xy=(metrics.bis_shallow, y_arrow), xytext=(metrics.bis_core, y_arrow), arrowprops={"arrowstyle": "->", "color": "black"})
-    ax_bis.text(0.5 * (metrics.bis_shallow + metrics.bis_core), y_arrow + 0.005, f"BIS = {metrics.bis:.0f} m/s", ha="center", va="bottom", fontsize=9)
+    ax_bis.annotate("", xy=(bis_shallow, y_arrow), xytext=(bis_core, y_arrow), arrowprops={"arrowstyle": "->", "color": "black"})
+    ax_bis.text(0.5 * (bis_shallow + bis_core), y_arrow + 0.005, f"BIS = {bis:.0f} m/s", ha="center", va="bottom", fontsize=9)
     ax_bis.set_xlabel("Bisector velocity (m/s)")
-    ax_bis.set_title("(b) The bisector, stretched in velocity", fontsize=10)
+    ax_bis.set_title("(b) The bisector, stretched in velocity", fontsize=12)
     fig.tight_layout()
     save_figure(fig, "stellar_rv_bisector")
 

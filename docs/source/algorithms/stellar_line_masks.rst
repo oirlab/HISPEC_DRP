@@ -39,7 +39,7 @@ The mask keeps every line, blended or not. Lines with a prominence below 0.01 ar
 .. figure:: /_static/images/algorithms/line_mask_example.svg
    :width: 100%
 
-   A made-up spectrum with lines 1 km/s wide, and the mask that :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines` finds in it. Each stick runs from the continuum down to the line's weight. With the default parameters below, the CCF uses the red lines and rejects the gray ones.
+   A made-up spectrum with lines 1 km/s wide, and the lines of its mask. Each stick runs from the continuum down to the line's weight. With the default parameters below, the CCF uses the red lines and rejects the gray ones.
 
 Mask Files
 ----------
