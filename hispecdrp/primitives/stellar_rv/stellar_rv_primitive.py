@@ -159,12 +159,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         or the simulators write, or 0 when that is unset. It enters the CCF as
         :math:`\\lambda_{\\rm obs} = \\lambda_{\\rm rest}(1+v/c)/(1+v_{\\rm bc}/c)` for ``line_mask``, and
         as the same shift in :math:`\\ln\\lambda` for ``template``. See :meth:`get_barycentric_velocity`.
-    ccf_min_good_pixels : int
-        **Default:** ``9``. **Both algorithms:** minimum unmasked finite spectral pixels per
-        **chunk** required to form a CCF and fit an RV. For ``line_mask`` this is
-        ``min_good_pixels`` in
-        :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`; for
-        ``template`` it gates the Numba per-chunk CCF and the Python per-chunk fit.
     output_model : str
         **Default:** ``"L2Model"``. Datamodel type name passed to
         :meth:`~hispecdrp.primitives.base_primitive.BasePrimitive.get_output_model` when cloning
@@ -205,7 +199,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
         "vel_half_window": 10000.0,  # m/s; half width of the CCF velocity grid, before vsini is added
         "vel_bc": None,  # m/s; None -> meta.target_barycentric_velocity
-        "ccf_min_good_pixels": 9,
         # --- Output & compute ---
         "output_model": "L2Model",
         "max_cores": None,
@@ -574,7 +567,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             chunk_mode=chunk_mode,
             line_width=line_width,
             interp=self.mask_interp,
-            min_good_pixels=self.ccf_min_good_pixels,
             max_cores=self.max_cores,
         )
 
@@ -598,9 +590,11 @@ class StellarRVCCFPrimitive(BasePrimitive):
         or the MAD of the chunk RVs over :math:`\\sqrt{N}` when that is larger.
 
         The INLIER column of ``rvccf_fib{fiber}`` is set to 1 for the chunks used and 0 for the
-        others, and ``rvccfavg_fib{fiber}`` is set to a one-row table with the RV, its error and
-        the mean wavelength of the chunks used. MBJDW, BERVW, RESOLUTION, TELL_ABS, RV_ABS and
-        RV_ABS_ERR are not computed yet and are NaN.
+        others, and ``rvccfavg_fib{fiber}`` is set to a one-row table with the RV and its error,
+        and these values over the chunks used: WAVECENTER, the mean WAVECENTER; FWHM, the mean
+        FWHM, and FWHM_ERR, its standard error (NaN for one chunk); and CCF, the mean of the CCFs
+        weighted by WEIGHT, on the grid of VEL_MIN, VEL_MAX and VEL_STEP. MBJDW, BERVW, RESOLUTION,
+        TELL_ABS, RV_ABS and RV_ABS_ERR are not computed yet and are NaN.
 
         Parameters
         ----------
@@ -615,7 +609,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         rvs = np.asarray(table["RV"], dtype=np.float64)
         rv_errs = np.asarray(table["RV_ERR"], dtype=np.float64)
         weights = np.asarray(table["WEIGHT"], dtype=np.float64)
-        wavelengths = np.asarray(table["WAVELENGTH"], dtype=np.float64)
+        wavelengths = np.asarray(table["WAVECENTER"], dtype=np.float64)
 
         # The chunks that can be combined, less the outliers
         inlier = np.isfinite(rvs) & np.isfinite(rv_errs) & (weights > 0)
@@ -624,7 +618,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
             inlier &= not_outlier
         table["INLIER"] = inlier.astype(np.uint8)
 
-        # The weighted mean RV and its error
+        # The weighted mean RV and its error, the mean FWHM and its standard error, and the
+        # weighted mean CCF
         if np.any(inlier):
             w = weights[inlier]
             rv = np.sum(w * rvs[inlier]) / np.sum(w)
@@ -632,23 +627,41 @@ class StellarRVCCFPrimitive(BasePrimitive):
             rv_err_scatter = mad_std(rvs[inlier]) / np.sqrt(np.sum(inlier))
             rv_err = max(rv_err_formal, rv_err_scatter)
             wavelength = np.mean(wavelengths[inlier])
+            fwhms = np.asarray(table["FWHM"], dtype=np.float64)[inlier]
+            fwhm = np.mean(fwhms)
+            fwhm_err = np.std(fwhms, ddof=1) / np.sqrt(len(fwhms))
+            ccfs = np.stack(table["CCF"][inlier])
+            ccf = np.sum(w[:, None] * ccfs, axis=0) / np.sum(w)
+            vel_min, vel_max, vel_step = table["VEL_MIN"][0], table["VEL_MAX"][0], table["VEL_STEP"][0]
         else:
             logger.warning(f"No chunk RVs to combine for fiber {fiber}.")
-            rv, rv_err, wavelength = np.nan, np.nan, np.nan
+            rv, rv_err, wavelength, fwhm, fwhm_err = np.nan, np.nan, np.nan, np.nan, np.nan
+            ccf = np.array([], dtype=np.float64)
+            vel_min, vel_max, vel_step = np.nan, np.nan, np.nan
         logger.info(
             f"Stellar RV fiber {fiber}: RV = {rv:.2f} +/- {rv_err:.2f} m/s from {np.sum(inlier)}/{len(rvs)} chunks"
         )
+
+        # The CCF column holds one array
+        ccf_col = np.empty(1, dtype=object)
+        ccf_col[0] = ccf
 
         avg_table = astropy.table.Table({
             "MBJDW": [np.nan],
             "BERVW": [np.nan],
             "RV": [rv],
             "RV_ERR": [rv_err],
-            "WAVELENGTH": [wavelength],
+            "WAVECENTER": [wavelength],
+            "FWHM": [fwhm],
+            "FWHM_ERR": [fwhm_err],
             "RESOLUTION": [np.nan],
             "TELL_ABS": [np.nan],
             "RV_ABS": [np.nan],
             "RV_ABS_ERR": [np.nan],
+            "VEL_MIN": [vel_min],
+            "VEL_MAX": [vel_max],
+            "VEL_STEP": [vel_step],
+            "CCF": ccf_col,
         })
         setattr(output_model, f"rvccfavg_fib{fiber}", avg_table)
 

@@ -524,9 +524,11 @@ RVCCF_HDU = TABLE_HDU({
     'RV_ERR' : np.float64,  # chunk RV uncertainty (m/s)
     'WEIGHT' : np.float64,  # summed mask weight of the lines in the chunk (line mask only)
     'ORDER' : np.int16,  # echelle order of the chunk
-    'WAVELENGTH' : np.float64,  # chunk center wavelength (µm)
-    'WL_LO' : np.float64,  # lowest wavelength of the chunk's pixels (µm)
-    'WL_HI' : np.float64,  # highest wavelength of the chunk's pixels (µm)
+    'WAVEMIN' : np.float64,  # lowest wavelength of the chunk's pixels (µm)
+    'WAVECENTER' : np.float64,  # chunk center wavelength (µm)
+    'WAVEMAX' : np.float64,  # highest wavelength of the chunk's pixels (µm)
+    'FWHM' : np.float64,  # FWHM of the Gaussian fit to the CCF (m/s)
+    'FWHM_ERR' : np.float64,  # Cramér-Rao error of FWHM (m/s)
     'RESOLUTION' : np.float64,  # resolving power R = λ/Δλ
     'TELL_ABS' : np.float64,  # telluric absorption metric
     'BIS' : np.float64,  # Queloz bisector inverse slope (m/s)
@@ -536,10 +538,9 @@ RVCCF_HDU = TABLE_HDU({
     'INLIER' : np.uint8,  # 1 = used in aggregate, 0 = rejected by median/MAD outlier
     'CHUNK_ID' : np.int32,  # serial chunk index in the exposure
     'N_GOOD' : np.int32,  # good pixels in chunk (-1 if unknown)
-    'V_MIN' : np.float64,  # CCF velocity grid min (m/s)
-    'V_MAX' : np.float64,  # CCF velocity grid max (m/s)
-    'V_STEP' : np.float64,  # CCF velocity sampling step (m/s)
-    'N_VEL' : np.int32,  # length of CCF(v)
+    'VEL_MIN' : np.float64,  # CCF velocity grid min (m/s)
+    'VEL_MAX' : np.float64,  # CCF velocity grid max (m/s)
+    'VEL_STEP' : np.float64,  # CCF velocity sampling step (m/s)
     'CCF' : object,  # object column: each row is a 1D np.ndarray, dtype ``RVCCF_CCF_ELEM_DTYPE``; empty if absent
 }, enumerate='FIB', title='Per-chunk RVs and raw CCF(v) (stellar RV).')
 
@@ -548,11 +549,17 @@ RVCCFAVG_HDU = TABLE_HDU({
     'BERVW' : np.float64,
     'RV' : np.float64,
     'RV_ERR' : np.float64,
-    'WAVELENGTH' : np.float64,
+    'WAVECENTER' : np.float64,
+    'FWHM' : np.float64,  # mean FWHM of the chunks used (m/s)
+    'FWHM_ERR' : np.float64,  # standard error of that mean (m/s)
     'RESOLUTION' : np.float64,
     'TELL_ABS' : np.float64,
     'RV_ABS' : np.float64,
     'RV_ABS_ERR' : np.float64,
+    'VEL_MIN' : np.float64,  # CCF velocity grid min (m/s)
+    'VEL_MAX' : np.float64,  # CCF velocity grid max (m/s)
+    'VEL_STEP' : np.float64,  # CCF velocity sampling step (m/s)
+    'CCF' : object,  # the WEIGHT-weighted mean of the CCFs of the chunks used
 }, enumerate='FIB', title='RVs aggregated across chunks (CCF-based).')
 
 RVFWM_HDU = TABLE_HDU({

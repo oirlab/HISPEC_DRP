@@ -52,7 +52,7 @@ def create_stellar_rv_preview(primitive) -> None:
     constant, fit unweighted to the CCF of the table, which the pipeline negated so that it peaks at
     the RV, and started at the center of the velocity grid.
     Below the RV panel, the spectrum panel shows the chunk's good pixels (data-quality flag 0)
-    between WL_LO and WL_HI in the star's rest frame, with a vertical line at the center of each mask
+    between WAVEMIN and WAVEMAX in the star's rest frame, with a vertical line at the center of each mask
     line. The rest frame removes the systemic RV (the primitive's ``rvsys``, else the target's Gaia
     RV, else 0) and the barycentric velocity, so the lines are off their features only by the star's
     RV relative to its systemic RV. The mask lines are those of
@@ -88,7 +88,7 @@ def create_stellar_rv_preview(primitive) -> None:
     lines_by_order = primitive.get_line_mask(model, fiber, orders)
 
     # The CCF velocity grid of the table, which is the same for every chunk
-    vel_grid = table["V_MIN"][0] + table["V_STEP"][0] * np.arange(table["N_VEL"][0])
+    vel_grid = table["VEL_MIN"][0] + table["VEL_STEP"][0] * np.arange(len(table["CCF"][0]))
     vel_center = 0.5 * (vel_grid[0] + vel_grid[-1])
     vel_bc = primitive.get_barycentric_velocity(model)
 
@@ -117,7 +117,7 @@ def create_stellar_rv_preview(primitive) -> None:
 
     # The RV of each chunk against wavelength (traces 0 and 1). Arrays read from a FITS file are
     # big-endian, which plotly can't write, so every plotted array is converted to native float64.
-    wave_chunks = table["WAVELENGTH"].astype(np.float64)
+    wave_chunks = table["WAVECENTER"].astype(np.float64)
     rv = table["RV"].astype(np.float64)
     rv_err = table["RV_ERR"].astype(np.float64)
     inlier = np.asarray(table["INLIER"]) == 1
@@ -156,14 +156,14 @@ def create_stellar_rv_preview(primitive) -> None:
         s = spectrum[order]
 
         # The good pixels in the chunk, in increasing wavelength, at their rest wavelengths
-        in_chunk = (s["wave"] >= row["WL_LO"]) & (s["wave"] <= row["WL_HI"]) & (s["dq"] == 0)
+        in_chunk = (s["wave"] >= row["WAVEMIN"]) & (s["wave"] <= row["WAVEMAX"]) & (s["dq"] == 0)
         ii = np.argsort(s["wave"][in_chunk])
         wave = s["wave"][in_chunk][ii].astype(np.float64) / rest_factor
         spec = s["spec"][in_chunk][ii].astype(np.float64)
 
         # The mask lines in the chunk at their rest centers, drawn as vertical lines over the spectrum's range
         centers = lines_by_order[order].centers
-        centers = centers[(centers >= row["WL_LO"] / rest_factor) & (centers <= row["WL_HI"] / rest_factor)]
+        centers = centers[(centers >= row["WAVEMIN"] / rest_factor) & (centers <= row["WAVEMAX"] / rest_factor)]
         spec_lo = np.nanmin(spec)
         spec_hi = np.nanmax(spec)
         line_x = np.repeat(centers, 3)
@@ -178,13 +178,13 @@ def create_stellar_rv_preview(primitive) -> None:
         _, _, _, _, _, _, levels, bisector = calc_bisector_inverse_slope(vel_grid, ccf)
 
         chunks.append({
-            "x": [[row["WAVELENGTH"]], wave, line_x, vel_grid, [row["RV"], row["RV"]], vel_grid, vel_grid, bisector],
+            "x": [[row["WAVECENTER"]], wave, line_x, vel_grid, [row["RV"], row["RV"]], vel_grid, vel_grid, bisector],
             "y": [[row["RV"] - rv_fiber], spec, line_y, ccf, [np.nanmin(ccf), np.nanmax(ccf)], ccf_fit, ccf - ccf_fit, levels],
             "title": (
                 f"Order {order}, chunk {row['CHUNK_ID']}: RV = {row['RV']:.2f} ± {row['RV_ERR']:.2f} m/s, "
                 f"BIS = {row['BIS']:.2f} ± {row['BIS_ERR']:.2f} m/s"
             ),
-            "label": f"m={order} | {row['WAVELENGTH']:.4f}",
+            "label": f"m={order} | {row['WAVECENTER']:.4f}",
         })
 
     # The active chunk (traces 2 to 9), starting with the first

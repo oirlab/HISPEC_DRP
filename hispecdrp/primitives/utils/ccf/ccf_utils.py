@@ -22,7 +22,7 @@ from ....utils.parallelization_utils import (
 )
 from ..spectral_utils import doppler_shift_wave
 from ..cubic_spline import cubic_spline_build
-from .ccf_spline import compute_ccf_spline
+from .ccf_spline import _interp_var_linear, compute_ccf_spline
 from .ccf_fitting import calc_ccf_metrics
 
 
@@ -64,10 +64,9 @@ def _calc_mask_ccf_chunks_numba(
     Either way the line's flux is a weighted sum of pixel values,
     :math:`F_j = \\sum_m L^{(j)}_m G_m`. The CCF is the weighted mean
     :math:`C = \\sum_j w_j F_j / W` over the lines that land in the chunk, with
-    :math:`W = \\sum_j w_j`. It is linear in the pixel values, :math:`C = \\sum_m c_m G_m` with
-    :math:`c_m = \\sum_j w_j L^{(j)}_m / W`, so for independent pixel errors :math:`\\sigma_m`
-    its error is :math:`\\sqrt{\\sum_m c_m^2 \\sigma_m^2}`. Lines that share pixels are
-    co-added in :math:`c_m`.
+    :math:`W = \\sum_j w_j`. Its error is :math:`\\sqrt{\\sum_j w_j^2 \\sigma_j^2} / W`, where
+    :math:`\\sigma_j^2` is the pixel variance linearly interpolated at the line's shifted center,
+    for tophat lines too, as in the spline CCF.
 
     Parameters
     ----------
@@ -103,20 +102,18 @@ def _calc_mask_ccf_chunks_numba(
         n_pix = n_pix_arr[ic]
         wave = wave_2d[ic, :n_pix]
         spec = spec_2d[ic, :n_pix]
-        err = err_2d[ic, :n_pix]
+        var_pix = err_2d[ic, :n_pix] ** 2
         chunk_lo = wave[0]
         chunk_hi = wave[n_pix - 1]
         # The interpolation weights of one line: up to 2 * interp_order for a delta line, and
         # at most one per pixel for a tophat line
         point_weights = np.empty(2 * interp_order, dtype=np.float64)
         tophat_weights = np.empty(n_pix, dtype=np.float64)
-        # The weight of each pixel in the CCF, c_m * W
-        coef = np.empty(n_pix, dtype=np.float64)
         for iv in range(n_vel):
             shift = (1.0 + vel_grid[iv] / C_M_S) / (1.0 + vel_bc / C_M_S)
-            coef[:] = 0.0
             total = 0.0
             w_sum = 0.0
+            var_sum = 0.0
             for j in range(n_line_arr[ic]):
                 left = line_left_2d[ic, j] * shift
                 right = line_right_2d[ic, j] * shift
@@ -143,15 +140,13 @@ def _calc_mask_ccf_chunks_numba(
                 flux = 0.0
                 for t in range(k):
                     flux += weights[t] * spec[s + t]
-                    coef[s + t] += w_line * weights[t]
+                var_line = _interp_var_linear(wave, var_pix, line_center_2d[ic, j] * shift)
                 total += w_line * flux
                 w_sum += w_line
+                var_sum += w_line * w_line * var_line
             if w_sum > 0.0:
                 ccf[ic, iv] = total / w_sum
-                var = 0.0
-                for m in range(n_pix):
-                    var += (coef[m] * err[m]) ** 2
-                ccf_err[ic, iv] = math.sqrt(var) / w_sum
+                ccf_err[ic, iv] = math.sqrt(var_sum) / w_sum
     return ccf, ccf_err
 
 
@@ -166,22 +161,26 @@ def rv_per_chunks_line_mask(
     vel_bc: float,
     interp: str,
     line_width_m_s: float,
-    min_good_pixels: int,
     max_cores: int | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, ...]:
     """
-    Returns the RV, RV error, BIS, CCF and wavelength range of every chunk of one echelle order.
+    Returns the RV, RV error, weight, FWHM, BIS, CCF and wavelength range of every chunk of one echelle order.
 
-    The order is cut into chunks by ``chunk_mode``. ``"lbl"`` gives one chunk per mask line,
-    which holds only that line and the pixels of the band its center covers over ``vel_grid``,
-    its observed wavelength at the grid center plus or minus the grid's half width. The bands of
+    The window of a line runs from its left edge, shifted to the lowest velocity of ``vel_grid``,
+    to its right edge, shifted to the highest. The lines whose window leaves the order's usable
+    pixels (its good pixels without ``ORDER_EDGE_PIXELS`` at each end) are dropped first
+    (:func:`~hispecdrp.primitives.utils.ccf.line_masks.drop_order_edge_lines`). Then every line
+    with a bad pixel in its window is dropped, in either ``chunk_mode``, so no line is read across
+    a bad pixel. The interpolation of a kept line reads only good pixels, so it bridges bad pixels
+    just outside the window.
+
+    The order is cut into chunks by ``chunk_mode``. ``"lbl"`` gives one chunk per kept line,
+    which holds only that line and the good pixels of its window, plus the good pixels the
+    interpolation kernel reaches past each end of the window (1 for ``"linear"``, 3 for
+    ``"lanczos"``), so the line has its full kernel at every velocity of the grid. The windows of
     close lines overlap and share pixels. ``"order"`` gives one chunk for the whole order, with
-    all of its lines. The chunks are returned longest wavelength first.
-
-    The lines that leave the order's usable pixels (its good pixels without ``ORDER_EDGE_PIXELS``
-    at each end) anywhere on the grid are dropped first (:func:`~hispecdrp.primitives.utils.ccf.line_masks.drop_order_edge_lines`).
-    A chunk is skipped when it has fewer than ``min_good_pixels`` good pixels, or when its line's
-    band leaves the usable pixels.
+    all of its kept lines and all of its good pixels. The chunks are returned longest wavelength
+    first.
 
     With ``interp="lanczos"`` or ``"linear"``, the CCF of every chunk is computed from its own
     pixels in one Numba batch (:func:`_calc_mask_ccf_chunks_numba`). With ``"spline"``, every
@@ -216,8 +215,6 @@ def rv_per_chunks_line_mask(
     line_width_m_s : float
         The full width in m/s of every mask line, centered on the line; 0 makes every line a
         delta function.
-    min_good_pixels : int
-        The fewest good pixels a chunk needs.
     max_cores : int or None, optional
         The most Numba threads for :func:`_calc_mask_ccf_chunks_numba`
         (:func:`~hispecdrp.utils.parallelization_utils.numba_thread_scope`).
@@ -226,6 +223,8 @@ def rv_per_chunks_line_mask(
     -------
     rvs, rv_errs : np.ndarray
         The RV of each chunk in m/s, the center of its Gaussian fit, and its error.
+    weights : np.ndarray
+        The summed mask weight of each chunk's kept lines.
     centers : np.ndarray
         The center wavelength of each chunk in microns: its line's observed wavelength for
         ``"lbl"``, else the middle of its wavelength range.
@@ -235,6 +234,8 @@ def rv_per_chunks_line_mask(
         The lowest and highest wavelengths of each chunk's pixels in microns.
     n_good : np.ndarray
         The number of good pixels of each chunk.
+    fwhms, fwhm_errs : np.ndarray
+        The FWHM of each chunk's Gaussian fit in m/s and its Cramér-Rao error.
     bis, bis_errs : np.ndarray
         The bisector inverse slope of each chunk's CCF in m/s and its error, NaN where it can't
         be measured.
@@ -247,11 +248,9 @@ def rv_per_chunks_line_mask(
 
     def _empty():
         z = np.array([], dtype=np.float64)
-        return z, z, z, np.empty((0, len(vel_grid))), z, z, np.array([], dtype=np.int32), z, z
+        return z, z, z, z, np.empty((0, len(vel_grid))), z, z, np.array([], dtype=np.int32), z, z, z, z
 
     good_pix = ~dq_bad_mask & np.isfinite(w) & np.isfinite(s) & np.isfinite(e)
-    if np.sum(good_pix) < min_good_pixels:
-        return _empty()
 
     # The wavelength range of the order's good pixels, leaving out ORDER_EDGE_PIXELS at each end. A
     # line that leaves it anywhere on the velocity grid runs off the detector and is dropped,
@@ -261,39 +260,54 @@ def rv_per_chunks_line_mask(
     usable = good_pix.copy()
     usable[:ORDER_EDGE_PIXELS] = False
     usable[-ORDER_EDGE_PIXELS:] = False
+    if not np.any(usable):
+        return _empty()
     w_good_min, w_good_max = np.min(w[usable]), np.max(w[usable])
     mask_lines = drop_order_edge_lines(mask_lines, w_good_min, w_good_max, vel_lo, vel_hi, vel_bc, line_width_m_s)
+    if len(mask_lines) == 0:
+        return _empty()
+
+    # The window of each line runs from its left edge at the lowest velocity of the grid to its
+    # right edge at the highest. A line with a bad pixel in its window is dropped, so no line is
+    # read across a bad pixel. The interpolation of a kept line still reads only good pixels, so
+    # it bridges bad pixels just outside the window.
+    half_width = 0.5 * line_width_m_s / C_M_S
+    window_lo = doppler_shift_wave(mask_lines.centers * (1.0 - half_width), vel_lo, vel_bc)
+    window_hi = doppler_shift_wave(mask_lines.centers * (1.0 + half_width), vel_hi, vel_bc)
+    w_bad = w[~good_pix]
+    has_bad = np.array([np.any((w_bad >= lo) & (w_bad <= hi)) for lo, hi in zip(window_lo, window_hi)], dtype=bool)
+    mask_lines = mask_lines[~has_bad]
+    window_lo = window_lo[~has_bad]
+    window_hi = window_hi[~has_bad]
     if len(mask_lines) == 0:
         return _empty()
 
     # The pixels and lines of each chunk, longest wavelength first
     chunks = []
     if chunk_mode == "lbl":
-        # Each line's chunk holds only that line and the pixels of the band its center covers over
-        # the velocity grid: its observed λ at the grid center plus or minus the grid's half width
+        # Each line's chunk holds only that line and the good pixels of its window, plus the
+        # good pixels the interpolation kernel reaches past each end of the window: 1 for linear
+        # and 3 for Lanczos-3. Without them, the window's first and last pixels sit up to a pixel
+        # inside its edges, and a line shifted to the ends of the grid falls off the chunk.
+        reach = 0
+        if interp == "linear":
+            reach = 1
+        elif interp == "lanczos":
+            reach = 3
+        good_idx = np.flatnonzero(good_pix)
+        w_good = w[good_idx]
         lam_obs = doppler_shift_wave(mask_lines.centers, vel_center, vel_bc)
         for k in np.argsort(lam_obs)[::-1]:
-            wl_center = lam_obs[k]
-            band_half_width = wl_center * 0.5 * (vel_hi - vel_lo) / C_M_S
-            band_lo = wl_center - band_half_width
-            band_hi = wl_center + band_half_width
-            if band_lo < w_good_min or band_hi > w_good_max:
-                continue
-            in_chunk = good_pix & (w >= band_lo) & (w <= band_hi)
-            n_good = np.sum(in_chunk)
-            if n_good < min_good_pixels:
-                continue
-            chunks.append((w[in_chunk], s[in_chunk], e[in_chunk], mask_lines[k:k + 1], wl_center, n_good))
+            first = np.searchsorted(w_good, window_lo[k], side="left")
+            last = np.searchsorted(w_good, window_hi[k], side="right")
+            in_chunk = good_idx[max(first - reach, 0):last + reach]
+            chunks.append((w[in_chunk], s[in_chunk], e[in_chunk], mask_lines[k:k + 1], lam_obs[k], len(in_chunk)))
     else:
-        # The whole order is one chunk with all of its lines
+        # The whole order is one chunk with all of its kept lines
         wl_center = 0.5 * (np.nanmin(w) + np.nanmax(w))
         chunks.append((w[good_pix], s[good_pix], e[good_pix], mask_lines, wl_center, np.sum(good_pix)))
 
-    if not chunks:
-        return _empty()
-
     n_chunk_valid = len(chunks)
-    half_width = 0.5 * line_width_m_s / C_M_S
     if interp == "spline":
         # Every chunk's lines read one spline through the usable pixels of the order
         w_usable, s_usable, e_usable = w[usable], s[usable], e[usable]
@@ -367,6 +381,8 @@ def rv_per_chunks_line_mask(
     # statistics of the CCF and the Queloz BIS. The pixel width is the median over the chunk's pixels.
     rvs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     rv_errs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
+    fwhms = np.full(n_chunk_valid, np.nan, dtype=np.float64)
+    fwhm_errs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     bis = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     bis_errs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     for i in range(n_chunk_valid):
@@ -376,6 +392,8 @@ def rv_per_chunks_line_mask(
         )
         rvs[i] = metrics.rv
         rv_errs[i] = metrics.rv_err
+        fwhms[i] = metrics.fwhm
+        fwhm_errs[i] = metrics.fwhm_err
         if metrics.bis is not None:
             bis[i] = metrics.bis
         if metrics.bis_err is not None:
@@ -389,14 +407,18 @@ def rv_per_chunks_line_mask(
     wl_lo = np.array([c[0][0] for c in chunks])
     wl_hi = np.array([c[0][-1] for c in chunks])
     n_good = np.array([c[5] for c in chunks], dtype=np.int32)
+    weights = np.array([np.sum(c[3].weights) for c in chunks])
     return (
         rvs[keep],
         rv_errs[keep],
+        weights[keep],
         centers[keep],
         y_fit[keep],
         wl_lo[keep],
         wl_hi[keep],
         n_good[keep],
+        fwhms[keep],
+        fwhm_errs[keep],
         bis[keep],
         bis_errs[keep],
     )
@@ -410,7 +432,6 @@ def run_ccf_line_mask_for_fiber(
     chunk_mode: str,
     line_width: float,
     interp: str,
-    min_good_pixels: int,
     max_cores: int | None = None,
 ) -> Table:
     """
@@ -432,8 +453,8 @@ def run_ccf_line_mask_for_fiber(
         The lines each order uses, from
         :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`.
     vel_grid : np.ndarray
-        The uniform velocity grid of the CCF in m/s. Its center places the line-by-line chunks,
-        seeds the Gaussian fits, and sets the observed line positions used for the chunk weights.
+        The uniform velocity grid of the CCF in m/s. Its ends set each line's window, and its
+        center seeds the Gaussian fits.
     vel_bc : float
         The barycentric velocity in m/s.
     chunk_mode : str
@@ -444,8 +465,6 @@ def run_ccf_line_mask_for_fiber(
     interp : str
         How the spectrum is interpolated between pixels: ``"spline"``, ``"lanczos"`` or
         ``"linear"``.
-    min_good_pixels : int
-        The fewest good pixels a chunk needs for its CCF to be computed.
     max_cores : int or None, optional
         The most Numba threads used with ``"lanczos"`` and ``"linear"``. None lets
         :func:`~hispecdrp.utils.parallelization_utils.resolve_numba_threads` choose.
@@ -453,10 +472,11 @@ def run_ccf_line_mask_for_fiber(
     Returns
     -------
     astropy.table.Table
-        One row per chunk, with the ``RVCCF_FIB*`` columns RV, RV_ERR, WEIGHT, ORDER, WAVELENGTH,
-        WL_LO, WL_HI, BIS, BIS_ERR, INLIER, CHUNK_ID, N_GOOD, V_MIN, V_MAX, V_STEP, N_VEL and CCF.
-        WEIGHT is the summed mask weight of the lines in the chunk, WL_LO and WL_HI are the lowest
-        and highest wavelengths of the chunk's pixels, and INLIER is 1 for every chunk.
+        One row per chunk, with the ``RVCCF_FIB*`` columns RV, RV_ERR, WEIGHT, ORDER, WAVEMIN,
+        WAVECENTER, WAVEMAX, FWHM, FWHM_ERR, BIS, BIS_ERR, INLIER, CHUNK_ID, N_GOOD, VEL_MIN,
+        VEL_MAX, VEL_STEP and CCF. WEIGHT is the summed mask weight of the chunk's lines that were kept, WAVEMIN and
+        WAVEMAX are the lowest and highest wavelengths of the chunk's pixels, and INLIER is 1 for
+        every chunk.
 
     Raises
     ------
@@ -466,8 +486,7 @@ def run_ccf_line_mask_for_fiber(
     if interp not in ("spline", "lanczos", "linear"):
         raise ValueError(f"interp must be 'spline', 'lanczos' or 'linear', got {interp!r}.")
 
-    # The center and step of the velocity grid
-    vel_center = 0.5 * (vel_grid[0] + vel_grid[-1])
+    # The step of the velocity grid
     vel_step = vel_grid[1] - vel_grid[0]
 
     rvs = []
@@ -477,6 +496,8 @@ def run_ccf_line_mask_for_fiber(
     wavelengths = []
     wavelengths_lo = []
     wavelengths_hi = []
+    fwhms = []
+    fwhm_errs = []
     bis = []
     bis_errs = []
     n_good = []
@@ -499,24 +520,22 @@ def run_ccf_line_mask_for_fiber(
             vel_bc=vel_bc,
             interp=interp,
             line_width_m_s=line_width,
-            min_good_pixels=min_good_pixels,
             max_cores=max_cores,
         )
-        order_rvs, order_errs, centers, ccf_2d, wl_lo, wl_hi, order_n_good, order_bis, order_bis_err = out
-
-        # The weight of a chunk is the summed mask weight of its lines at the center velocity,
-        # so a line has the same weight at every RV and signal-to-noise
-        lines_obs = doppler_shift_wave(lines.centers, vel_center, vel_bc)
-        for lo, hi in zip(wl_lo, wl_hi):
-            in_chunk = (lines_obs >= lo) & (lines_obs <= hi)
-            weights.append(np.sum(lines.weights[in_chunk]))
+        (
+            order_rvs, order_errs, order_weights, centers, ccf_2d, wl_lo, wl_hi, order_n_good,
+            order_fwhms, order_fwhm_errs, order_bis, order_bis_err,
+        ) = out
 
         rvs.extend(order_rvs)
+        weights.extend(order_weights)
         rv_errs.extend(order_errs)
         orders.extend([order] * len(order_rvs))
         wavelengths.extend(centers)
         wavelengths_lo.extend(wl_lo)
         wavelengths_hi.extend(wl_hi)
+        fwhms.extend(order_fwhms)
+        fwhm_errs.extend(order_fwhm_errs)
         bis.extend(order_bis)
         bis_errs.extend(order_bis_err)
         n_good.extend(order_n_good)
@@ -536,6 +555,8 @@ def run_ccf_line_mask_for_fiber(
     wavelengths = np.array(wavelengths)
     wavelengths_lo = np.array(wavelengths_lo)
     wavelengths_hi = np.array(wavelengths_hi)
+    fwhms = np.array(fwhms)
+    fwhm_errs = np.array(fwhm_errs)
     bis = np.array(bis)
     bis_errs = np.array(bis_errs)
     inlier = np.ones(Nchunks, dtype=np.uint8)
@@ -544,7 +565,6 @@ def run_ccf_line_mask_for_fiber(
     vel_min = np.full(Nchunks, vel_grid[0])
     vel_max = np.full(Nchunks, vel_grid[-1])
     vel_steps = np.full(Nchunks, vel_step)
-    n_vel = np.full(Nchunks, len(vel_grid), dtype=np.int32)
 
     logger.info("CCF line_mask: %d chunks in %d orders", Nchunks, len(spectrum))
 
@@ -553,17 +573,18 @@ def run_ccf_line_mask_for_fiber(
         "RV_ERR": rv_errs,
         "WEIGHT": weights,
         "ORDER": orders,
-        "WAVELENGTH": wavelengths,
-        "WL_LO": wavelengths_lo,
-        "WL_HI": wavelengths_hi,
+        "WAVEMIN": wavelengths_lo,
+        "WAVECENTER": wavelengths,
+        "WAVEMAX": wavelengths_hi,
+        "FWHM": fwhms,
+        "FWHM_ERR": fwhm_errs,
         "BIS": bis,
         "BIS_ERR": bis_errs,
         "INLIER": inlier,
         "CHUNK_ID": chunk_id,
         "N_GOOD": n_good,
-        "V_MIN": vel_min,
-        "V_MAX": vel_max,
-        "V_STEP": vel_steps,
-        "N_VEL": n_vel,
+        "VEL_MIN": vel_min,
+        "VEL_MAX": vel_max,
+        "VEL_STEP": vel_steps,
         "CCF": ccf_col,
     })
