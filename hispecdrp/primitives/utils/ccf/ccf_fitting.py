@@ -72,18 +72,84 @@ class CCFMetrics:
         }
 
 
+def _calc_fwhm_err_from_ccf(
+    vel_grid: np.ndarray,
+    ccf_err: np.ndarray,
+    amplitude: float,
+    rv: float,
+    fwhm: float,
+    pix_size: float | None = None,
+) -> float:
+    """
+    Returns the Cramér-Rao bound on the FWHM of the Gaussian-plus-offset fit to a CCF, in m/s.
+
+    The Fisher matrix of the four parameters (amplitude, center, FWHM and offset) is
+    :math:`F_{ab} = \\sum_i (\\partial G/\\partial a)_i (\\partial G/\\partial b)_i / (N_{sp} \\sigma_i^2)`
+    over every point of the grid with a finite error, with the derivatives of the fitted
+    Gaussian :math:`G`. The FWHM error is :math:`\\sqrt{(F^{-1})_{\\rm FWHM,FWHM}}`, so it includes the
+    correlations of the FWHM with the other parameters. :math:`N_{sp}` is the number of grid points
+    per pixel, at least 1, as in :func:`_calc_rverr_from_ccf`.
+
+    Parameters
+    ----------
+    vel_grid : np.ndarray
+        The velocity grid of the CCF in m/s.
+    ccf_err : np.ndarray
+        The error of each CCF point.
+    amplitude, rv, fwhm : float
+        The fitted amplitude, center in m/s and FWHM in m/s of the Gaussian.
+    pix_size : float or None, optional
+        The width of a pixel in m/s; None applies no oversampling correction.
+
+    Returns
+    -------
+    float
+        The FWHM error in m/s. It is 0 when every error is zero (a noiseless CCF), and NaN when the
+        fit failed or any error is not positive.
+    """
+    if not (np.isfinite(amplitude) and np.isfinite(rv) and np.isfinite(fwhm)) or fwhm <= 0:
+        return np.nan
+
+    # The points with a finite error
+    good = np.isfinite(ccf_err)
+    vel = vel_grid[good]
+    err = ccf_err[good]
+    if np.all(err == 0):
+        return 0.0
+    if np.any(err <= 0):
+        return np.nan
+
+    # Correction factor for oversampling
+    nsp = 1.0
+    if pix_size is not None:
+        nsp = max(pix_size / (vel_grid[1] - vel_grid[0]), 1.0)
+
+    # The derivatives of G = amplitude * exp(-z^2 / 2) + offset, with z = (v - rv) / sigma
+    sigma = fwhm / SIGMA_TO_FWHM
+    z = (vel - rv) / sigma
+    g = np.exp(-0.5 * z**2)
+    jac = np.column_stack([g, amplitude * g * z / sigma, amplitude * g * z**2 / fwhm, np.ones_like(vel)])
+
+    # The Fisher matrix and its inverse, the covariance of the parameters
+    var = nsp * err**2
+    fisher = jac.T @ (jac / var[:, None])
+    cov = np.linalg.inv(fisher)
+    return math.sqrt(cov[2, 2])
+
+
 def _calc_rverr_from_ccf(
     vel_grid: np.ndarray,
     ccf: np.ndarray,
     ccf_err: np.ndarray | None = None,
     rv0: float | None = None,
     fwhm: float | None = None,
-    fwhm_factor: float = 0.85,
+    fwhm_factor: float = 1.0,
     pix_size: float | None = None,
 ) -> float:
     """
     Estimate the 1-sigma uncertainty on a CCF-derived radial velocity
-    from the Fisher information:
+    from the Fisher information, which gives the Cramér-Rao lower bound
+    (Bouchy et al. 2001, https://www.aanda.org/articles/aa/pdf/2001/29/aa1316.pdf):
 
         sigma_v^-2 = sum_i ( dCCF/dv |_i )^2 / sigma_eff_i^2
 
@@ -117,9 +183,9 @@ def _calc_rverr_from_ccf(
         second moment (intensity-weighted variance) of the inverted
         CCF, converted to FWHM assuming a Gaussian-like core:
         fwhm = 2*sqrt(2*ln2) * sqrt(variance).
-    fwhm_factor : float, default 0.85
-        Factor multiplied by the FWHM to define the window around rv0 to use for the fit.
-        Example: fwhm_factor=0.85 uses a window of +/- 0.85*FWHM around rv0.
+    fwhm_factor : float, default 1.0
+        The full width of the window around rv0, in units of the FWHM. The default of 1.0 uses
+        the points within +/- 0.5 FWHM of rv0.
     ccf_err : ndarray, optional
         1-D float ndarray, same shape as `ccf`: 1-sigma uncertainty on
         each CCF value. Assumed diagonal prior to the nsp inflation (no
@@ -230,7 +296,6 @@ def calc_ccf_metrics(
     n_levels_bis: int = 100,
     bis_quant_shallow: tuple[float, float] | None = (0.10, 0.40),
     bis_quant_core: tuple[float, float] | None = (0.55, 0.90),
-    override_rv_err_fisher: bool = True,
 ) -> CCFMetrics:
     """
     Fit a Gaussian to a CCF and (by default) run full bisector analysis.
@@ -268,9 +333,6 @@ def calc_ccf_metrics(
         Lower/upper depth fractions (0-1, measured from the continuum) bounding
         the core (near-core) region used for ``v_core``.
         Defaults to (0.55, 0.90).
-    override_rv_err_fisher : bool, optional
-        Whether to override the RV error from the Gaussian fit with the Fisher
-        information estimate. Default True.
 
     Returns
     -------
@@ -300,18 +362,20 @@ def calc_ccf_metrics(
         absorption=absorption,
     )
 
-    # Override the RV error
-    if override_rv_err_fisher:
-        rv_err = _calc_rverr_from_ccf(
-            vel_grid,
-            ccf,
-            ccf_err,
-            rv0=fit_result.mu,
-            fwhm=fit_result.fwhm,
-            pix_size=pix_size,
-        )
-    else:
-        rv_err = fit_result.mu_err
+    # The RV error from the Fisher information of the CCF (Bouchy et al. 2001)
+    rv_err = _calc_rverr_from_ccf(
+        vel_grid,
+        ccf,
+        ccf_err,
+        rv0=fit_result.mu,
+        fwhm=fit_result.fwhm,
+        pix_size=pix_size,
+    )
+
+    # The FWHM error from the Fisher matrix of the fitted Gaussian; an absorption fit is the
+    # emission model with a negative amplitude
+    amplitude = -fit_result.amplitude if absorption else fit_result.amplitude
+    fwhm_err = _calc_fwhm_err_from_ccf(vel_grid, ccf_err, amplitude, fit_result.mu, fit_result.fwhm, pix_size=pix_size)
 
     bis = None
     bis_err = None
@@ -352,7 +416,7 @@ def calc_ccf_metrics(
         rv=fit_result.mu,
         rv_err=rv_err,
         fwhm=fit_result.fwhm,
-        fwhm_err=fit_result.fwhm_err,
+        fwhm_err=fwhm_err,
         offset=fit_result.background_coeffs[0],
         offset_err=fit_result.background_coeffs_err[0],
         bis=bis,
