@@ -46,7 +46,7 @@ A line falls between pixels, so the spectrum is interpolated to read it at sub-p
 - ``"linear"``: linear interpolation between the chunk's own pixels.
 - ``"lanczos"``: renormalized Lanczos-3 interpolation of the chunk's own pixels.
 
-For every ``mask_interp``, the variance of a line's flux, :math:`\sigma_j^2`, is the pixel variance linearly interpolated at the line's shifted center, for tophat lines too. The CCF error is :math:`\sigma_C = \sqrt{\sum_j w_j^2 \sigma_j^2} / \sum_j w_j`. It does not change the CCF or the Gaussian fit. It only sets the RV error (see `RV Error of a Chunk`_) and ``BIS_ERR`` (see `CCF Metrics`_).
+For every ``mask_interp``, the variance of a line's flux, :math:`\sigma_j^2`, is the pixel variance linearly interpolated at the line's shifted center, for tophat lines too. The CCF error is :math:`\sigma_C = \sqrt{\sum_j w_j^2 \sigma_j^2} / \sum_j w_j`. It does not change the CCF or the Gaussian fit. It only sets the RV error (see `RV Error from CCF`_) and ``BIS_ERR`` (see `CCF Metrics`_).
 
 .. figure:: /_static/images/algorithms/stellar_rv_line_sampling.svg
    :width: 100%
@@ -72,7 +72,7 @@ Fitting the CCF
 The CCF of each chunk is fit once with a Gaussian plus a constant offset to determine the CCF's center and FWHM (:func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`) The fit is unweighted.
 
 RV Error from CCF
-~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^
 
 The RV error of a chunk comes from the Fisher information of its CCF, which gives the Cramér-Rao lower bound on the RV error, following the photon-noise limit of `Bouchy et al. (2001) <https://www.aanda.org/articles/aa/pdf/2001/29/aa1316.pdf>`_. Over the points within :math:`\pm 0.5` FWHM of the fitted RV, the DRP computes
 
@@ -88,7 +88,7 @@ where :math:`\mathrm{d}CCF/\mathrm{d}v` is the finite-difference slope of the CC
    The RV is the center of the Gaussian. Only the shaded points are used to estimate the RV error.
 
 FWHM Error from CCF
-~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^
 
 The FWHM error of a chunk is also a Cramér-Rao bound, from the Fisher matrix of the four parameters of the fitted model :math:`G` (amplitude, center, FWHM and offset),
 
