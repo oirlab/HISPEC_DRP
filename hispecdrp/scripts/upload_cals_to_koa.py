@@ -14,8 +14,6 @@ Usage:
     python -m hispecdrp.scripts.upload_cals_to_koa /path/to/calibrations [--origin LOCAL] [--no-upload] [--dry-run]
 """
 
-from __future__ import annotations
-
 import argparse
 import glob
 import logging

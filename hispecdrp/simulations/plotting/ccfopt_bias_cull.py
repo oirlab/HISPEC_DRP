@@ -1,7 +1,5 @@
 """Line-bias cull histograms for ``ccfopt_bias_cull_from_order_scan``."""
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 

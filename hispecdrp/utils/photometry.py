@@ -13,7 +13,6 @@ References
 ----------
 * SVO Filter Profile Service: https://svo2.cab.inta-csic.es/theory/fps3/
 """
-from __future__ import annotations
 
 import logging
 import urllib.request

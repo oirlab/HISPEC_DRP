@@ -1,7 +1,5 @@
 """Stage-1 optimal-extraction residual pulls (PypeIt-style noise self-check)."""
 
-from __future__ import annotations
-
 import io
 import os
 from typing import Any

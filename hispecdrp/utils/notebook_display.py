@@ -1,7 +1,5 @@
 """Helpers for displaying large local HTML products inside Jupyter / VS Code notebooks."""
 
-from __future__ import annotations
-
 import http.server
 import os
 import socket

@@ -1,4 +1,3 @@
-from __future__ import annotations
 import glob
 from koa_middleware import CalibrationStore, CalibrationSelector
 import os

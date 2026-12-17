@@ -1,4 +1,3 @@
-from __future__ import annotations
 from astropy.io import fits
 from astropy.table import Column, Table
 import builtins

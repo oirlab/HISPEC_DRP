@@ -4,7 +4,6 @@ Sky background spectra: file paths, loading, and sampling onto a wavelength grid
 Sky files are downloaded from Google Drive into the resource cache by
 `~hispecdrp.utils.resources.get_resource_path`.
 """
-from __future__ import annotations
 
 import os
 

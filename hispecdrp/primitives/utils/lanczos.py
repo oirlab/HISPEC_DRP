@@ -8,7 +8,6 @@ Lanczos-*a* windowed sinc, renormalized near the edges of the grid.
 exact integral of the kernel. The line-mask CCF in
 :mod:`~hispecdrp.primitives.utils.ccf.ccf_utils` uses this kernel.
 """
-from __future__ import annotations
 
 import math
 

@@ -12,7 +12,6 @@ which need one frame per illuminated fiber. Nothing is coadded.
 
 `make_gascell_L0` simulates gas cell inputs; nothing from it goes in the calibrations.
 """
-from __future__ import annotations
 
 import os
 from datetime import datetime, timezone

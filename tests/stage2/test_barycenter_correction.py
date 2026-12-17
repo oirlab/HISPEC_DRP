@@ -58,7 +58,7 @@ def _test_barycorr_star():
 def test_barycorr_solar():
     """Checks that a target named Sun gets barycorrpy's solar BERV at the exposure mid-point."""
     mjd_mid = 60577.0
-    model = datamodels.L1Model(meta={"target_name": "Sun", "mjd_mid": mjd_mid})
+    model = datamodels.L1Model(meta={"target_name": "Sun", "mjd_mid": mjd_mid, "object_fiber1": "SCIENCE"})
 
     output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
 
@@ -76,15 +76,14 @@ def test_barycorr_preset_berv():
             "target_name": "GJ699",
             "mjd_mid": mjd_mid,
             "target_barycentric_velocity": 1244.0,
+            "object_fiber1": "SCIENCE",
         }
     )
 
     output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
 
     assert output_model.meta.target_barycentric_velocity == 1244.0
-    for fiber in range(1, model.num_fibers + 1):
-        bc_table = getattr(output_model, f"barycorr_fib{fiber}")
-        assert bc_table["BERV"][0] == 1244.0
+    assert output_model.barycorr_fib1["BERV"][0] == 1244.0
 
 
 def test_stellar_rv_reads_vel_bc_and_gaia_rv_from_meta():

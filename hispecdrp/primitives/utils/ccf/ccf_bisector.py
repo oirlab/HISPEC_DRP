@@ -1,7 +1,5 @@
 """Computes the line bisector of a CCF and its bisector inverse slope (BIS)."""
 
-from __future__ import annotations
-
 import numpy as np
 from numba import njit
 

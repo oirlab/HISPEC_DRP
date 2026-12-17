@@ -3,7 +3,6 @@
 The canonical overview of the CCF algorithms and conventions lives in the documentation:
 ``docs/source/algorithms/stellar_rvs_ccf.rst``.
 """
-from __future__ import annotations
 
 import logging
 import math

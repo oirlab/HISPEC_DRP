@@ -236,6 +236,7 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
     ramp_data.flags_no_gain_val = DQ_FLAGS['UNRELIABLE_FLAT'] # Check if this is best/optimal flag
     ramp_data.flags_unreliable_slope = DQ_FLAGS['UNRELIABLE_SLOPE']
     ramp_data.flags_chargeloss = DQ_FLAGS['OUTLIER'] # Check if this is best/optimal flag - only required by FIXSEN_C
+    ramp_data.flags_persistence = DQ_FLAGS['PERSISTENCE'] # Required by FIXSEN_C
 
     # Explicitly set data arrays
     ramp_data.data = data_3d
@@ -289,7 +290,11 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
             ramp_data, gain_2d, readnoise_2d, weighting, save_opt)
 
     # Parse output image info that we need to pass to output data model
-    outdata, dq, var_poisson, var_rnoise, err = image_info
+    outdata = image_info['slope']
+    dq = image_info['dq']
+    var_poisson = image_info['var_poisson']
+    var_rnoise = image_info['var_rnoise']
+    err = image_info['err']
 
     return (i, outdata, dq, var_poisson, var_rnoise, err)
 

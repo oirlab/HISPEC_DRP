@@ -1,7 +1,5 @@
 """Gaussian fits to the cross-dispersion profile of a trace, one detector row at a time."""
 
-from __future__ import annotations
-
 import numpy as np
 
 from ..line_fitting.fit_lines import fit_line_gauss

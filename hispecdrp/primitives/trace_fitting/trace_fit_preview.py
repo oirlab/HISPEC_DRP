@@ -5,7 +5,6 @@ Preview of the trace position primitive (:class:`~hispecdrp.primitives.trace_fit
 fitted traces on top, and the position residuals and FWHM of one order of that fiber, with
 dropdown lists that pick the fiber and the order.
 """
-from __future__ import annotations
 
 import base64
 import io

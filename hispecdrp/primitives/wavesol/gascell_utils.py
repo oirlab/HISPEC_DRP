@@ -1,5 +1,4 @@
 """Helpers for the gas cell wavelength solution."""
-from __future__ import annotations
 
 import h5py
 import numpy as np

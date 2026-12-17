@@ -10,8 +10,6 @@ by default the calibrations are those of stars rendered with the Zemax model's o
 (``wavesol=None`` in the simulators).
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Any
 

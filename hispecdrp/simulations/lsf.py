@@ -9,8 +9,6 @@
 ``simulate_rate_map`` summed over all their rows, applied in detector pixels.
 """
 
-from __future__ import annotations
-
 import numpy as np
 from numba import njit
 

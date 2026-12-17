@@ -53,8 +53,6 @@ Stage-1-only script::
     python ideal_spectrum_rv_recovery_stage0.py
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 

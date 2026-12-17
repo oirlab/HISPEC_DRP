@@ -1,7 +1,5 @@
 """PRV injected-vs-recovered diagnostic plots (Barnard's star example notebook)."""
 
-from __future__ import annotations
-
 import io
 from typing import Any, Mapping
 

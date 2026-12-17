@@ -1,5 +1,4 @@
 """Computes the photon-limited RV content of a spectrum."""
-from __future__ import annotations
 
 import numpy as np
 

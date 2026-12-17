@@ -3,7 +3,6 @@
 Polynomial evaluation, Chebyshev OLS fits, short-circuit any/all, median filters,
 and related array utilities formerly housed in ``math.py``.
 """
-from __future__ import annotations
 
 import numpy as np
 from numba import njit

@@ -7,8 +7,6 @@ The blaze efficiency uses a sinc^2 approximation (:func:`blaze_efficiency_sinc`)
 applied separately from the throughput.
 """
 
-from __future__ import annotations
-
 import logging
 
 import astropy.units as u

@@ -1,7 +1,5 @@
 """Post-download checks so KOA sync cannot report success without a real file."""
 
-from __future__ import annotations
-
 import os
 import shutil
 from typing import Any

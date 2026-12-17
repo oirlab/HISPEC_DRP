@@ -1,4 +1,3 @@
-from __future__ import annotations
 from ..base_primitive import BasePrimitive
 from ...datamodels import DataModel
 from ... import datamodels

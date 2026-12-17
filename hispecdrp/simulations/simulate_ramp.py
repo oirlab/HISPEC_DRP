@@ -10,8 +10,6 @@ Running :class:`~hispecdrp.pipelines.Stage0Pipeline` on the ramp, with the same 
 gives the L0.
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Any
 

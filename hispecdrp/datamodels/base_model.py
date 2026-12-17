@@ -1,4 +1,3 @@
-from __future__ import annotations # NOTE: Not needed in Python 3.13+
 import importlib
 import inspect
 import os

@@ -1,7 +1,5 @@
 """Fast unit tests for HISPECCalibrationSelector filter helpers."""
 
-from __future__ import annotations
-
 import pytest
 
 from hispecdrp.calibrations.selectors import BiasSelector

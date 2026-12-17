@@ -1,7 +1,5 @@
 """Tests for HISPECCalibrationStore.register_calibration filename / origin sync."""
 
-from __future__ import annotations
-
 import pytest
 
 pytest.skip("Obsolete: uses the E2E simulation code removed on 2026-12-11.", allow_module_level=True)

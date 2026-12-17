@@ -48,8 +48,6 @@ way they do in the notebook::
     python ideal_spectrum_rv_recovery_stage1.py
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 

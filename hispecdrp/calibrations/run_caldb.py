@@ -18,8 +18,6 @@ https://oirlab.github.io/KOA_Middleware/installation.html for setup and
 authentication.
 """
 
-from __future__ import annotations
-
 # Allow running as script: python hispecdrp/calibrations/run_caldb.py (relative imports need package context)
 if __name__ == "__main__" and __package__ is None:
     import sys

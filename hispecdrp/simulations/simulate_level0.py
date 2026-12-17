@@ -17,8 +17,6 @@ the tests build with :mod:`hispecdrp.simulations.simulate_cals`, one made by the
 production DB.
 """
 
-from __future__ import annotations
-
 import logging
 from typing import Any
 

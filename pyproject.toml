@@ -20,7 +20,7 @@ name = "hispecdrp"
 dynamic = ["version"]
 description = "Data Reduction Pipeline for the HISPEC instrument at the W. M. Keck Observatory."
 readme = "README.md"
-requires-python = ">=3.11.0"
+requires-python = ">=3.14"
 
 # license = {file = "LICENSE.txt"}
 
@@ -39,8 +39,7 @@ maintainers = [
 classifiers = [
   "Development Status :: 1 - Planning",
   "Topic :: Scientific/Engineering :: Astronomy",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3 :: Only",
 ]
 
@@ -53,7 +52,7 @@ dependencies = [
   "gitpython",
   "numba>=0.66.0",
   "progressbar2",
-  "stcal==1.15.2",
+  "stcal==1.22.1",
   "gdown",
   "koa_middleware @ git+https://github.com/oirlab/KOA_Middleware",
   "keckdrpframework @ git+https://github.com/oirlab/KeckDRPFramework@fix-python-version-parsing",

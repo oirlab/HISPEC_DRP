@@ -1,4 +1,3 @@
-from __future__ import annotations
 import os
 from keckdrpframework.primitives.base_primitive import BasePrimitive as _BasePrimitive
 

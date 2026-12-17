@@ -3,7 +3,6 @@
 Biweight estimators, weighted moments, outlier-resistant summary stats, and
 posterior mode / uncertainty extraction.
 """
-from __future__ import annotations
 
 import numpy as np
 from numba import njit

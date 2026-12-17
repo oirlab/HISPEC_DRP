@@ -1,7 +1,5 @@
 """Convolution of 1-D spectra with kernels that change along the spectrum."""
 
-from __future__ import annotations
-
 import numpy as np
 from numba import njit
 

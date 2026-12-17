@@ -1,7 +1,5 @@
 """Optimal spectral extraction (Horne)."""
 
-from __future__ import annotations
-
 from numba import njit
 import numpy as np
 

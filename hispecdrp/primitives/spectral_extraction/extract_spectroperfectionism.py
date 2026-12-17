@@ -14,8 +14,6 @@ every stamp weight for all ``4096`` spectral samples can exceed 16 GB. Prefer:
 - ``psf_rel_threshold`` to crop near-zero stamp wings.
 """
 
-from __future__ import annotations
-
 import numpy as np
 from numba import njit
 from scipy import sparse

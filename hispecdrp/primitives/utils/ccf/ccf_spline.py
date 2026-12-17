@@ -1,5 +1,4 @@
 """Cubic-spline mask CCF utilities (delta lines sampled and tophat lines integrated on the spectrum)."""
-from __future__ import annotations
 
 import math
 

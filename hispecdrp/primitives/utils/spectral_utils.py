@@ -18,7 +18,6 @@ See Also
 :func:`air_wavelength_nm_to_vacuum_nm` : Air → vacuum (nm).
 :func:`vacuum_wavelength_nm_to_air_nm` : Vacuum → air (nm), inverse pairing.
 """
-from __future__ import annotations
 
 import numpy as np
 import scipy.constants

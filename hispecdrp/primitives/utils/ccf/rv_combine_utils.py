@@ -1,7 +1,5 @@
 """Helpers for combining per-chunk RV estimates into aggregates."""
 
-from __future__ import annotations
-
 import numpy as np
 from astropy.stats import mad_std
 

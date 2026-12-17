@@ -5,7 +5,6 @@ Preview of the stellar RV primitive (:class:`~hispecdrp.primitives.stellar_rv.st
 top panel shows the RV of every chunk against its wavelength. A slider picks one chunk, whose
 spectrum (with the mask lines at the chunk's RV), CCF and CCF bisector are shown below.
 """
-from __future__ import annotations
 
 import logging
 

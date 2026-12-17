@@ -2,7 +2,6 @@
 
 Algorithm overview and references live in ``docs/source/algorithms/stellar_rvs_ccf.rst``.
 """
-from __future__ import annotations
 
 import logging
 from .stellar_rv_preview import create_stellar_rv_preview

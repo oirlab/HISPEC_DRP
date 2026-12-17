@@ -1,7 +1,5 @@
 """Stage-0 rate pull histogram (noise self-consistency notebooks)."""
 
-from __future__ import annotations
-
 import io
 import os
 from typing import Any

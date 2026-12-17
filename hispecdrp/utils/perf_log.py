@@ -4,7 +4,6 @@ High-resolution wall timing for structured logs.
 Call sites use :func:`perf_clock` and :func:`log_wall_s` without ``import time`` in
 their modules; monotonic clocks live here only.
 """
-from __future__ import annotations
 
 import logging
 from time import perf_counter

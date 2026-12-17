@@ -8,8 +8,6 @@ and sampled on the pixels of a wavelength solution. The wavelength solution and 
 a calibration DB, so the convolution with the effective LSF stands in for spectral extraction.
 """
 
-from __future__ import annotations
-
 import datetime
 import logging
 import os
