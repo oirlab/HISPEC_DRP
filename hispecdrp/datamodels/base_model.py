@@ -379,7 +379,7 @@ class DataModel:
         if config is not None:
             self.config = config
         else:
-            from hispec_config import HISPECConfig
+            from .hispec_config import HISPECConfig
             self.config = HISPECConfig
 
         # Explicit shape override (see `shape` property); only used as a fallback

@@ -30,7 +30,7 @@ class FitLFCLinesPrimitive(BasePrimitive):
     input
         A level 1 or 2 data product.
     fwhm_bounds : Sequence[float, float]
-        The bounds for the FWHM of the fit. Default is (0.2, 8) pixels.
+        The bounds for the FWHM of the fit. Default is (1, 6) pixels.
     mu_bounds : Sequence[float, float]
         The bounds for the mean of the fit (in pixels) relative the centroid.
         Default is (-1, 1) pixels.
@@ -51,6 +51,8 @@ class FitLFCLinesPrimitive(BasePrimitive):
         - 'wavesol' : Use all lines that fall within the valid wavelength range.
     min_line_spacing : int
         Minimum spacing between lines in pixels. Default is 10 pixels.
+    background_poly_deg : int
+        The degree of the polynomial background fit with each line. Default is 0, a constant background.
     background_filter_width : int | None
         Number of pixels to use for background estimation. If None, no background subtraction is performed.
 
@@ -62,7 +64,7 @@ class FitLFCLinesPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'fwhm_bounds' : (1.5, 7.0),
+        'fwhm_bounds' : (1, 6),
         'mu_bounds' : (-1.0, 1.0),
         'max_fit_window' : 20,
         'do_fibers' : None,
@@ -166,6 +168,7 @@ class FitLFCLinesPrimitive(BasePrimitive):
                     fwhm_bounds=self.fwhm_bounds,
                     mu_bounds=self.mu_bounds,
                     max_fit_window=self.max_fit_window,
+                    background_poly_deg=self.background_poly_deg,
                     noiseless=input_model.meta.noiseless,
                 )
                 fit_results[fiber].append(_fit_results)

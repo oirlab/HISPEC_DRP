@@ -4,7 +4,7 @@ against an FTS reference. NumPy/SciPy + numba, hand-written Jacobian.
 
 The wavelength solution uses the same convention as the LFC solution
 (see `fit_wavesol_chebyshev2d`): m * lam is a 2D Chebyshev series in the
-normalized pixel and normalized order, with coefficients of shape (Ncpix, Ncord).
+normalized pixel and normalized order, with coefficients of shape (Ncpix, Ncord)::
 
     lam(m, s)   = (1/m) sum_ij c_ij T_i(s_n) T_j(m_n)        (linear in c), s on the oversampled pixel grid
     F_hi(m, s)  = F_ref(lam(m, s))                           (linear interpolation; F_ref is a flux density)
@@ -15,8 +15,10 @@ normalized pixel and normalized order, with coefficients of shape (Ncpix, Ncord)
 
 Parameter vector p = [c.ravel(), a.ravel()]  (a omitted when continuum_deg_intra_order is None), with a of shape (O, Q).
 
-The convolution is linear and its kernels do not depend on p, so
+The convolution is linear and its kernels do not depend on p, so::
+
     d conv / d c_ij = (T_j(m) / m) * (kernels * [F'(lam) T_i(s)])
+
 i.e. the same convolution applied to the derivative of the interpolant times T_i.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -92,25 +94,27 @@ def make_fit_context(orders, flux, sigma, lam_ref, F_ref, kernels, osamp,
                      order_bounds=None):
     """Precompute everything that does not depend on the parameters.
 
-    orders  : (O,)    echelle order numbers
-    flux    : (O, X)  observed gas-cell spectrum (may be NaN where dq > 0)
-    sigma   : (O, X)  1-sigma uncertainties (may be 0 or NaN where dq > 0)
-    lam_ref : (R,)    FTS wavelength grid in microns, strictly increasing
-    F_ref   : (R,)    FTS transmission on that grid, a flux density (per unit wavelength),
-                      so interpolating it at arbitrary wavelengths is valid
-    kernels : (O, X*osamp, Ks)  chromatic LSF, one kernel row per oversampled sample (Ks odd),
-                      in the layout expected by convolve_numba_1d_chromatic
-    osamp   : int     oversampling factor of the pixel grid (odd). Oversampled sample s sits at pixel
-                      coordinate (s - osamp//2) / osamp, so sample p*osamp + osamp//2 is the centre of pixel p.
-    deg_intra_order : degree of the Chebyshev series in pixel
-    deg_inter_order : degree of the Chebyshev series in order
-    dq      : (O, X)  data quality, only dq == 0 is used; None means every pixel is good.
-                      Pixels with non-finite flux or sigma, or sigma <= 0, are also masked.
-    continuum_deg_intra_order : None for no continuum, else degree of the continuum polynomial in pixel,
-                      an independent polynomial for each order
+    ::
 
-    order_bounds : (min, max) order normalization. None uses the fit orders padded by 1 on each side;
-                      the primitive passes the model's full order range (see `wavesol_norm_bounds`).
+        orders  : (O,)    echelle order numbers
+        flux    : (O, X)  observed gas-cell spectrum (may be NaN where dq > 0)
+        sigma   : (O, X)  1-sigma uncertainties (may be 0 or NaN where dq > 0)
+        lam_ref : (R,)    FTS wavelength grid in microns, strictly increasing
+        F_ref   : (R,)    FTS transmission on that grid, a flux density (per unit wavelength),
+                          so interpolating it at arbitrary wavelengths is valid
+        kernels : (O, X*osamp, Ks)  chromatic LSF, one kernel row per oversampled sample (Ks odd),
+                          in the layout expected by convolve_numba_1d_chromatic
+        osamp   : int     oversampling factor of the pixel grid (odd). Oversampled sample s sits at pixel
+                          coordinate (s - osamp//2) / osamp, so sample p*osamp + osamp//2 is the centre of pixel p.
+        deg_intra_order : degree of the Chebyshev series in pixel
+        deg_inter_order : degree of the Chebyshev series in order
+        dq      : (O, X)  data quality, only dq == 0 is used; None means every pixel is good.
+                          Pixels with non-finite flux or sigma, or sigma <= 0, are also masked.
+        continuum_deg_intra_order : None for no continuum, else degree of the continuum polynomial in pixel,
+                          an independent polynomial for each order
+
+        order_bounds : (min, max) order normalization. None uses the fit orders padded by 1 on each side;
+                          the primitive passes the model's full order range (see `wavesol_norm_bounds`).
 
     The pixel normalization follows the LFC solution: pixel_bounds = (-10, X - 1 + 10).
     """

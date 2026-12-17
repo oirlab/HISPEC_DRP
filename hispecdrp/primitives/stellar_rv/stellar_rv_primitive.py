@@ -1,6 +1,6 @@
 """Stellar radial-velocity primitive (template and mask-line CCF).
 
-Algorithm overview and references live in ``docs/source/algorithms/stellar_rv.rst``.
+Algorithm overview and references live in ``docs/source/algorithms/stellar_rvs_ccf.rst``.
 """
 from __future__ import annotations
 
@@ -50,10 +50,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
     suffix : str
         **Default:** ``"stellar_rv"``. Short label used by the framework for this primitive’s
         derived products, logging, and file naming together with ``output_dir``.
-    algorithm : str
-        **Default:** ``"line_mask"``. Must be a key of :data:`STELLAR_RV_ALGORITHMS`.
-        Chooses ``_run_algorithm_line_mask`` (line-mask CCF, no PHOENIX template) or
-        ``_run_algorithm_template`` (log-λ template CCF).
+    method : str
+        **Default:** ``"line_mask"``. ``"line_mask"`` runs :meth:`run_algorithm_line_mask` (the
+        line-mask CCF) and ``"template"`` runs :meth:`run_algorithm_template` (the log-λ template
+        CCF, not implemented yet).
     do_fibers : sequence of str or None
         **Default:** ``None``. The fiber with the starlight, as a one-element list (e.g. ``["1"]``);
         only one fiber is supported. ``None`` uses the fiber whose ``meta.object_fiber<N>`` is
@@ -91,7 +91,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         all three, the RV of each chunk comes from one Gaussian fit to its CCF with
         :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`.
     mask_blend_separation : float
-        **Default:** ``0.0``. **Mask algorithm only:** the distance in km/s within which another
+        **Default:** ``10.0``. **Mask algorithm only:** the distance in km/s within which another
         mask line can blend a line, before ``2 vsini`` is added. A line is rejected when a line
         within ``mask_blend_separation + 2 vsini`` is deeper than ``mask_max_blend_ratio`` times its
         own depth (its weight). The CCF picks the lines it uses in each order with
@@ -103,20 +103,21 @@ class StellarRVCCFPrimitive(BasePrimitive):
         **Default:** ``0.1``. **Mask algorithm only:** the largest depth of a neighbor within
         ``mask_blend_separation``, as a fraction of a line's depth, for which the line is kept.
     mask_min_depth : float
-        **Default:** ``0.0``. **Mask algorithm only:** the smallest weight of a mask line that is
+        **Default:** ``0.02``. **Mask algorithm only:** the smallest weight of a mask line that is
         used. It is applied after the blend test, so a line too shallow to be used still rejects
         its neighbors.
     mask_max_asymmetry : float
-        **Default:** ``0.01``. **Mask algorithm only:** the largest asymmetry of a mask line that is
+        **Default:** ``0.075``. **Mask algorithm only:** the largest asymmetry of a mask line that is
         used, 0 for a symmetric line. The asymmetry is stored in PHOENIX masks from
         :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`: a line whose two sides
         differ is several lines blended into one minimum, and a line on another line's wing has 1.
         Masks without asymmetries give every line 0. It is applied after the blend test, so an
         asymmetric line still rejects its neighbors. ``np.inf`` turns the cut off.
     vsini : float or None
-        **Mask algorithm only:** the projected rotation velocity of the star
-        in km/s, which widens the blend distance by ``2 vsini``. ``None`` uses the target's Gaia
-        ``vbroad``, ``meta.target_gaia_vbroad``, or 0 when that isn't set.
+        **Default:** ``None``. The projected rotation velocity of the star in km/s. It widens the
+        blend distance by ``2 vsini`` and the half width of the CCF velocity grid by ``vsini``.
+        ``None`` uses the target's Gaia ``vbroad``, ``meta.target_gaia_vbroad``, or 0 when that
+        isn't set.
     rvsys : float or None
         **Default:** ``None``. **Mask algorithm only:** the systemic RV of the star in km/s. Each
         order uses only the lines that stay on its usable pixels (its good pixels, without
@@ -129,10 +130,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
         **Default:** ``"order"``. How each order is cut into **chunks** that each give one RV. The
         strings are case-insensitive.
         ``"order"`` or None makes each echelle order one chunk.
-        ``"lbl"`` (line by line) gives every mask line its own chunk: the line's Voronoi cell in
-        observed λ (halfway to the neighboring lines, at ``ccf_input_velocity``), cut down to the
-        band the line covers over the CCF grid, its predicted λ plus or minus ``vel_half_window``; see
-        :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.build_line_mask_chunk_wavelength_intervals_line_by_line`.
+        ``"lbl"`` (line by line) gives every mask line its own chunk, which holds only that line
+        and the pixels of the band it covers over the CCF grid, its predicted λ at the grid center
+        plus or minus the grid's half width; see
+        :func:`~hispecdrp.primitives.utils.ccf.ccf_utils.rv_per_chunks_line_mask`.
         It needs a center velocity (``ccf_input_velocity`` or the Gaia RV) and the ``line_mask``
         algorithm; the ``template`` algorithm uses ``"order"`` in its place.
     rv_outlier_sigma : float or None
@@ -142,15 +143,15 @@ class StellarRVCCFPrimitive(BasePrimitive):
         :func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.combine_rvs_median_mad`).
         ``None`` rejects none.
     vel_step : float
-        **Default:** ``50.0``. The step (m/s) of the CCF velocity grid.
+        **Default:** ``40.0``. The step (m/s) of the CCF velocity grid.
     ccf_input_velocity : float or None
         **Default:** ``None``. The center velocity (m/s) of the CCF velocity grid, which runs from
-        center − ``vel_half_window`` to center + ``vel_half_window`` in steps of ``vel_step``.
-        ``None`` uses the Gaia RV of the input model, ``meta.target_gaia_rvsys`` (stored in
-        km/s), or 0 when that isn't set. See :meth:`get_ccf_input_velocity`.
+        center − (``vel_half_window`` + vsini) to center + (``vel_half_window`` + vsini) in steps
+        of ``vel_step``. ``None`` uses the Gaia RV of the input model, ``meta.target_gaia_rvsys``
+        (stored in km/s), or 0 when that isn't set. See :meth:`get_initial_velocity`.
     vel_half_window : float
-        **Default:** ``15000.0``. The half width (m/s) of the CCF velocity grid about the center
-        velocity.
+        **Default:** ``10000.0``. The half width (m/s) of the CCF velocity grid about the center
+        velocity, before ``vsini`` is added (see :meth:`get_vel_half_window`).
     vel_bc : float or None
         **Default:** ``None``. **Both algorithms:** the barycentric velocity (m/s). ``None`` uses
         ``meta.target_barycentric_velocity`` of the input model, which
@@ -194,7 +195,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "mask_max_blend_ratio": 0.1,
         "mask_min_depth": 0.02,  # 0 -> no depth cut
         "mask_max_asymmetry": 0.075,  # np.inf -> no asymmetry cut
-        "vsini": 0.0,  # km/s; None -> meta.target_gaia_vbroad (0 if unset)
+        "vsini": None,  # km/s; None -> meta.target_gaia_vbroad (0 if unset)
         "rvsys": None,  # km/s; None -> meta.target_gaia_rvsys (0 if unset)
         # --- Shared chunking & chunk RV aggregation (both algorithms) ---
         "chunk_mode": "order",  # "order" or None (one chunk per order), or "lbl" (one chunk per line)
@@ -202,7 +203,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
         "vel_step": 40.0,  # m/s; step of the CCF velocity grid
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
-        "vel_half_window": 10000.0,  # m/s; half width of the CCF velocity grid
+        "vel_half_window": 10000.0,  # m/s; half width of the CCF velocity grid, before vsini is added
         "vel_bc": None,  # m/s; None -> meta.target_barycentric_velocity
         "ccf_min_good_pixels": 9,
         # --- Output & compute ---
@@ -393,12 +394,13 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
         # The last point of a centered velocity grid can pass its half window by up to half a
         # step, so the lines are kept on usable pixels over one more step.
+        vel_half_window = self.get_vel_half_window(model)
         return filter_lines(
             line_mask,
             model,
             fiber,
             orders,
-            vel_half_window=self.vel_half_window + self.vel_step,
+            vel_half_window=vel_half_window + self.vel_step,
             line_width=line_width,
             blend_separation=1000.0 * self.mask_blend_separation,
             max_blend_ratio=self.mask_max_blend_ratio,
@@ -485,16 +487,28 @@ class StellarRVCCFPrimitive(BasePrimitive):
         return 0.0
 
 
+    def get_vel_half_window(self, model) -> float:
+        """
+        Returns the half width (m/s) of the CCF velocity grid for ``model``.
+
+        It is ``vel_half_window`` plus the star's projected rotation velocity from
+        :meth:`get_vsini`, so the grid covers the wings of a rotationally broadened CCF.
+        """
+        return self.vel_half_window + self.get_vsini(model)
+
+
     def get_velocity_grid(self, model) -> np.ndarray:
         """
         Returns the velocity grid (m/s) of the CCF for ``model``.
 
-        The grid runs from the center velocity (:meth:`get_ccf_input_velocity`) minus
-        ``vel_half_window`` to the center plus ``vel_half_window``, in steps of ``vel_step``.
+        The grid runs from the center velocity (:meth:`get_initial_velocity`) minus the half
+        width from :meth:`get_vel_half_window` to the center plus that half width, in steps of
+        ``vel_step``.
         """
         center = self.get_initial_velocity(model)
+        vel_half_window = self.get_vel_half_window(model)
         # The half step makes the grid include center + vel_half_window when the window is a whole number of steps
-        return np.arange(center - self.vel_half_window, center + self.vel_half_window + 0.5 * self.vel_step, self.vel_step)
+        return np.arange(center - vel_half_window, center + vel_half_window + 0.5 * self.vel_step, self.vel_step)
 
 
     def get_barycentric_velocity(self, model) -> float:

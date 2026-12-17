@@ -96,7 +96,7 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         scatter (1.4826 x MAD) of those normalized residuals are dropped in the next iteration.
         Use float('inf') to disable.
     max_vel_cut : float or None
-        Lines with |residual| above this many m/s are also dropped. None or inf disables it.
+        Lines with ``|residual|`` above this many m/s are also dropped. None or inf disables it.
     opt_weights : bool or None
         Weight each line by 1 / (m * MU_ERR_WAVE)**2, i.e. by its own centroid error. If False,
         uniform weights are used.

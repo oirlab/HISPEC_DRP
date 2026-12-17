@@ -64,10 +64,6 @@ ORDER_EDGE_PIXELS = 8
 _WAVE_MIN = 0.95
 _WAVE_MAX = 2.5
 
-# Full width in m/s of the window whose largest flux sample is the continuum at a line of a stellar
-# template.
-_TEMPLATE_CONTINUUM_WIDTH = 225.0e3
-
 # Line bottoms whose prominence (see find_stellar_lines) is smaller than this fraction of the
 # continuum are left out of the intrinsic mask, because no CCF would use a line that shallow and a
 # small ripple on another line's wing would otherwise count as a neighbor in the blend test. A line
@@ -191,7 +187,7 @@ class LineMask:
         hdul.writeto(path, overwrite=True)
 
 
-def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def find_stellar_lines(wave: np.ndarray, flux: np.ndarray, continuum_degree: int = 6) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     r"""
     Finds every absorption line in a very high resolution spectrum, including the lines on another line's wing, and returns their centers, depths, asymmetries and prominences.
 
@@ -217,10 +213,11 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
       continuum, is at least ``_INIT_LINE_MIN_DEPTH``, so that numerical noise isn't taken for a line. It sits on
       a slope, so its asymmetry is set to 1.
 
-    The continuum at a line is the largest flux sample within ``_TEMPLATE_CONTINUUM_WIDTH`` centered on the
-    line, and the line's depth is 1 minus the spline at the center divided by the continuum. The
-    depth of a line on a wing therefore includes the wing it sits on. A line's prominence is its own
-    depth, without the wing. For a bottom it is the topographic prominence of the minimum, divided
+    The continuum is one polynomial of degree ``continuum_degree`` in wavelength, fit with
+    ``np.polyfit`` to the whole spectrum, so every line's depth is relative to the same continuum. A
+    line's depth is 1 minus the spline at the center divided by the continuum. The depth of a line
+    on a wing therefore includes the wing it sits on. A line's prominence is its own depth, without
+    the wing. For a bottom it is the topographic prominence of the minimum, divided
     by the continuum: on each side, the highest flux of the spline's extrema between the bottom and
     the first lower bottom (or the end of the spectrum), and of those two the lower, minus the flux
     at the bottom. A small ripple on a deep line's wing has a small prominence even though its depth
@@ -229,8 +226,8 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
     them with :func:`filter_blended_lines`, and every line, a line on a wing included, counts as a
     neighbor there with its prominence as its depth.
 
-    The continuum width, the wing line width and the symmetry half width are velocities, so the
-    lines don't depend on the sampling as long as it resolves them.
+    The wing line width and the symmetry half width are velocities, so the lines don't depend on the
+    sampling as long as it resolves them.
 
     Parameters
     ----------
@@ -238,6 +235,8 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
         The wavelengths of the spectrum in strictly increasing order, in any unit.
     flux : np.ndarray
         The flux of the spectrum, in any unit.
+    continuum_degree : int
+        The degree of the polynomial continuum fit to the whole spectrum.
 
     Returns
     -------
@@ -250,12 +249,14 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
     prominence : np.ndarray
         The prominence of each line relative to the continuum.
     """
+    continuum_coeffs = np.polyfit(wave, flux, continuum_degree)
+
     # The line bottoms are where the spline's slope is zero and its curvature is positive.
     spline = CubicSpline(wave, flux)
     roots = np.unique(spline.derivative().roots(extrapolate=False))
     is_bottom = spline(roots, 2) > 0
     bottoms = roots[is_bottom]
-    bottom_continuum = _get_continuum(wave, flux, bottoms)
+    bottom_continuum = np.polyval(continuum_coeffs, bottoms)
     bottom_depths = 1 - spline(bottoms) / bottom_continuum
 
     # The prominence of each bottom is that of a peak of the negated flux at the spline's extrema
@@ -288,11 +289,11 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
     # A cubic spline's curvature is linear between samples, so its largest value in a stretch is at a
     # sample, and every stretch of positive curvature holds at least one sample.
     wing_lines = np.array([wave[a:b][np.argmax(spline(wave[a:b], 2))] for a, b in zip(np.searchsorted(wave, lo), np.searchsorted(wave, hi))])
-    continuum = _get_continuum(wave, flux, wing_lines)
-    curvature_depths = spline(wing_lines, 2) * (wing_lines * _WING_LINE_SIGMA / scipy.constants.c) ** 2 / continuum
+    wing_continuum = np.polyval(continuum_coeffs, wing_lines)
+    curvature_depths = spline(wing_lines, 2) * (wing_lines * _WING_LINE_SIGMA / scipy.constants.c) ** 2 / wing_continuum
     keep = curvature_depths >= _INIT_LINE_MIN_DEPTH
-    wing_lines, continuum, wing_prominence = wing_lines[keep], continuum[keep], curvature_depths[keep]
-    wing_depths = 1 - spline(wing_lines) / continuum
+    wing_lines, wing_continuum, wing_prominence = wing_lines[keep], wing_continuum[keep], curvature_depths[keep]
+    wing_depths = 1 - spline(wing_lines) / wing_continuum
 
     centers = np.concatenate([bottoms, wing_lines])
     depths = np.concatenate([bottom_depths, wing_depths])
@@ -300,16 +301,6 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray) -> tuple[np.ndarray, 
     prominence = np.concatenate([bottom_prominence, wing_prominence])
     order = np.argsort(centers)
     return centers[order], depths[order], asymmetry[order], prominence[order]
-
-
-def _get_continuum(wave: np.ndarray, flux: np.ndarray, points: np.ndarray) -> np.ndarray:
-    """Returns the continuum of a spectrum at the given wavelengths: the largest flux sample within ``_TEMPLATE_CONTINUUM_WIDTH`` centered on each one."""
-    # Reducing over the pairs (start, end) gives the maximum of flux[start:end] at the even
-    # positions, and the -inf padding lets a window end at the last sample.
-    half_width = 0.5 * _TEMPLATE_CONTINUUM_WIDTH / scipy.constants.c
-    start = np.searchsorted(wave, points * (1 - half_width))
-    end = np.searchsorted(wave, points * (1 + half_width))
-    return np.maximum.reduceat(np.append(flux, -np.inf), np.ravel([start, end], order="F"))[::2]
 
 
 def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_ratio: float, min_depth: float, max_asymmetry: float) -> LineMask:
@@ -466,37 +457,6 @@ def drop_order_edge_lines(
     return mask_lines[(lowest >= w_good_min) & (highest <= w_good_max)]
 
 
-def restrict_mask_to_chunk(line_mask: LineMask, w_min_um: float, w_max_um: float, v_min_m_s: float, v_max_m_s: float, vel_bc: float = 0.0) -> LineMask:
-    """
-    Returns the lines of a mask whose centers can land in one chunk of a spectrum at some velocity in a range.
-
-    A line at rest-frame center ``lambda`` lands at ``lambda * (1 + v / c) / (1 + vel_bc / c)`` at velocity
-    ``v``. It is kept when that wavelength falls in ``[w_min_um, w_max_um]`` for some ``v`` between
-    ``v_min_m_s`` and ``v_max_m_s``. The CCF of a chunk uses only these lines.
-
-    Parameters
-    ----------
-    line_mask : LineMask
-        The lines, with rest-frame centers in microns.
-    w_min_um, w_max_um : float
-        The lowest and highest wavelengths of the chunk in microns.
-    v_min_m_s, v_max_m_s : float
-        The lowest and highest velocities of the lines in m/s.
-    vel_bc : float
-        The barycentric velocity in m/s.
-
-    Returns
-    -------
-    LineMask
-        The lines that can land in the chunk.
-    """
-    shift_a = (1.0 + v_min_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
-    shift_b = (1.0 + v_max_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
-    lowest = line_mask.centers * min(shift_a, shift_b)
-    highest = line_mask.centers * max(shift_a, shift_b)
-    return line_mask[(highest >= w_min_um) & (lowest <= w_max_um)]
-
-
 def filter_lines(
     line_mask: LineMask,
     model,
@@ -597,13 +557,15 @@ def plot_line_mask(
     mask_min_depth: float,
     mask_max_asymmetry: float,
     title: str = "Line mask",
+    continuum_degree: int = 6,
 ) -> go.Figure:
     """
     Plots the lines of a mask over a stellar template and returns the interactive Plotly figure.
 
-    The template is divided by its continuum, found the same way :func:`find_stellar_lines` finds it, so
-    the continuum is at 1. Each mask line is a vertical stick from 1 down to 1 minus its weight, so
-    for a mask whose weights are depths the stick ends at the bottom of the line in the template.
+    The template between ``_WAVE_MIN`` and ``_WAVE_MAX`` is divided by its continuum, fit the same way
+    :func:`find_stellar_lines` fits it for :func:`make_line_mask_from_template`, so the continuum is
+    at 1. Each mask line is a vertical stick from 1 down to 1 minus its weight, so for a mask whose
+    weights are depths the stick ends at the bottom of the line in the template.
     The lines that :func:`filter_blended_lines` keeps with the given settings are red, and the lines
     it rejects are gray. Hovering over the bottom of a stick shows the line's center and weight.
 
@@ -636,6 +598,8 @@ def plot_line_mask(
         The largest asymmetry of a line that is kept, 0 for a symmetric line.
     title : str
         The title of the figure.
+    continuum_degree : int
+        The degree of the polynomial continuum, the one the mask was made with.
 
     Returns
     -------
@@ -647,11 +611,12 @@ def plot_line_mask(
     kept_mask = filter_blended_lines(line_mask, 1000.0 * mask_blend_separation, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry)
     kept = np.isin(centers, kept_mask.centers)
 
-    margin = _TEMPLATE_CONTINUUM_WIDTH / scipy.constants.c
-    in_range = (wave >= centers[0] * (1 - margin)) & (wave <= centers[-1] * (1 + margin))
+    in_band = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
+    continuum_coeffs = np.polyfit(wave[in_band], flux[in_band], continuum_degree)
+    in_range = (wave >= centers[0]) & (wave <= centers[-1])
     wave = wave[in_range]
     flux = flux[in_range]
-    norm_flux = flux / _get_continuum(wave, flux, wave)
+    norm_flux = flux / np.polyval(continuum_coeffs, wave)
 
     fig = go.Figure()
     fig.add_trace(go.Scattergl(
@@ -712,14 +677,15 @@ def get_line_mask_path(params: dict) -> Path:
     return spectrum_path.with_name(spectrum_path.stem + ".mask.fits")
 
 
-def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineMask:
+def make_line_mask_from_template(params: dict, use_cached: bool = True, continuum_degree: int = 6) -> LineMask:
     """
     Makes the intrinsic line mask of a PHOENIX model, saves it and returns it.
 
     The lines are every line that :func:`find_stellar_lines` finds in the PHOENIX spectrum between
     ``_WAVE_MIN`` and ``_WAVE_MAX``, at its native resolution, blended or not, including the lines
-    on another line's wing. Each line's weight is its depth, and the mask also holds each line's
-    asymmetry. The mask is saved at :func:`get_line_mask_path`.
+    on another line's wing. Each line's weight is its depth below one polynomial continuum fit to
+    the spectrum over that whole range, BSPEC and RSPEC together, and the mask also holds each
+    line's asymmetry. The mask is saved at :func:`get_line_mask_path`.
 
     Parameters
     ----------
@@ -728,8 +694,10 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
         :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
     use_cached : bool
         Whether to load the saved mask when there is one made by :func:`find_stellar_lines` with the
-        current ``_INIT_LINE_MIN_DEPTH``, ``_WING_LINE_SIGMA`` and ``_SYMMETRY_HALF_WIDTH``, instead of making
-        it again.
+        current ``_INIT_LINE_MIN_DEPTH``, ``_WING_LINE_SIGMA``, ``_SYMMETRY_HALF_WIDTH`` and
+        ``continuum_degree``, instead of making it again.
+    continuum_degree : int
+        The degree of the polynomial continuum that :func:`find_stellar_lines` fits.
 
     Returns
     -------
@@ -744,6 +712,7 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
             and line_mask.metadata.get("min_depth") == _INIT_LINE_MIN_DEPTH
             and line_mask.metadata.get("wing_line_sigma_m_s") == _WING_LINE_SIGMA
             and line_mask.metadata.get("symmetry_half_width_m_s") == _SYMMETRY_HALF_WIDTH
+            and line_mask.metadata.get("continuum_degree") == continuum_degree
         ):
             return line_mask
 
@@ -751,7 +720,7 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
     wave = wave.to_value(u.micron)
     flux = flux.value
     keep = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
-    centers, depths, asymmetry, prominence = find_stellar_lines(wave[keep], flux[keep])
+    centers, depths, asymmetry, prominence = find_stellar_lines(wave[keep], flux[keep], continuum_degree)
 
     line_mask = LineMask(
         centers,
@@ -764,7 +733,7 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True) -> LineM
             "wave_min_um": _WAVE_MIN,
             "wave_max_um": _WAVE_MAX,
             "line_finder": "find_stellar_lines",
-            "continuum_width_m_s": _TEMPLATE_CONTINUUM_WIDTH,
+            "continuum_degree": continuum_degree,
             "min_depth": _INIT_LINE_MIN_DEPTH,
             "wing_line_sigma_m_s": _WING_LINE_SIGMA,
             "symmetry_half_width_m_s": _SYMMETRY_HALF_WIDTH,

@@ -18,9 +18,6 @@ Velocities are **m s\\ :sup:`−1`** unless a function states otherwise.
     Median/MAD outlier mask on chunk RVs
     (implemented in :mod:`hispecdrp.primitives.utils.ccf.rv_combine_utils`).
 
-``restrict_mask_to_chunk``
-    Chunk restriction (from :mod:`hispecdrp.primitives.utils.ccf.line_masks`).
-
 ``run_ccf_line_mask_for_fiber``
     Line-mask CCF driver for one fiber (``StellarRVCCFPrimitive(algorithm="line_mask")``).
 
@@ -28,7 +25,7 @@ See :mod:`hispecdrp.primitives.utils.ccf` for full docstrings and references.
 """
 
 from .ccf.ccf_utils import run_ccf_line_mask_for_fiber
-from .ccf.line_masks import LineMask, restrict_mask_to_chunk
+from .ccf.line_masks import LineMask
 
 from .ccf.rv_combine_utils import combine_rvs_median_mad
 
@@ -37,6 +34,5 @@ from .gaia_query import *
 __all__ = [
     "LineMask",
     "combine_rvs_median_mad",
-    "restrict_mask_to_chunk",
     "run_ccf_line_mask_for_fiber",
 ]

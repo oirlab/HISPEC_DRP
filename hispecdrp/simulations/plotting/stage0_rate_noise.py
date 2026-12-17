@@ -51,8 +51,8 @@ def stage0_truth_scaled_rate_err(
 
     Stage-0 stores ``rate_err² ≈ var_poisson(|rate|) + var_rnoise``. Dividing
     residuals by that fit-based σ makes the pull mean negative even when
-    ``E[rate] = truth``: low excursions shrink the Poisson term (larger |pull|),
-    high excursions inflate it (smaller |pull|). For validating the estimator
+    ``E[rate] = truth``: low excursions shrink the Poisson term (larger ``|pull|``),
+    high excursions inflate it (smaller ``|pull|``). For validating the estimator
     against an injected map, rescale:
 
     ``α ≈ median(var_poisson / |rate|)`` on bright-enough pixels, then

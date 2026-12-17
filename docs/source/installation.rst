@@ -35,13 +35,29 @@ Install from GitHub
 
 The ``-e`` (editable) flag uses the specified package directory as the "live" source code, and does not copy it to the usual site-packages directory.
 
+
+Configure HISPECDRP Cache
+-------------------------
+
+The HISPEC DRP requires a cache directory to store a variety of data dependencies too large for the repository.
+
+By default this is
+``<astropy cache>/hispecdrp`` (usually ``~/.astropy/cache/hispecdrp``). To put it somewhere else,
+set the **HISPECDRP_CACHE** environment variable:
+
+.. code-block:: bash
+
+   export HISPECDRP_CACHE=/path/to/hispecdrp_cache
+
+
 Configure Calibration Cache
----------------------------
++++++++++++++++++++++++++++
 
 The HISPEC DRP uses the `KOA Middleware <https://oirlab.github.io/KOA_Middleware/>`_ package to manage calibration files.
+Calibrations are stored in ``calibrations/`` of the HISPEC DRP cache by default; set the **KOA_CALIBRATION_CACHE** environment variable to store them in another directory.
 
 Required for Remote Database Access
-+++++++++++++++++++++++++++++++++++
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 See the `Calibration configuration <calibrations/configure.html>`_ documentation for instructions on setting up the calibration cache and authenticating with the remote database at Keck. This requires having a Keck Observer account and API token autheticated through the browser.
 
@@ -59,7 +75,7 @@ For most users, once authenticated, it is sufficient to:
 
 See :doc:`Calibration Examples <quickstart/calibration_examples>`.
 
-See the `Calibration database documentation <calibrations/calibration_database.html>`_ for more details on how the calibration database.
+See the `Calibration database documentation <calibrations/calibration_database.html>`_ for more details on the calibration database.
 
 
 Simulatinon Dependencies
@@ -103,7 +119,7 @@ Run the tests with:
 Environment Variables
 ---------------------
 
-The following environment variables can be set to configure the calibration data management:
+The following environment variables can be set to configure the DRP.
 
 
 HISPEC DRP
@@ -111,9 +127,6 @@ HISPEC DRP
 
 - **HISPECDRP_CACHE** (Optional)
   Root directory of the HISPEC DRP cache. Default: ``<astropy cache>/hispecdrp`` (usually ``~/.astropy/cache/hispecdrp``). It holds ``calibrations/`` (the calibration cache unless ``KOA_CALIBRATION_CACHE`` is set), ``phoenix/`` (downloaded PHOENIX spectra), ``test_data/`` (downloaded testing data), ``test_cal_db/`` (the simulated calibration database the tests build).
-
-- **HISPECDRP_INSTRUMENT_NAME** (Optional)
-  Instrument name for calibration database. Default: "HISPEC".
 
 - **HISPECDRP_LOG_DIR** (Optional)
   Directory for HISPEC DRP log files. Default: the directory of the ``.py`` script that started Python, or the current working directory when there is no script (a notebook or an interactive session).
@@ -167,7 +180,7 @@ Calibrations
 
 
 Catalog queries (Gaia / VizieR)
-++++++++++++++++++++++++++++++
++++++++++++++++++++++++++++++++
 
 Gaia DR3 lookups use the ESA Gaia Archive TAP service
 (``astroquery.gaia``) by default. If TAP fails or returns no rows, the DRP falls

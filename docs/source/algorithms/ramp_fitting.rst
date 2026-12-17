@@ -18,7 +18,4 @@ There are five methods for sampling / fitting the up the ramp (UTR) data.
 Documentation
 -------------
 
-.. autoclass:: hispecdrp.primitives.ramp_fitting.ramp_fit_primitive.FitRampPrimitive
-   :members:
-   :undoc-members:
-   :no-index:
+The ramps are fit by :class:`~hispecdrp.primitives.ramp_fitting.ramp_fit_primitive.FitRampPrimitive`.

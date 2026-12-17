@@ -1,30 +1,40 @@
 Data Handling
 =============
 
-Open Model
-++++++++++
+Saving and Opening Data Models
+++++++++++++++++++++++++++++++
 
 The method :py:meth:`datamodels.open <hispecdrp.datamodels.utils.open>` reads in a file and constructs the appropriate data model class for that data product as specified by the header key `DATAMODL`.
 
+Saving a datamodel is done with :py:meth:`DataModel.save <hispecdrp.datamodels.DataModel.save>`:
+
 **Data arrays** are accessed with ``model.<attribute>`` where the attribute name is the extension name (case insensitive).
+
+**Extensions enumerated by fiber** can be accessed with their explicit extension name (i.e., ``model.spec_fib1``) or by a name and fiber index (i.e., ``model.spec[1]``).
 
 **Metadata** is accessed with ``model.meta.<attribute>`` where the attribute name is the property name in the metadata schema.
 
 .. code-block:: python
 
     from hispecdrp import datamodels
-    from hispecdrp.utils import download_gdrive_file
-    
-    # Download and open raw science data
-    sci_path = download_gdrive_file('HB.20240924.00000.00_raw.fits')
-    model = datamodels.open(sci_path)
+    model = datamodels.L2Model(
+        meta={
+            'datetime_obs': '2024-09-24T00:00:00.000',
+            'exposure_type': 'SPEC',
+            'spectrograph': 'BSPEC',
+            'instrument_mode': 'YJHK'
+        },
+    )
+
+    model.save('L2model.fits')
+    model = datamodels.open('L2model.fits')
 
     print(model.meta.datetime_obs) # -> '2024-09-24T00:00:00.000'
-    print(model.meta.model_type) # -> 'RampModel'
+    print(model.meta.model_type) # -> 'L2Model'
     print(model.meta.exposure_type) # -> 'SPEC'
     print(model.meta.spectrograph) # -> 'BSPEC'
     print(model.meta.instrument_mode) # -> 'YJHK'
-    print(model.data.shape) # -> (10, 4096, 4160) = (n_reads, ny, nx)
+    print(model.spec[1].shape) # -> (39, 4096) = (Norders, Npixels)
 
 
 
@@ -33,25 +43,13 @@ A file can also be passed to the :py:meth:`constructor <hispecdrp.datamodels.Dat
 .. code-block:: python
 
     from hispecdrp import datamodels
-    model = datamodels.L0Model(sci_path)
-
-Save Model
-++++++++++
-
-Saving a datamodel is done with :py:meth:`DataModel.save <hispecdrp.datamodels.DataModel.save>`:
-
-
-.. code-block:: python
-
-    from hispecdrp import datamodels
-    model = datamodels.open(sci_path)
-    model.save(sci_path.replace('.fits', '_copy.fits'))
+    model = datamodels.L2Model('L2model.fits')
 
 
 Instantiate DataModel from Scratch
-++++++++++++++++++++++++++++++++++
+----------------------------------
 
-Instead of reading in a datamodel from a file, one can instantiate a datamodel from scratch.
+The above example instantiates a datamodel from scratch.
 
 .. code-block:: python
 
@@ -65,7 +63,15 @@ Instead of reading in a datamodel from a file, one can instantiate a datamodel f
     )
 
 
-**NOTE**: When instantiating new datamodels without a file, one should at minimum pass the ``datetime_obs`` keyword to the metadata, or it will adopt the current time as the observation time.
+When instantiating new datamodels without a file, one should at minimum pass the ``datetime_obs`` or ``mjd_start`` keyword to the metadata, or it will adopt the current time as the observation time.
+
+The ``exposure_type`` keyword should also be passed, although not all DRP modules require this field. The valid exposure types are:
+
+- SPEC: Generic type for echellograms where individual traces are illuminated by a source.
+- DARK: Dark exposures.
+- BIAS: Bias exposures (**Note**: Bias exposures may be dropped because they are identical to dark exposure mode).
+- DETFLAT: Detector flat exposures where the full detector is illuminated with a white light source.
+- NONE: No exposure type is specified. This is the default if no exposure type is specified. The utility of this exposure 
 
 
 Auto Initialization

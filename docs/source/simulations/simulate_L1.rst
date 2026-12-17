@@ -1,0 +1,88 @@
+Simulating 1D Spectra
+=====================
+
+:func:`~hispecdrp.simulations.simulate_level1.simulate_L1` simulates an L1 directly in 1D,
+without a detector or spectral extraction. For each fiber, order and source, the spectrum is
+multiplied by the throughput and the blaze, convolved with an LSF and sampled at the pixels of a
+wavelength solution, which gives e-/s per pixel. The convolution with the LSF stands in for the
+extraction.
+
+Example
+-------
+
+This simulates a 4000 K star in fiber 1, with the sky in fibers 1 and 2, on the ``zemax_wavesol``
+and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on it.
+
+.. code-block:: python
+
+   from hispecdrp.primitives.utils.ccf.line_masks import make_line_mask_from_template
+   from hispecdrp.simulations.e2e import run_e2e_sim_stellar_rv
+   from hispecdrp.simulations.simulate_cals import get_zemax_sim_cal_paths
+   from hispecdrp.simulations.simulate_level1 import simulate_L1
+
+   template = {'teff': 4000, 'logg': 4.5, 'metallicity': 0.0, 'alpha': 0.0}
+   cals = get_zemax_sim_cal_paths('BSPEC')
+
+   model_L1, sim_cals = simulate_L1(
+       spectrograph='BSPEC',
+       template=template,
+       mag_vega=8.0,
+       filter_band='J',
+       vel_star=1000.0,
+       max_snr=300,
+       wavesol=cals['zemax_wavesol'],
+       lsf=cals['lsf'],
+       fibers={1: ['star', 'sky'], 2: 'sky'},
+       seed=0,
+   )
+
+   products = run_e2e_sim_stellar_rv(
+       model_L1,
+       stage2_params={'stellar_rv': {'mask': make_line_mask_from_template(template)}},
+       save_result=False,
+   )
+   print(products['L2'].rvccfavg_fib1)
+
+:func:`~hispecdrp.simulations.e2e.run_e2e_sim_stellar_rv` runs only Stage 2 on an L1, with the
+Zemax fiberflat for blaze correction by default.
+
+Main parameters
+---------------
+
+The star, the fibers, ``vel_star``, ``max_snr`` or ``exposure_time``, ``orders``, ``meta``,
+``blaze``, ``throughput`` and ``seed`` work as in :doc:`simulate_L0`. Like ``simulate_L0``, it adds
+only Poisson noise. The L1 always has a row for every order; the orders that are not simulated are
+NaN and flagged DO_NOT_USE. The parameters specific to L1 are:
+
+``wavesol``
+   The wavelength solution whose pixels the spectrum is sampled at. ``'lfc'`` (the default) and
+   ``'zemax'`` select the ``lfc_wavesol`` or ``zemax_wavesol`` from the local calibration DB. A
+   calibration model, path or cal ID is used as given. Unlike ``simulate_L0``, None is not allowed.
+
+``lsf``
+   The LSF the spectrum is convolved with:
+
+   * None (the default) selects the LSF from the local calibration DB;
+   * a ``GaussianLSFModel``, path or cal ID is used as given, such as the LFC LSF ``cals['lsf']``;
+   * a number is a resolving power R and gives a Gaussian with FWHM = λ / R;
+   * ``'zemax_epsf'`` uses the Zemax effective PSFs summed over their rows
+     (:func:`~hispecdrp.simulations.lsf.make_zemax_epsf_lsfs`);
+   * False skips the convolution.
+
+``tellurics``
+   Whether to multiply the star by the telluric transmission at the mean of
+   ``meta['airmass_start']`` and ``meta['airmass_end']``, which must then be given.
+
+``drift_etalon``
+   The drift of the etalon in m/s, which Doppler shifts its lines.
+
+``flux_density``
+   Whether to divide each spectrum by its pixel width in microns, which gives e-/s/µm in place of
+   e-/s per pixel.
+
+Returned calibrations
+---------------------
+
+``simulate_L1`` returns the L1 and a dict of the calibrations it used: ``'wavesol'``, ``'lsf'``
+(when the LSF is a calibration model) and ``'fiberflat'``. The fiberflat's spectrum is the blaze
+applied to each fiber, times the throughput in a fiber that holds the star or the sky.

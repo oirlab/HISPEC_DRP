@@ -1,5 +1,6 @@
 from barycorrpy import JDUTC_to_HJDTDB, get_BC_vel, JDUTC_to_BJDTDB
 import numpy as np
+import scipy.constants
 from astropy.coordinates import EarthLocation
 from dataclasses import dataclass
 
@@ -157,7 +158,9 @@ def calc_solar_barycenter_corrections(
     mbjd : float
         Modified Barycentric Julian Date.
     vel_bc : float
-        Barycentric Earth Radial Velocity correction in m/s (``barycorrpy`` convention).
+        The velocity in m/s that, used as the CCF's ``vel_bc``, gives an RV of zero for a quiet Sun.
+        It removes the Earth's motion, the Sun's motion from the planets and the gravitational
+        redshifts.
     """
 
     obs_loc = _resolve_location(observatory)
@@ -175,7 +178,9 @@ def calc_solar_barycenter_corrections(
         ephemeris='de430', leap_update=True
     )
 
-    vel_bc, _, _ = get_BC_vel(
+    # The predicted redshift of a quiet Sun, with the Earth's motion, the Sun's motion from the
+    # planets and the gravitational redshifts (Wright & Kanodia 2020).
+    vel_predicted, _, _ = get_BC_vel(
         JDUTC=JDUTC,
         lat=lat, longi=longi, alt=alt,
         ephemeris='de430', leap_update=True,
@@ -183,6 +188,10 @@ def calc_solar_barycenter_corrections(
         predictive=True,
         zmeas=0.0
     )
+
+    # The CCF finds v from 1 + v/c = (1 + z_meas)(1 + vel_bc/c), so 1 + vel_bc/c = 1/(1 + z_predicted)
+    # gives v = 0 for a quiet Sun.
+    vel_bc = (1 / (1 + vel_predicted / scipy.constants.c) - 1) * scipy.constants.c
 
     # Convert BJD to MBJD
     mbjd = bjd - 2400000.5

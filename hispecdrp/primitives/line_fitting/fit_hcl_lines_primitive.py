@@ -39,7 +39,8 @@ class FitHCLLinesPrimitive(BasePrimitive):
     The reported ``MU_PIX`` / ``MU_ERR_PIX`` are the plain Gaussian fit and its formal error,
     with no rescaling. Downstream steps should use only lines with LINE_DQ == GOOD.
 
-    LINE_DQ flags set here:
+    LINE_DQ flags set here::
+
       FIT_FAILURE : the fit returned NaN (e.g. too few good pixels in the window)
       LOW_SNR     : line amplitude below ``min_snr`` times the local noise
       POOR_FIT    : any of
@@ -64,6 +65,8 @@ class FitHCLLinesPrimitive(BasePrimitive):
         of the input wavelength solution.
     max_fit_window : int, optional
         Maximum full width of a fit window in pixels.
+    background_poly_deg : int, optional
+        Degree of the polynomial background fit with each line. Default is 0, a constant background.
     neighbor_flux_frac : float, optional
         A listed line at least this bright (relative to the line being fit) counts as a neighbour.
     min_isolation_fwhm : float, optional
@@ -87,9 +90,10 @@ class FitHCLLinesPrimitive(BasePrimitive):
     PARAMETERS = {
         'suffix' : 'lamp_fit',
         'line_fwhm_pix' : 3.0,
-        'fwhm_bounds' : (1, 8),
-        'mu_bounds' : (-3, 3),
+        'fwhm_bounds' : (1, 6),
+        'mu_bounds' : (-1, 1),
         'max_fit_window' : 15,
+        'background_poly_deg' : 0,
         'neighbor_flux_frac' : 0.01,
         'min_isolation_fwhm' : 2.5,
         'max_shift_resid' : 0.5,
@@ -133,6 +137,7 @@ class FitHCLLinesPrimitive(BasePrimitive):
                     xarr, spec[oi], spec_err[oi], spec_dq[oi], wave[oi], lamp_wvl, lamp_flux,
                     line_fwhm_pix=self.line_fwhm_pix, fwhm_bounds=self.fwhm_bounds,
                     mu_bounds=self.mu_bounds, max_fit_window=self.max_fit_window,
+                    background_poly_deg=self.background_poly_deg,
                     neighbor_flux_frac=self.neighbor_flux_frac,
                     min_isolation_fwhm=self.min_isolation_fwhm,
                     max_shift_resid=self.max_shift_resid,
@@ -418,7 +423,7 @@ def _smooth_offset(x, y, deg=2, nsigma=3.0, n_iter=5):
 
 
 def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
-                     line_fwhm_pix, fwhm_bounds, mu_bounds, max_fit_window,
+                     line_fwhm_pix, fwhm_bounds, mu_bounds, max_fit_window, background_poly_deg,
                      neighbor_flux_frac, min_isolation_fwhm, max_shift_resid, noiseless=None):
     """Fit the isolated lines of one order. Returns one row dict per fitted line (no 'ORDER').
 
@@ -441,6 +446,7 @@ def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
     half = np.minimum(d_nn - 1.5 * line_fwhm_pix, max_fit_window / 2)
     results = fit_lines_gauss(xarr, spec, spec_err, spec_dq, pred, fwhm_bounds=fwhm_bounds,
                               mu_bounds=mu_bounds, max_fit_window=max_fit_window,
+                              background_poly_deg=background_poly_deg,
                               half_windows=half, absorption=False, noiseless=noiseless)
     mu = np.array([r.mu for r in results])
     fwhm = np.array([r.fwhm for r in results])

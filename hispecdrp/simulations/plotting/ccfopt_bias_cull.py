@@ -114,7 +114,7 @@ def write_bias_cull_histograms(
     out_png: str | Path,
     show: bool = False,
 ) -> dict[str, Any]:
-    """Write mean-bias and |mean-bias| histograms with the cull threshold marked."""
+    """Write mean-bias and ``|mean-bias|`` histograms with the cull threshold marked."""
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     finite = np.isfinite(mean_bias)

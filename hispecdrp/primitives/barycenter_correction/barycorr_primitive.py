@@ -23,8 +23,8 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
     When ``meta.target_barycentric_velocity`` is already set (for example by the simulators
     or by the user), that BERV is kept and ``barycorrpy`` is skipped.
 
-    The result is written to a ``barycorr_fib*`` table for every fiber, which is the same for
-    all fibers, and to ``meta.target_barycentric_velocity`` (m/s), which
+    The result is written to a ``barycorr_fib*`` table for each fiber in ``do_fibers``, by default
+    the fibers whose ``meta.object_fiber<N>`` is ``"SCIENCE"``, and to ``meta.target_barycentric_velocity`` (m/s), which
     :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`
     reads when its ``vel_bc`` is unset.
 
@@ -37,6 +37,9 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
     solar : bool or None, optional
         Whether the target is the Sun. If None, the target is the Sun when ``meta.target_name``
         contains "sun" or "solar". Default is None.
+    do_fibers : list or None, optional
+        The fibers that get a ``barycorr_fib*`` table. If None, they are the fibers whose
+        ``meta.object_fiber<N>`` is ``"SCIENCE"`` (see :meth:`get_do_traces`). Default is None.
 
     Returns
     -------
@@ -47,6 +50,7 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
     PARAMETERS = {
         'suffix' : 'barycorr',
         'solar' : None,
+        'do_fibers' : None,
     }
 
     def _perform(self):
@@ -85,8 +89,11 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
             mbjds, vel_bcs = calc_barycenter_corrections(mjd_mid, star_data, observatory=input_model.meta.telescope)
             mbjd, vel_bc = mbjds[0], vel_bcs[0]
 
-        # Same table for every fiber
-        for fiber in range(1, input_model.num_fibers + 1):
+        # The same table for every fiber processed
+        do_fibers, _ = self.get_do_traces(input_model, do_fibers=self.do_fibers)
+        if len(do_fibers) == 0:
+            logger.warning("No fiber is marked SCIENCE in meta.object_fiber<N>; no barycorr_fib* table is written.")
+        for fiber in do_fibers:
             bc_table = Table(
                 {
                     'MJDUTC' : [mjd_mid],
@@ -101,3 +108,29 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
 
         # Output
         return dict(output=output_model)
+
+    @staticmethod
+    def get_do_traces(
+        input_model: datamodels.DataModel,
+        do_fibers: list | None = None,
+        do_orders: list[int] | None = None,
+    ) -> tuple[list, list[int]]:
+        """
+        Returns the fibers that get a ``barycorr_fib*`` table, and the echelle orders of ``input_model``.
+
+        The fibers are ``do_fibers`` when that is given, and otherwise every fiber whose
+        ``meta.object_fiber<N>`` is ``"SCIENCE"``. The list is empty when no fiber is marked
+        ``"SCIENCE"``. The orders are ``do_orders`` when that is given, and otherwise all the
+        orders of ``input_model``.
+        """
+        if do_fibers is None:
+            do_fibers = []
+            for fiber in input_model.fibers:
+                obj = getattr(input_model.meta, f"object_fiber{fiber}", None)
+                if isinstance(obj, str) and obj.lower() == "science":
+                    do_fibers.append(fiber)
+
+        if do_orders is None:
+            do_orders = input_model.orders
+
+        return do_fibers, do_orders

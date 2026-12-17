@@ -228,7 +228,7 @@ def create_ramp(
         Number of rows to process in each block when using multiple cores (default: None).
     std_1overf : float or None, optional
         Standard deviation of 1/f noise in ADU (ie, DN). If None, 1/f noise is not added (default: None).
-    n_channels = n_channels,
+    n_channels : int or None, optional
         Number of readout channels. If None, assume 1 channel (default: None).
     vertical : bool, optional
         If True, channels are vertical; if False, channels are horizontal (default: True).
@@ -245,9 +245,10 @@ def create_ramp(
     -------
     dict[str, np.ndarray]
         Dictionary containing:
-            'times': astropy.table.Table of read numbers, times, and exptimes
-            'data': 3D array (n_reads, ny, nx) of ramp data
-            'dq': 3D array (n_reads, ny, nx) of data quality flags
+
+        - 'times': astropy.table.Table of read numbers, times, and exptimes
+        - 'data': 3D array (n_reads, ny, nx) of ramp data
+        - 'dq': 3D array (n_reads, ny, nx) of data quality flags
 
     Raises
     ------

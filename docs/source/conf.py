@@ -10,8 +10,13 @@ import sys, os
 from pathlib import Path
 sys.path.insert(0, os.path.abspath("../.."))
 
+import runpy
+
 import hispecdrp
 from hispecdrp import datamodels
+
+# Make the schematic figures of the stellar line mask and stellar RV CCF pages on every build
+runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "make_stellar_rv_figures.py"))
 
 
 # -- Project information -----------------------------------------------------
@@ -61,11 +66,10 @@ autosummary_generate = True  # Generate autosummary stubs automatically
 autodoc_default_options = {
     'members': True,          # Include all class members
     'private-members': True, # Include private members
-    'undoc-members': False,    # Include undocumented members
     'show-inheritance': True, # Show class inheritance
-    # Do not document ``from x import y`` names as if they belonged here (avoids
-    # duplicate object descriptions across package re-exports and pipeline imports).
-    'imported-members': False,
+    # 'undoc-members' and 'imported-members' are left out so that undocumented
+    # members and ``from x import y`` names are not documented. Autodoc turns a
+    # flag option on for any value given here, even False.
 }
 # Avoid pulling third-party / typing objects into the inventory via annotations.
 autodoc_typehints = 'none'

@@ -6,7 +6,7 @@ There are three methods of spectral extraction currently implemented.
 
 1. **box**: Sum all pixels within a fixed aperture around the trace position.
 2. **optimal**: Fit a 1D profile to the data.
-3. **cross_talk**: Simultaneously fit 1D profiles for all fibers to account for cross-talk between fibers. Only applicable when multiple fibers are present.
+3. **cross_talk**: Simultaneously fit 1D profiles for all fibers to account for cross-talk between fibers. Only applicable when multiple fibers are illuminated.
 
 All methods rely on the trace positions defined in the calibration file `tracepos` (:py:class:`~hispecdrp.datamodels.tracepos.TracePosModel`).
 
@@ -56,7 +56,4 @@ This method attemps to simultaneously extract spectral values from all fibers wi
 Documentation
 -------------
 
-.. autoclass:: hispecdrp.primitives.spectral_extraction.spectral_extraction_primitive.SpectralExtractionPrimitive
-   :members:
-   :undoc-members:
-   :no-index:
+The spectra are extracted by :class:`~hispecdrp.primitives.spectral_extraction.spectral_extraction_primitive.SpectralExtractionPrimitive`.

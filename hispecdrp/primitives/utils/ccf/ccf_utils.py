@@ -1,7 +1,7 @@
 """Cross-correlation (CCF) and radial-velocity utilities.
 
 The canonical overview of the CCF algorithms and conventions lives in the documentation:
-``docs/source/algorithms/ccf.rst``.
+``docs/source/algorithms/stellar_rvs_ccf.rst``.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from astropy.table import Table
 
 from hispecdrp.utils.physical_constants import C_M_S
 from ..lanczos import get_lanczos_integral_weights, get_lanczos_weights
-from .line_masks import ORDER_EDGE_PIXELS, LineMask, drop_order_edge_lines, restrict_mask_to_chunk
+from .line_masks import ORDER_EDGE_PIXELS, LineMask, drop_order_edge_lines
 from ....utils.parallelization_utils import (
     njit,
     numba_thread_scope,
@@ -27,47 +27,6 @@ from .ccf_fitting import calc_ccf_metrics
 
 
 logger = logging.getLogger(__name__)
-
-
-def build_line_mask_chunk_wavelength_intervals_line_by_line(
-    wave_um: np.ndarray,
-    mask_lines: LineMask,
-    vel_center_m_s: float,
-    vel_bc: float,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Returns the wavelength range and center of one chunk per mask line, the line's Voronoi cell in observed wavelength.
-
-    Each line is placed at its observed wavelength at ``vel_center_m_s``,
-    ``center * (1 + vel_center_m_s / c) / (1 + vel_bc / c)``, and the lines that land outside
-    the wavelengths of ``wave_um`` are left out. A line's chunk runs from halfway to the line
-    below it to halfway to the line above it; the first chunk starts at the order's lowest
-    wavelength and the last ends at its highest.
-
-    Parameters
-    ----------
-    wave_um : np.ndarray
-        The wavelengths of the order's pixels in microns.
-    mask_lines : LineMask
-        The order's mask lines, with rest-frame centers in microns.
-    vel_center_m_s : float
-        The velocity in m/s at which the lines are placed, the center of the CCF grid.
-    vel_bc : float
-        The barycentric velocity in m/s.
-
-    Returns
-    -------
-    wl_lo_um, wl_hi_um, chunk_center_wavelength_um : np.ndarray
-        The lowest and highest wavelength of each chunk and its line's observed wavelength, in
-        microns, in increasing wavelength.
-    """
-    w_min, w_max = np.nanmin(wave_um), np.nanmax(wave_um)
-    lam_obs = np.sort(doppler_shift_wave(mask_lines.centers, vel_center_m_s, vel_bc))
-    lam_obs = lam_obs[(lam_obs >= w_min) & (lam_obs <= w_max)]
-    midpoints = 0.5 * (lam_obs[1:] + lam_obs[:-1])
-    wl_lo = np.concatenate([[w_min], midpoints])
-    wl_hi = np.concatenate([midpoints, [w_max]])
-    return wl_lo, wl_hi, lam_obs
 
 
 def median_pixel_dv_m_s(wave_um: np.ndarray) -> float:
@@ -213,17 +172,16 @@ def rv_per_chunks_line_mask(
     """
     Returns the RV, RV error, BIS, CCF and wavelength range of every chunk of one echelle order.
 
-    The order is cut into chunks by ``chunk_mode``: ``"lbl"`` gives one chunk per mask line,
-    its Voronoi cell (:func:`build_line_mask_chunk_wavelength_intervals_line_by_line`) cut down to
-    the band its center covers over ``vel_grid``, its observed wavelength at the grid center plus
-    or minus the grid's half width. ``"order"`` gives one chunk for the whole order. The chunks
-    are returned longest wavelength first.
+    The order is cut into chunks by ``chunk_mode``. ``"lbl"`` gives one chunk per mask line,
+    which holds only that line and the pixels of the band its center covers over ``vel_grid``,
+    its observed wavelength at the grid center plus or minus the grid's half width. The bands of
+    close lines overlap and share pixels. ``"order"`` gives one chunk for the whole order, with
+    all of its lines. The chunks are returned longest wavelength first.
 
     The lines that leave the order's usable pixels (its good pixels without ``ORDER_EDGE_PIXELS``
     at each end) anywhere on the grid are dropped first (:func:`~hispecdrp.primitives.utils.ccf.line_masks.drop_order_edge_lines`).
-    A chunk is skipped when it has fewer than ``min_good_pixels`` good pixels, when its line's band
-    leaves the usable pixels, or when no line can land in it
-    (:func:`~hispecdrp.primitives.utils.ccf.line_masks.restrict_mask_to_chunk`).
+    A chunk is skipped when it has fewer than ``min_good_pixels`` good pixels, or when its line's
+    band leaves the usable pixels.
 
     With ``interp="lanczos"`` or ``"linear"``, the CCF of every chunk is computed from its own
     pixels in one Numba batch (:func:`_calc_mask_ccf_chunks_numba`). With ``"spline"``, every
@@ -308,46 +266,28 @@ def rv_per_chunks_line_mask(
     if len(mask_lines) == 0:
         return _empty()
 
-    # The wavelength range and center of each chunk, in increasing wavelength
-    w_min, w_max = np.nanmin(w), np.nanmax(w)
-    if chunk_mode == "lbl":
-        wl_lo_b, wl_hi_b, wl_ctr_b = build_line_mask_chunk_wavelength_intervals_line_by_line(w, mask_lines, vel_center, vel_bc)
-    else:
-        wl_lo_b = np.array([w_min])
-        wl_hi_b = np.array([w_max])
-        wl_ctr_b = 0.5 * (wl_lo_b + wl_hi_b)
-
-    # The pixels and lines of each chunk, longest wavelength first. A chunk includes its upper
-    # edge only if it is the last chunk of the order.
+    # The pixels and lines of each chunk, longest wavelength first
     chunks = []
-    for k in reversed(range(len(wl_lo_b))):
-        lam_lo, lam_hi, wl_center = wl_lo_b[k], wl_hi_b[k], wl_ctr_b[k]
-        if k == len(wl_lo_b) - 1:
-            in_chunk = good_pix & (w >= lam_lo) & (w <= lam_hi)
-        else:
-            in_chunk = good_pix & (w >= lam_lo) & (w < lam_hi)
-        if chunk_mode == "lbl":
-            # The band the line's center covers over the velocity grid: its predicted λ at the
-            # grid center plus or minus the grid's half width
+    if chunk_mode == "lbl":
+        # Each line's chunk holds only that line and the pixels of the band its center covers over
+        # the velocity grid: its observed λ at the grid center plus or minus the grid's half width
+        lam_obs = doppler_shift_wave(mask_lines.centers, vel_center, vel_bc)
+        for k in np.argsort(lam_obs)[::-1]:
+            wl_center = lam_obs[k]
             band_half_width = wl_center * 0.5 * (vel_hi - vel_lo) / C_M_S
             band_lo = wl_center - band_half_width
             band_hi = wl_center + band_half_width
             if band_lo < w_good_min or band_hi > w_good_max:
                 continue
-            in_chunk &= (w >= band_lo) & (w <= band_hi)
-        n_good = np.sum(in_chunk)
-        if n_good < min_good_pixels:
-            continue
-
-        w_c = w[in_chunk]
-        s_c = s[in_chunk]
-        e_c = e[in_chunk]
-
-        # The lines that can land in the chunk somewhere on the velocity grid
-        mask_c = restrict_mask_to_chunk(mask_lines, w_c[0], w_c[-1], vel_lo, vel_hi, vel_bc)
-        if len(mask_c) == 0:
-            continue
-        chunks.append((w_c, s_c, e_c, mask_c, wl_center, n_good))
+            in_chunk = good_pix & (w >= band_lo) & (w <= band_hi)
+            n_good = np.sum(in_chunk)
+            if n_good < min_good_pixels:
+                continue
+            chunks.append((w[in_chunk], s[in_chunk], e[in_chunk], mask_lines[k:k + 1], wl_center, n_good))
+    else:
+        # The whole order is one chunk with all of its lines
+        wl_center = 0.5 * (np.nanmin(w) + np.nanmax(w))
+        chunks.append((w[good_pix], s[good_pix], e[good_pix], mask_lines, wl_center, np.sum(good_pix)))
 
     if not chunks:
         return _empty()
