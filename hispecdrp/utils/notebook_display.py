@@ -1,12 +1,13 @@
 """Helpers for displaying large local HTML products inside Jupyter / VS Code notebooks."""
 
+from functools import partial
 import http.server
 import os
 import socket
 import threading
-from functools import partial
 from typing import Any
 from urllib.parse import quote
+
 
 __all__ = ["display_html_file"]
 

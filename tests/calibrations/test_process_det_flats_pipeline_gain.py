@@ -1,9 +1,11 @@
-"""Tests for ``ProcessDetFlatsPipeline`` (gain calibration).
-"""
-from hispecdrp import ProcessDetFlatsPipeline
-from tests.test_utils import make_ramp_model
-from hispecdrp.simulations.simulate_cals import make_stage0_cals
+"""Tests for ``ProcessDetFlatsPipeline`` (gain calibration)."""
+
 import numpy as np
+
+from hispecdrp import ProcessDetFlatsPipeline
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
+from tests.test_utils import make_ramp_model
+
 
 def test_process_det_flats_pipeline_gain():
     np.random.seed(12345)
@@ -24,10 +26,10 @@ def test_process_det_flats_pipeline_gain():
     # --- Non-linearity and its inverse polynomial coefficients ---
 
     # Create an ideal ramp
-    ideal_ramp = np.linspace(0, 1.5*np.iinfo(np.uint16).max, 1001, endpoint=True)
+    ideal_ramp = np.linspace(0, 1.5 * np.iinfo(np.uint16).max, 1001, endpoint=True)
 
     # Polynomial coeffs such that read_out = P(read_true)
-    nonlin_coeffs_inject = np.array([1, 0]) # c1, c0
+    nonlin_coeffs_inject = np.array([1, 0])  # c1, c0
     ramp_nonlinear = np.polyval(nonlin_coeffs_inject, ideal_ramp)
 
     # Polynomial coeffs such that read_true = P(read_out)
@@ -49,15 +51,14 @@ def test_process_det_flats_pipeline_gain():
     electron_rate_map = np.full(shape, max_slope, dtype=np.float32)
     ramp_model_sequence = []
     for k in range(Nfiles):
-
         ramp_model = make_ramp_model(
             source=electron_rate_map,
-            gain=cals['gain'].gain,
+            gain=cals["gain"].gain,
             bias=bias,
             kTC_noise=kTC_noise,
             nonlin_coeffs=nonlin_coeffs_inject,
             dark=dark_current,
-            flat=cals['detflat'].flat,
+            flat=cals["detflat"].flat,
             n_reads=Nreads,
             readtime=readtime,
             poisson_noise=True,
@@ -73,86 +74,106 @@ def test_process_det_flats_pipeline_gain():
 
     # --- Specify the primitive arguments here ---
     primitives = {
-        'dq_init': {
-            'dq': cals['dq'],
-            'max_cores': max_cores,
+        "dq_init": {
+            "dq": cals["dq"],
+            "max_cores": max_cores,
         },
-        'saturation_check': {
-            'saturation': cals['saturation'],
-            'max_cores': max_cores,
+        "saturation_check": {
+            "saturation": cals["saturation"],
+            "max_cores": max_cores,
         },
-        'bias_sub': {
-            'run': False,
+        "bias_sub": {
+            "run": False,
         },
-        'nonlin_corr': {
-            'run': False,
+        "nonlin_corr": {
+            "run": False,
         },
-        'jump_detec': {
-            'gain': cals['gain'],
-            'rn': cals['rn'],
-            'run': True,
-            'method': 'tpd',
-            'max_cores': max_cores,
-            'rejection_threshold': 40.0,
+        "jump_detec": {
+            "gain": cals["gain"],
+            "rn": cals["rn"],
+            "run": True,
+            "method": "tpd",
+            "max_cores": max_cores,
+            "rejection_threshold": 40.0,
         },
-        'make_gain': {
-            'gain_init': cals['gain'],
-            'rn_init': cals['rn'],
-            'max_cores': max_cores,
-            'mode': 'per_pixel',  # 'full_detector', 'per_pixel'
-            'method': 'quad',
-            'fix_RN': True,
-            'init_delta_gains': np.linspace(-0.5, 0.5, 21),  # Example delta gain values to try
-            'init_delta_RNs': np.linspace(-1, 1, 21),
-            'quad_delta_gain': 0.2,
-            'quad_delta_RN': 0.5,
+        "make_gain": {
+            "gain_init": cals["gain"],
+            "rn_init": cals["rn"],
+            "max_cores": max_cores,
+            "mode": "per_pixel",  # 'full_detector', 'per_pixel'
+            "method": "quad",
+            "fix_RN": True,
+            "init_delta_gains": np.linspace(-0.5, 0.5, 21),  # Example delta gain values to try
+            "init_delta_RNs": np.linspace(-1, 1, 21),
+            "quad_delta_gain": 0.2,
+            "quad_delta_RN": 0.5,
         },
-        'ramp_fit': {
-            'run': False,
+        "ramp_fit": {
+            "run": False,
         },
-        'dark_sub': {
-            'run': False,
+        "dark_sub": {
+            "run": False,
         },
-        'gain_corr': {
-            'run': False,
+        "gain_corr": {
+            "run": False,
         },
-        'coadd': {
-            'run': False,
+        "coadd": {
+            "run": False,
         },
-        'make_detflat': {
-            'run': False,
+        "make_detflat": {
+            "run": False,
         },
-        'detflat_corr': {
-            'run': False,
+        "detflat_corr": {
+            "run": False,
         },
     }
 
     # Setup and call the stage 0 pipeline
-    model_result = ProcessDetFlatsPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
-    rel_residuals = np.abs(model_result['gain'].gain - cals['gain'].gain) / np.sqrt(
-        model_result['gain'].cov[0, 0, :, :])
+    model_result = ProcessDetFlatsPipeline.call(
+        ramp_model_sequence,
+        primitives=primitives,
+        save_result=False,
+    )
+    rel_residuals = np.abs(model_result["gain"].gain - cals["gain"].gain) / np.sqrt(
+        model_result["gain"].cov[0, 0, :, :],
+    )
     assert np.sum(rel_residuals > 5) == 0
 
-    primitives['make_gain']['fix_RN'] = False
-    model_result = ProcessDetFlatsPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
-    rel_residuals = np.abs(model_result['gain'].gain - cals['gain'].gain) / np.sqrt(
-        model_result['gain'].cov[0, 0, :, :])
+    primitives["make_gain"]["fix_RN"] = False
+    model_result = ProcessDetFlatsPipeline.call(
+        ramp_model_sequence,
+        primitives=primitives,
+        save_result=False,
+    )
+    rel_residuals = np.abs(model_result["gain"].gain - cals["gain"].gain) / np.sqrt(
+        model_result["gain"].cov[0, 0, :, :],
+    )
     assert np.sum(rel_residuals > 5) == 0
 
-    primitives['make_gain']['fix_RN'] = False
-    primitives['make_gain']['mode'] = 'full_detector'
-    primitives['make_gain']['method'] = 'quad'
-    model_result = ProcessDetFlatsPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
-    rel_residuals = np.abs(model_result['gain'].gain - cals['gain'].gain) / np.sqrt(
-        model_result['gain'].cov[0, 0])
+    primitives["make_gain"]["fix_RN"] = False
+    primitives["make_gain"]["mode"] = "full_detector"
+    primitives["make_gain"]["method"] = "quad"
+    model_result = ProcessDetFlatsPipeline.call(
+        ramp_model_sequence,
+        primitives=primitives,
+        save_result=False,
+    )
+    rel_residuals = np.abs(model_result["gain"].gain - cals["gain"].gain) / np.sqrt(
+        model_result["gain"].cov[0, 0],
+    )
     assert np.sum(rel_residuals > 5) == 0
 
-    primitives['make_gain']['fix_RN'] = False
-    primitives['make_gain']['mode'] = 'per_pixel'
-    primitives['make_gain']['method'] = 'both'
-    model_result = ProcessDetFlatsPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
-    rel_residuals = np.abs(model_result['gain'].gain - cals['gain'].gain) / np.sqrt(
-        model_result['gain'].cov[0, 0, :, :])
+    primitives["make_gain"]["fix_RN"] = False
+    primitives["make_gain"]["mode"] = "per_pixel"
+    primitives["make_gain"]["method"] = "both"
+    model_result = ProcessDetFlatsPipeline.call(
+        ramp_model_sequence,
+        primitives=primitives,
+        save_result=False,
+    )
+    rel_residuals = np.abs(model_result["gain"].gain - cals["gain"].gain) / np.sqrt(
+        model_result["gain"].cov[0, 0, :, :],
+    )
     assert np.sum(rel_residuals > 5) == 0
 
 
@@ -175,10 +196,10 @@ def test_process_det_flats_pipeline_gain_stats():
     # --- Non-linearity and its inverse polynomial coefficients ---
 
     # Create an ideal ramp
-    ideal_ramp = np.linspace(0, 1.5*np.iinfo(np.uint16).max, 1001, endpoint=True)
+    ideal_ramp = np.linspace(0, 1.5 * np.iinfo(np.uint16).max, 1001, endpoint=True)
 
     # Polynomial coeffs such that read_out = P(read_true)
-    nonlin_coeffs_inject = np.array([1, 0]) # c1, c0
+    nonlin_coeffs_inject = np.array([1, 0])  # c1, c0
     ramp_nonlinear = np.polyval(nonlin_coeffs_inject, ideal_ramp)
 
     # Polynomial coeffs such that read_true = P(read_out)
@@ -200,15 +221,14 @@ def test_process_det_flats_pipeline_gain_stats():
     electron_rate_map = np.full(shape, max_slope, dtype=np.float32)
     ramp_model_sequence = []
     for k in range(Nfiles):
-
         ramp_model = make_ramp_model(
             source=electron_rate_map,
-            gain=cals['gain'].gain,
+            gain=cals["gain"].gain,
             bias=bias,
             kTC_noise=kTC_noise,
             nonlin_coeffs=nonlin_coeffs_inject,
             dark=dark_current,
-            flat=cals['detflat'].flat,
+            flat=cals["detflat"].flat,
             n_reads=Nreads,
             readtime=readtime,
             poisson_noise=True,
@@ -224,61 +244,66 @@ def test_process_det_flats_pipeline_gain_stats():
 
     # --- Specify the primitive arguments here ---
     primitives = {
-        'dq_init': {
-            'dq': cals['dq'],
-            'max_cores': max_cores,
+        "dq_init": {
+            "dq": cals["dq"],
+            "max_cores": max_cores,
         },
-        'saturation_check': {
-            'saturation': cals['saturation'],
-            'max_cores': max_cores,
+        "saturation_check": {
+            "saturation": cals["saturation"],
+            "max_cores": max_cores,
         },
-        'bias_sub': {
-            'run': False,
+        "bias_sub": {
+            "run": False,
         },
-        'nonlin_corr': {
-            'run': False,
+        "nonlin_corr": {
+            "run": False,
         },
-        'jump_detec': {
-            'run': False,
+        "jump_detec": {
+            "run": False,
         },
-        'make_gain': {
-            'gain_init': cals['gain'],
-            'rn_init': cals['rn'],
-            'max_cores': max_cores,
-            'mode': 'per_pixel',  # 'full_detector', 'per_pixel'
-            'method': 'both',
-            'fix_RN': False,
-            'init_delta_gains': np.linspace(-0.5, 0.5, 21),  # Example delta gain values to try
-            'init_delta_RNs': np.linspace(-1, 1, 21),
-            'quad_delta_gain': 0.2,
-            'quad_delta_RN': 0.5,
+        "make_gain": {
+            "gain_init": cals["gain"],
+            "rn_init": cals["rn"],
+            "max_cores": max_cores,
+            "mode": "per_pixel",  # 'full_detector', 'per_pixel'
+            "method": "both",
+            "fix_RN": False,
+            "init_delta_gains": np.linspace(-0.5, 0.5, 21),  # Example delta gain values to try
+            "init_delta_RNs": np.linspace(-1, 1, 21),
+            "quad_delta_gain": 0.2,
+            "quad_delta_RN": 0.5,
         },
-        'ramp_fit': {
-            'run': False,
+        "ramp_fit": {
+            "run": False,
         },
-        'dark_sub': {
-            'run': False,
+        "dark_sub": {
+            "run": False,
         },
-        'gain_corr': {
-            'run': False,
+        "gain_corr": {
+            "run": False,
         },
-        'coadd': {
-            'run': False,
+        "coadd": {
+            "run": False,
         },
-        'make_detflat': {
-            'run': False,
+        "make_detflat": {
+            "run": False,
         },
-        'detflat_corr': {
-            'run': False,
+        "detflat_corr": {
+            "run": False,
         },
     }
 
     # Setup and call the stage 0 pipeline
-    model_result = ProcessDetFlatsPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
-    rel_residuals = np.abs(model_result['gain'].gain - cals['gain'].gain) / np.sqrt(
-        model_result['gain'].cov[0, 0, :, :])
+    model_result = ProcessDetFlatsPipeline.call(
+        ramp_model_sequence,
+        primitives=primitives,
+        save_result=False,
+    )
+    rel_residuals = np.abs(model_result["gain"].gain - cals["gain"].gain) / np.sqrt(
+        model_result["gain"].cov[0, 0, :, :],
+    )
     assert np.sum(rel_residuals > 5) == 0
 
     # Check 1 sigma statistics of the gain residuals
     confidence_level = np.sum(rel_residuals < 1) / np.size(rel_residuals)
-    assert abs(confidence_level-0.683)<0.1
+    assert abs(confidence_level - 0.683) < 0.1

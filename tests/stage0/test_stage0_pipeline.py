@@ -26,10 +26,10 @@ def test_stage0_pipeline():
     # --- Non-linearity and its inverse polynomial coefficients ---
 
     # Create an ideal ramp
-    ideal_ramp = np.linspace(0, 1.5*np.iinfo(np.uint16).max, 1001, endpoint=True)
+    ideal_ramp = np.linspace(0, 1.5 * np.iinfo(np.uint16).max, 1001, endpoint=True)
 
     # Polynomial coeffs such that read_out = P(read_true)
-    nonlin_coeffs_inject = np.array([-1e-6, 1, 0]) # c2, c1, c0
+    nonlin_coeffs_inject = np.array([-1e-6, 1, 0])  # c2, c1, c0
     ramp_nonlinear = np.polyval(nonlin_coeffs_inject, ideal_ramp)
 
     # Polynomial coeffs such that read_true = P(read_out)
@@ -48,10 +48,13 @@ def test_stage0_pipeline():
     )
 
     # Set one row to bad
-    cals['dq'].dq[5, :] |= DQ_FLAGS["DO_NOT_USE"]
+    cals["dq"].dq[5, :] |= DQ_FLAGS["DO_NOT_USE"]
 
     # --- Create a fake UTR cube ---
-    electron_rate_map = np.linspace(0, max_slope, Ncols, dtype=np.float32)[None, :] * np.ones((Nrows, 1), dtype=np.float32)
+    electron_rate_map = np.linspace(0, max_slope, Ncols, dtype=np.float32)[None, :] * np.ones(
+        (Nrows, 1),
+        dtype=np.float32,
+    )
 
     ramp_model = make_ramp_model(
         source=electron_rate_map,
@@ -70,39 +73,39 @@ def test_stage0_pipeline():
     )
 
     # Add a jump of 1000 DN from read 4 on in the left half of the columns.
-    ramp_model.data[4:, :, :Ncols // 2] += 1000
+    ramp_model.data[4:, :, : Ncols // 2] += 1000
 
     # Setup and call the stage 0 pipeline
     primitives = {
-        'dq_init': {
-            'dq': cals['dq'],
+        "dq_init": {
+            "dq": cals["dq"],
         },
-        'saturation_check': {
-            'saturation': cals['saturation'],
+        "saturation_check": {
+            "saturation": cals["saturation"],
         },
-        'bias_sub': {
-            'bias': cals['bias'],
+        "bias_sub": {
+            "bias": cals["bias"],
         },
-        'nonlin_corr': {
-            'nonlin': cals['nonlin'],
+        "nonlin_corr": {
+            "nonlin": cals["nonlin"],
         },
-        'jump_detec': {
-            'rn': cals['rn'],
-            'gain': cals['gain'],
+        "jump_detec": {
+            "rn": cals["rn"],
+            "gain": cals["gain"],
         },
-        'ramp_fit': {
-            'rn': cals['rn'],
-            'gain': cals['gain'],
+        "ramp_fit": {
+            "rn": cals["rn"],
+            "gain": cals["gain"],
         },
-        'dark_sub' : {
-            'dark': cals['dark'],
+        "dark_sub": {
+            "dark": cals["dark"],
         },
-        'gain_corr' : {
-            'gain': cals['gain'],
+        "gain_corr": {
+            "gain": cals["gain"],
         },
-        'detflat_corr' : {
-            'detflat': cals['detflat'],
-        }
+        "detflat_corr": {
+            "detflat": cals["detflat"],
+        },
     }
     model_result = Stage0Pipeline.call(ramp_model, primitives=primitives, save_result=False)
 
@@ -110,4 +113,9 @@ def test_stage0_pipeline():
     assert np.all(model_result.dq[5] & DQ_FLAGS["DO_NOT_USE"])
 
     where_good = (model_result.dq & DQ_FLAGS["DO_NOT_USE"]) == 0
-    np.testing.assert_allclose(model_result.rate[where_good], electron_rate_map[where_good], rtol=1e-6, atol=1)
+    np.testing.assert_allclose(
+        model_result.rate[where_good],
+        electron_rate_map[where_good],
+        rtol=1e-6,
+        atol=1,
+    )

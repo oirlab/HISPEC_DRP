@@ -1,22 +1,22 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
+from collections.abc import Sequence
+import logging
+
 import numpy as np
 import scipy.signal
-from typing import Sequence
+
+from ... import datamodels
+from ..base_primitive import BasePrimitive
 from ..utils.array_utils import median_filter_2d, nanmedian_axis0_ignore_empty_columns
-
-from .trace_fitting_gauss import walk_trace_gauss
 from .trace_fit_preview import create_tracepos_preview
+from .trace_fitting_gauss import walk_trace_gauss
 
-import logging
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['TracePositionPrimitive']
+__all__ = ["TracePositionPrimitive"]
 
 
 class TracePositionPrimitive(BasePrimitive):
-
     """
     Calculate the trace positions for each fiber/order.
 
@@ -53,13 +53,13 @@ class TracePositionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'deg_pos' : 4,
-        'window_size' : 8,
-        'xdisp_range' : None,
-        'disp_range' : None,
-        'prominence_factor' : 0.05,
-        'min_flux_frac' : 0.05,
-        'output_model' : 'TracePosModel',
+        "deg_pos": 4,
+        "window_size": 8,
+        "xdisp_range": None,
+        "disp_range": None,
+        "prominence_factor": 0.05,
+        "min_flux_frac": 0.05,
+        "output_model": "TracePosModel",
     }
 
     def _perform(self):
@@ -73,20 +73,23 @@ class TracePositionPrimitive(BasePrimitive):
             self._input_by_fiber = self.dataset
         else:
             raise ValueError(f"Unsupported input type: {type(self.dataset)}")
-        
+
         first_key = next(iter(self._input_by_fiber))
 
         # Current keys: ('WHITELIGHT', 'BLOCKED', 'BLOCKED') : file, etc.
         # Want: ('1' : file, '2' : file, '3' : file)
         if not str(first_key).isdigit():
             self._input_by_fiber = {
-                str(t.index(next(x for x in t if x.upper() != "BLOCKED")) + 1) : v
+                str(t.index(next(x for x in t if x.upper() != "BLOCKED")) + 1): v
                 for t, v in self._input_by_fiber.items()
             }
 
         # Prepare output model
         first_model = datamodels.open(list(self._input_by_fiber.values())[0])
-        output_model = datamodels.TracePosModel.from_datamodels(list(self._input_by_fiber.values()), primitive=self)
+        output_model = datamodels.TracePosModel.from_datamodels(
+            list(self._input_by_fiber.values()),
+            primitive=self,
+        )
 
         # Init trace dict
         trace_results = {}
@@ -104,7 +107,6 @@ class TracePositionPrimitive(BasePrimitive):
 
         # Loop over fibers and fit traces
         for fiber in self._input_by_fiber.keys():
-
             # Open input model for this fiber
             input_model = datamodels.open(self._input_by_fiber[fiber])
 
@@ -126,8 +128,10 @@ class TracePositionPrimitive(BasePrimitive):
 
             # Find trace positions
             r = find_trace_positions(
-                data=_input_rate, dq=_input_dq,
-                disp_range=disp_range, xdisp_range=xdisp_range,
+                data=_input_rate,
+                dq=_input_dq,
+                disp_range=disp_range,
+                xdisp_range=xdisp_range,
                 deg_pos=self.deg_pos,
                 window_size=self.window_size,
                 prominence_factor=prominence_factor,
@@ -136,8 +140,10 @@ class TracePositionPrimitive(BasePrimitive):
             )
 
             # Sanity check
-            num_orders_found = r['coeffs_pos'].shape[0]
-            assert num_orders_found == n_orders, f"Found {num_orders_found} traces, expected {n_orders} for fiber {fiber}"
+            num_orders_found = r["coeffs_pos"].shape[0]
+            assert num_orders_found == n_orders, (
+                f"Found {num_orders_found} traces, expected {n_orders} for fiber {fiber}"
+            )
             logger.info(f"Found {num_orders_found} traces")
 
             # Store results in output model: the polynomial at every pixel, and the measured
@@ -145,20 +151,18 @@ class TracePositionPrimitive(BasePrimitive):
             trace_results[fiber] = r
             pos = np.full((n_orders, len(pixel_arr)), np.nan)
             for i in range(num_orders_found):
-                pos[i, :] = np.polyval(r['coeffs_pos'][i, :], pixel_arr)
-            setattr(output_model, f'COEFF_POS_FIB{fiber}', r['coeffs_pos'])
-            setattr(output_model, f'POS_FIB{fiber}', pos)
-            setattr(output_model, f'POS_MEAS_FIB{fiber}', r['trace_centroids'])
-            setattr(output_model, f'FWHM_FIB{fiber}', r['trace_widths'])
+                pos[i, :] = np.polyval(r["coeffs_pos"][i, :], pixel_arr)
+            setattr(output_model, f"COEFF_POS_FIB{fiber}", r["coeffs_pos"])
+            setattr(output_model, f"POS_FIB{fiber}", pos)
+            setattr(output_model, f"POS_MEAS_FIB{fiber}", r["trace_centroids"])
+            setattr(output_model, f"FWHM_FIB{fiber}", r["trace_widths"])
 
         # Return
         return dict(output=output_model, trace_results=trace_results)
 
-    def _get_xdisp_range(self, input_model : datamodels.DataModel) -> tuple[int, int]:
-        return self.xdisp_range or \
-            input_model.config.xdisp_range[input_model.meta.spectrograph]
+    def _get_xdisp_range(self, input_model: datamodels.DataModel) -> tuple[int, int]:
+        return self.xdisp_range or input_model.config.xdisp_range[input_model.meta.spectrograph]
 
-        
     def _create_preview(self):
         """
         Makes the preview page of the trace positions (:func:`create_tracepos_preview`).
@@ -167,18 +171,18 @@ class TracePositionPrimitive(BasePrimitive):
 
 
 def find_trace_positions(
-    data : np.ndarray,
-    dq : np.ndarray,
-    deg_pos : int,
-    xdisp_range : tuple = None,
-    disp_range : tuple = None,
-    fwhm : float = 2.5,
-    window_size : int | None = None,
-    distance_factor : float = 0.5,
-    prominence_factor : float = 0.05,
-    min_flux_frac : float = 0.05,
-    max_step : float | None = None,
-    n_expected_orders : int | None = None,
+    data: np.ndarray,
+    dq: np.ndarray,
+    deg_pos: int,
+    xdisp_range: tuple = None,
+    disp_range: tuple = None,
+    fwhm: float = 2.5,
+    window_size: int | None = None,
+    distance_factor: float = 0.5,
+    prominence_factor: float = 0.05,
+    min_flux_frac: float = 0.05,
+    max_step: float | None = None,
+    n_expected_orders: int | None = None,
 ) -> dict:
 
     # Initial parameters
@@ -213,9 +217,9 @@ def find_trace_positions(
     y0 = ny // 2
     ki, kf = max(0, y0 - 3), min(ny, y0 + 3)
     y = nanmedian_axis0_ignore_empty_columns(
-        median_filter_2d(data[ki:kf+1, :], dq[ki:kf+1, :], window_size=(3, 3))
+        median_filter_2d(data[ki : kf + 1, :], dq[ki : kf + 1, :], window_size=(3, 3)),
     )
-    y = y[xdisp_range[0]:xdisp_range[1] + 1]
+    y = y[xdisp_range[0] : xdisp_range[1] + 1]
     # Interpolate over NaNs (masked / flagged pixels) before peak finding: scipy.signal
     # find_peaks silently drops nearly all peaks when NaNs are present because comparisons
     # against NaN are False, so a handful of scattered bad pixels can collapse the detected
@@ -229,7 +233,7 @@ def find_trace_positions(
     peaks0, _ = scipy.signal.find_peaks(
         y,
         prominence=min_prominence,
-        distance=min_distance
+        distance=min_distance,
     )
     peaks0 += xdisp_range[0]
     num_traces = len(peaks0)
@@ -273,11 +277,11 @@ def find_trace_positions(
         good = np.where(np.isfinite(trace_centroids[i, :]))[0]
         if len(good) >= deg_pos + 1:
             coeffs_pos[i, :] = np.polyfit(good, trace_centroids[i, good], deg_pos)
-            #breakpoint()
-            #plt.plot(good, trace_centroids[i, good], 'o')
-            #plt.plot(np.arange(ny), np.polyval(coeffs_pos[i, :], np.arange(ny)))
+            # breakpoint()
+            # plt.plot(good, trace_centroids[i, good], 'o')
+            # plt.plot(np.arange(ny), np.polyval(coeffs_pos[i, :], np.arange(ny)))
             # plt.plot(good, trace_centroids[i, good] - np.polyval(coeffs_pos[i, :], good), 'o'); plt.show()
-            #plt.show()
+            # plt.show()
 
     return dict(
         coeffs_pos=coeffs_pos,

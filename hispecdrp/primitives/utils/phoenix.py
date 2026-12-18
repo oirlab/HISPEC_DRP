@@ -1,24 +1,22 @@
 from ftplib import FTP
-from pathlib import Path
 import logging
 import os
+from pathlib import Path
 
-import astropy.units as u
-from hispecdrp.utils.cache import get_cache_dir
 from astropy.io import fits
+import astropy.units as u
 import numpy as np
 import progressbar
+
+from hispecdrp.utils.cache import get_cache_dir
+
 
 __all__ = ["get_phoenix_spectrum"]
 
 
 _PHOENIX_FTP_HOST = "phoenix.astro.physik.uni-goettingen.de"
-_PHOENIX_FTP_ROOT = (
-    "/v2.0/HiResFITS/PHOENIX-ACES-AGSS-COND-2011"
-)
-_PHOENIX_WAVELENGTH_FILENAME = (
-    "WAVE_PHOENIX-ACES-AGSS-COND-2011.fits"
-)
+_PHOENIX_FTP_ROOT = "/v2.0/HiResFITS/PHOENIX-ACES-AGSS-COND-2011"
+_PHOENIX_WAVELENGTH_FILENAME = "WAVE_PHOENIX-ACES-AGSS-COND-2011.fits"
 
 _FTP_TIMEOUT = 60
 _FTP_BLOCKSIZE = 1024 * 1024
@@ -30,15 +28,19 @@ _DEFAULT_PARAMS = {
     "alpha": 0.0,
 }
 
-_PHOENIX_TEFF = np.concatenate([
-    np.arange(2300, 7100, 100),
-    np.arange(7000, 12200, 200),
-])
+_PHOENIX_TEFF = np.concatenate(
+    [
+        np.arange(2300, 7100, 100),
+        np.arange(7000, 12200, 200),
+    ],
+)
 _PHOENIX_LOGG = np.arange(0, 6.5, 0.5)
-_PHOENIX_METALLICITY = np.concatenate([
-    np.arange(-4, -1, 1),
-    np.arange(-2, 1.5, 0.5),
-])
+_PHOENIX_METALLICITY = np.concatenate(
+    [
+        np.arange(-4, -1, 1),
+        np.arange(-2, 1.5, 0.5),
+    ],
+)
 _PHOENIX_ALPHA = np.arange(-0.2, 1.4, 0.2)
 
 
@@ -80,7 +82,7 @@ def _download_phoenix_file(
             file_size = ftp.size(filename)
             if file_size is None:
                 raise RuntimeError(
-                    f"Could not determine remote file size: {filename}"
+                    f"Could not determine remote file size: {filename}",
                 )
 
             bar = progressbar.ProgressBar(
@@ -106,9 +108,9 @@ def _download_phoenix_file(
                     )
 
                 if bytes_received != file_size:
-                    raise IOError(
+                    raise OSError(
                         f"Incomplete PHOENIX download: received "
-                        f"{bytes_received:,} of {file_size:,} bytes."
+                        f"{bytes_received:,} of {file_size:,} bytes.",
                     )
 
                 bar.finish()
@@ -167,26 +169,20 @@ def download_phoenix(
 
     # Select the nearest available grid points.
     teff = float(
-        _PHOENIX_TEFF[
-            np.argmin(np.abs(_PHOENIX_TEFF - params["teff"]))
-        ]
+        _PHOENIX_TEFF[np.argmin(np.abs(_PHOENIX_TEFF - params["teff"]))],
     )
     logg = float(
-        _PHOENIX_LOGG[
-            np.argmin(np.abs(_PHOENIX_LOGG - params["logg"]))
-        ]
+        _PHOENIX_LOGG[np.argmin(np.abs(_PHOENIX_LOGG - params["logg"]))],
     )
     metallicity = float(
         _PHOENIX_METALLICITY[
             np.argmin(
-                np.abs(_PHOENIX_METALLICITY - params["metallicity"])
+                np.abs(_PHOENIX_METALLICITY - params["metallicity"]),
             )
-        ]
+        ],
     )
     alpha = float(
-        _PHOENIX_ALPHA[
-            np.argmin(np.abs(_PHOENIX_ALPHA - params["alpha"]))
-        ]
+        _PHOENIX_ALPHA[np.argmin(np.abs(_PHOENIX_ALPHA - params["alpha"]))],
     )
 
     # Construct the native PHOENIX directory and filename.
@@ -204,9 +200,7 @@ def download_phoenix(
         metallicity_term += "."
 
     filename = (
-        f"lte{teff:05.0f}-{logg:1.2f}"
-        f"{metallicity_term}"
-        "PHOENIX-ACES-AGSS-COND-2011-HiRes.fits"
+        f"lte{teff:05.0f}-{logg:1.2f}{metallicity_term}PHOENIX-ACES-AGSS-COND-2011-HiRes.fits"
     )
 
     # Download the shared wavelength grid.

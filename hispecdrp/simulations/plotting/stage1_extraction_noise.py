@@ -15,6 +15,7 @@ from ...primitives.spectral_extraction.extract_optimal import extract_spectrum_o
 from ...primitives.spectral_extraction.extraction_utils import get_extraction_window
 from .stage0_rate_noise import DEFAULT_STAGE0_PULL_DQ_EXCLUDE, robust_gaussian_params
 
+
 DO_NOT_USE = int(DQ_FLAGS["DO_NOT_USE"])
 
 
@@ -208,7 +209,9 @@ def project_rate_onto_separable_model(
             smooth_pix=int(continuum_smooth_pix),
         )
     profile_img = build_profile_image(
-        profile_rate, trace_y, extraction_aperture=extraction_aperture
+        profile_rate,
+        trace_y,
+        extraction_aperture=extraction_aperture,
     )
     ny, nx = rate.shape
     err = np.ones((ny, nx), dtype=np.float64)
@@ -235,9 +238,7 @@ def project_rate_onto_separable_model(
     diff = rate - model
     with np.errstate(invalid="ignore"):
         floor_rms = float(np.sqrt(np.mean(diff[aperture] ** 2))) if np.any(aperture) else np.nan
-        truth_rms = (
-            float(np.sqrt(np.mean(rate[aperture] ** 2))) if np.any(aperture) else np.nan
-        )
+        truth_rms = float(np.sqrt(np.mean(rate[aperture] ** 2))) if np.any(aperture) else np.nan
     return {
         "profile": profile_img,
         "spec": np.asarray(extracted["spec"], dtype=np.float64),
@@ -280,7 +281,9 @@ def order_extraction_residuals(
         )
 
     profile_img = build_profile_image(
-        profile_rate, trace_y, extraction_aperture=extraction_aperture
+        profile_rate,
+        trace_y,
+        extraction_aperture=extraction_aperture,
     )
     extracted = extract_order_optimal(
         rate,
@@ -359,9 +362,7 @@ def extraction_pull_samples(
     if dq is not None:
         dq_arr = np.asarray(dq, dtype=np.uint32)
         exclude = (
-            DEFAULT_STAGE0_PULL_DQ_EXCLUDE
-            if dq_exclude_flags is None
-            else int(dq_exclude_flags)
+            DEFAULT_STAGE0_PULL_DQ_EXCLUDE if dq_exclude_flags is None else int(dq_exclude_flags)
         )
         if exclude != 0:
             good &= (dq_arr & np.uint32(exclude)) == 0
@@ -400,17 +401,13 @@ def collect_fiber_extraction_pulls(
     mode = str(error_mode).strip().lower()
     if mode not in ("pixel", "spec_profile", "both"):
         raise ValueError(
-            f"error_mode must be 'pixel', 'spec_profile', or 'both', got {error_mode!r}"
+            f"error_mode must be 'pixel', 'spec_profile', or 'both', got {error_mode!r}",
         )
 
     tracepos = np.asarray(tracepos, dtype=np.float64)
     if orders is None:
         orders = hispec_config.HISPECConfig.get_order_list(str(spectrograph).upper())
-    keep_maps = (
-        None
-        if store_maps_orders is None
-        else {int(o) for o in store_maps_orders}
-    )
+    keep_maps = None if store_maps_orders is None else {int(o) for o in store_maps_orders}
 
     all_pulls_pixel: list[np.ndarray] = []
     all_pulls_spec: list[np.ndarray] = []
@@ -434,10 +431,14 @@ def collect_fiber_extraction_pulls(
         )
         n_orders += 1
         pulls_pix = extraction_pull_samples(
-            result["pulls_pixel"], result["good_mask_pixel"], dq=rate_dq
+            result["pulls_pixel"],
+            result["good_mask_pixel"],
+            dq=rate_dq,
         )
         pulls_sp = extraction_pull_samples(
-            result["pulls_spec"], result["good_mask_spec"], dq=rate_dq
+            result["pulls_spec"],
+            result["good_mask_spec"],
+            dq=rate_dq,
         )
         if pulls_pix.size:
             all_pulls_pixel.append(pulls_pix)
@@ -456,14 +457,10 @@ def collect_fiber_extraction_pulls(
             }
 
     pulls_pixel = (
-        np.concatenate(all_pulls_pixel)
-        if all_pulls_pixel
-        else np.array([], dtype=np.float64)
+        np.concatenate(all_pulls_pixel) if all_pulls_pixel else np.array([], dtype=np.float64)
     )
     pulls_spec = (
-        np.concatenate(all_pulls_spec)
-        if all_pulls_spec
-        else np.array([], dtype=np.float64)
+        np.concatenate(all_pulls_spec) if all_pulls_spec else np.array([], dtype=np.float64)
     )
     if mode == "spec_profile":
         combined = pulls_spec
@@ -577,7 +574,8 @@ def plot_order_extraction_zoom_triptych(
         fig.savefig(out, format="png", dpi=150, bbox_inches="tight")
 
     if display:
-        from IPython.display import Image, display as ipy_display
+        from IPython.display import Image
+        from IPython.display import display as ipy_display
 
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
@@ -603,7 +601,8 @@ def plot_extraction_pull_histogram(
         raise ValueError(f"too few extraction pull pixels: n={pulls.size}")
 
     mu, sigma, n_core = robust_gaussian_params(
-        pulls, n_sigma=float(robust_clip_sigma)
+        pulls,
+        n_sigma=float(robust_clip_sigma),
     )
     frac_1sig = float(np.mean(np.abs(pulls) < 1.0))
 
@@ -657,7 +656,8 @@ def plot_extraction_pull_histogram(
         fig.savefig(out, format="png", dpi=150, bbox_inches="tight")
 
     if display:
-        from IPython.display import Image, display as ipy_display
+        from IPython.display import Image
+        from IPython.display import display as ipy_display
 
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
@@ -678,7 +678,6 @@ def plot_extraction_pull_histogram(
         print(f"n_pix={summary['n_pix']}  n_core={summary['n_core']}")
         print(f"Gaussian fit: mu={mu:.4f}  sigma={sigma:.4f}")
         print(
-            f"fraction |z|<1: {frac_1sig:.3f}  "
-            f"(N(0,1) ≈ {2.0 * norm.cdf(1.0) - 1.0:.3f})"
+            f"fraction |z|<1: {frac_1sig:.3f}  (N(0,1) ≈ {2.0 * norm.cdf(1.0) - 1.0:.3f})",
         )
     return summary

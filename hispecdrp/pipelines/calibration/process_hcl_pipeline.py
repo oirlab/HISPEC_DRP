@@ -1,14 +1,21 @@
+from collections.abc import Sequence
+
 from hispecdrp import datamodels
+
+from ...primitives import (
+    BlazeCorrectionPrimitive,
+    CalculateChebyshev2DWLSPrimitive,
+    CoaddSpectraPrimitive,
+    FitHCLLinesPrimitive,
+    RegisterCalibrationPrimitive,
+)
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import FitHCLLinesPrimitive,CalculateChebyshev2DWLSPrimitive, RegisterCalibrationPrimitive, CoaddSpectraPrimitive, BlazeCorrectionPrimitive
 
-from typing import Sequence
 
-__all__ = ['ProcessHCLPipeline']
+__all__ = ["ProcessHCLPipeline"]
 
 
 class ProcessHCLPipeline(CalibrationPipeline):
-
     """
     Processes 1D hollow cathode lamp (HCL) data into a wavelength calibration model.
 
@@ -22,11 +29,11 @@ class ProcessHCLPipeline(CalibrationPipeline):
     """
 
     PRIMITIVES = {
-        'coadd_spectra': CoaddSpectraPrimitive,
-        'blaze_corr' : BlazeCorrectionPrimitive,
-        'fit_hcl_lines': FitHCLLinesPrimitive,
-        'hcl_wavesol': CalculateChebyshev2DWLSPrimitive,
-        'register_wave_cal' : RegisterCalibrationPrimitive,
+        "coadd_spectra": CoaddSpectraPrimitive,
+        "blaze_corr": BlazeCorrectionPrimitive,
+        "fit_hcl_lines": FitHCLLinesPrimitive,
+        "hcl_wavesol": CalculateChebyshev2DWLSPrimitive,
+        "register_wave_cal": RegisterCalibrationPrimitive,
     }
 
     def _perform(self):
@@ -45,7 +52,7 @@ class ProcessHCLPipeline(CalibrationPipeline):
         for fiber_group in hcl_groups:
             hcl_models_L1_coadded[fiber_group] = self.coadd_spectra.apply(
                 hcl_groups[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
 
         # Apply blaze correction to coadded models
@@ -53,7 +60,7 @@ class ProcessHCLPipeline(CalibrationPipeline):
         for fiber_group in hcl_groups:
             hcl_models_L2_coadded[fiber_group] = self.blaze_corr.apply(
                 hcl_models_L1_coadded[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
 
         # Fit HCL lines for all models
@@ -61,7 +68,7 @@ class ProcessHCLPipeline(CalibrationPipeline):
         for fiber_group in hcl_groups:
             line_fit_models[fiber_group] = self.fit_hcl_lines.apply(
                 hcl_models_L2_coadded[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
 
         # Compute wavelength solution
@@ -69,7 +76,7 @@ class ProcessHCLPipeline(CalibrationPipeline):
         for fiber_group in hcl_groups:
             wavesol_result = self.hcl_wavesol.apply(
                 line_fit_models[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
             self.register_wave_cal.apply(wavesol_result)
             wavesols[fiber_group] = wavesol_result
@@ -111,7 +118,7 @@ class ProcessHCLPipeline(CalibrationPipeline):
         hcl_fibers = []
         for fiber in range(1, m0.num_fibers + 1):
             fiber_obj = m0.meta.get(f"object_fiber{fiber}")
-            if fiber_obj is not None and fiber_obj.lower() == 'hcl':
+            if fiber_obj is not None and fiber_obj.lower() == "hcl":
                 hcl_fibers.append(fiber)
 
         if not hcl_fibers:

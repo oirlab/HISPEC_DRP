@@ -34,7 +34,7 @@ def test_refpix_primitive():
 
     model_result = RefPixelCorrectionPrimitive.call(
         ramp_model.copy(),
-        method='scales_drp',
+        method="scales_drp",
         n_channels=Nchannels,
         n_ref_left=4,
         n_ref_right=4,

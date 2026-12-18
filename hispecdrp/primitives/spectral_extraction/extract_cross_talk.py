@@ -1,29 +1,31 @@
+from numba import njit
 import numpy as np
+
 from ...datamodels.dqflags import DQ_FLAGS
 from .extraction_utils import get_extraction_window
-import matplotlib.pyplot as plt
-from numba import njit
 
-DO_NOT_USE = DQ_FLAGS['DO_NOT_USE']
+
+DO_NOT_USE = DQ_FLAGS["DO_NOT_USE"]
+
 
 def extract_spectra_cross_talk(
-    input_data : np.ndarray,
-    input_err : np.ndarray,
-    input_dq : np.ndarray,
-    input_var_rnoise : np.ndarray,
-    input_var_poisson : np.ndarray,
-    input_mid_time : np.ndarray,
-    trace_positions : list[np.ndarray],
-    profile : list[np.ndarray],
-    extraction_aperture : float,
-    pix_range : tuple | None = None,
-    spec_output : dict[str, np.ndarray] = None,
-    err_output : dict[str, np.ndarray] = None,
-    var_rnoise_output : dict[str, np.ndarray] = None,
-    var_poisson_output : dict[str, np.ndarray] = None,
-    dq_output : dict[str, np.ndarray] = None,
-    mid_time_output : dict[str, np.ndarray] = None,
-    orders_are_vertical : bool = True,
+    input_data: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    input_var_rnoise: np.ndarray,
+    input_var_poisson: np.ndarray,
+    input_mid_time: np.ndarray,
+    trace_positions: list[np.ndarray],
+    profile: list[np.ndarray],
+    extraction_aperture: float,
+    pix_range: tuple | None = None,
+    spec_output: dict[str, np.ndarray] = None,
+    err_output: dict[str, np.ndarray] = None,
+    var_rnoise_output: dict[str, np.ndarray] = None,
+    var_poisson_output: dict[str, np.ndarray] = None,
+    dq_output: dict[str, np.ndarray] = None,
+    mid_time_output: dict[str, np.ndarray] = None,
+    orders_are_vertical: bool = True,
 ) -> dict:
     """
     Extract spectra for all fibers for a given order accounting for cross-talk between fibers.
@@ -81,7 +83,9 @@ def extract_spectra_cross_talk(
 
     # Sanity check
     n_fibers = trace_positions.shape[0]
-    assert profile.shape == (n_fibers, ny, nx), f"profiles must have shape ({n_fibers}, {ny}, {nx}), got {profile.shape}"
+    assert profile.shape == (n_fibers, ny, nx), (
+        f"profiles must have shape ({n_fibers}, {ny}, {nx}), got {profile.shape}"
+    )
 
     # Mock / sim L0s may omit optional companion arrays.
     data_dtype = np.asarray(input_data).dtype
@@ -141,33 +145,33 @@ def extract_spectra_cross_talk(
         mid_time=mid_time_output,
     )
 
+
 @njit(nogil=True, parallel=False, cache=True)
 def _extract_cross_talk_numba(
-    input_data : np.ndarray,
-    input_err : np.ndarray,
-    input_dq : np.ndarray,
-    input_var_rnoise : np.ndarray,
-    input_var_poisson : np.ndarray,
-    input_mid_time : np.ndarray,
-    trace_positions : np.ndarray,
-    profile : np.ndarray,
-    extraction_aperture : float,
-    pix_range : tuple,
-    spec_output : np.ndarray,
-    err_output : np.ndarray,
-    var_rnoise_output : np.ndarray,
-    var_poisson_output : np.ndarray,
-    dq_output : np.ndarray,
-    mid_time_output : np.ndarray,
-    orders_are_vertical : bool = True,
+    input_data: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    input_var_rnoise: np.ndarray,
+    input_var_poisson: np.ndarray,
+    input_mid_time: np.ndarray,
+    trace_positions: np.ndarray,
+    profile: np.ndarray,
+    extraction_aperture: float,
+    pix_range: tuple,
+    spec_output: np.ndarray,
+    err_output: np.ndarray,
+    var_rnoise_output: np.ndarray,
+    var_poisson_output: np.ndarray,
+    dq_output: np.ndarray,
+    mid_time_output: np.ndarray,
+    orders_are_vertical: bool = True,
 ):
     n_fibers = trace_positions.shape[0]
     for x in range(pix_range[0], pix_range[1] + 1):
-
         # Profiles along the cross-dispersion axis at this spectral pixel, shape (Nfibers, Npix_cross)
         trace_positions_x = trace_positions[:, x]
         if orders_are_vertical:
-            profiles_x = profile[:, x, :] # (Nfibers, Npix_cross)
+            profiles_x = profile[:, x, :]  # (Nfibers, Npix_cross)
         else:
             profiles_x = profile[:, :, x]
 
@@ -180,13 +184,13 @@ def _extract_cross_talk_numba(
         )
         if orders_are_vertical:
             D = input_data[x, window_full].copy()
-            D_var = input_err[x, window_full]**2
+            D_var = input_err[x, window_full] ** 2
             D_var_poisson = input_var_poisson[x, window_full].copy()
             D_var_rnoise = input_var_rnoise[x, window_full].copy()
             D_dq = input_dq[x, window_full].copy()
         else:
             D = input_data[window_full, x].copy()
-            D_var = input_err[window_full, x]**2
+            D_var = input_err[window_full, x] ** 2
             D_var_poisson = input_var_poisson[window_full, x].copy()
             D_var_rnoise = input_var_rnoise[window_full, x].copy()
             D_dq = input_dq[window_full, x].copy()
@@ -194,11 +198,7 @@ def _extract_cross_talk_numba(
         # Mask bad pixels from the data and DQ only. The read noise and Poisson
         # variances are only propagated through the solve, so they don't mask pixels.
         # NOTE: Ignore column if any profile value is bad, keep eye on this behavior
-        M = (
-            ((D_dq & DO_NOT_USE) == 0)
-            & np.isfinite(D)
-            & (D > 0)
-        )
+        M = ((D_dq & DO_NOT_USE) == 0) & np.isfinite(D) & (D > 0)
         for i in range(n_fibers):
             if np.any(~np.isfinite(P[:, i])):
                 M[:] = False
@@ -238,16 +238,16 @@ def _extract_cross_talk_numba(
         # TODO: Compute mid times for cross talk extraction.
         # mid_time_output
 
-        #if x == 1018:
+        # if x == 1018:
         #    breakpoint()
 
 
 @njit(nogil=True, parallel=False, cache=True)
 def get_design_matrix(
-    trace_positions_x : np.ndarray,
-    profiles_x : np.ndarray,
-    extraction_aperture : float,
-    orders_are_vertical : bool = True,
+    trace_positions_x: np.ndarray,
+    profiles_x: np.ndarray,
+    extraction_aperture: float,
+    orders_are_vertical: bool = True,
 ) -> np.ndarray:
     """
     Build the profile matrix P for cross-talk extraction.

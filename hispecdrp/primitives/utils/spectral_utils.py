@@ -24,6 +24,7 @@ import scipy.constants
 
 from .cubic_spline import cubic_spline_build, cubic_spline_eval
 
+
 __all__ = [
     "air_wavelength_nm_to_vacuum_nm",
     "vacuum_wavelength_nm_to_air_nm",
@@ -39,6 +40,7 @@ __all__ = [
 # -----------------------------------------------------------------------------
 # Air ↔ vacuum
 # -----------------------------------------------------------------------------
+
 
 def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, air_density: float = 1.0) -> np.ndarray:
     """
@@ -77,7 +79,8 @@ def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, air_density: float = 1
 
 
 def air_wavelength_nm_to_vacuum_nm(
-    air_wavelength_nm: np.ndarray | float, air_density: float = 1.0
+    air_wavelength_nm: np.ndarray | float,
+    air_density: float = 1.0,
 ) -> np.ndarray:
     """
     Convert **air** wavelength to **vacuum** wavelength (nanometers).
@@ -204,7 +207,11 @@ def vacuum_wavelength_nm_to_air_nm(
 # Wavelength / velocity / pixel conversions
 # -----------------------------------------------------------------------------
 
-def delta_wave_to_delta_vel(delta_wave : np.ndarray | float, wave : np.ndarray | float) -> np.ndarray | float:
+
+def delta_wave_to_delta_vel(
+    delta_wave: np.ndarray | float,
+    wave: np.ndarray | float,
+) -> np.ndarray | float:
     """
     Convert a change in wavelength to a change in velocity.
 
@@ -217,7 +224,11 @@ def delta_wave_to_delta_vel(delta_wave : np.ndarray | float, wave : np.ndarray |
     """
     return delta_wave / wave * scipy.constants.c
 
-def delta_vel_to_delta_wave(delta_vel : np.ndarray | float, wave : np.ndarray | float) -> np.ndarray | float:
+
+def delta_vel_to_delta_wave(
+    delta_vel: np.ndarray | float,
+    wave: np.ndarray | float,
+) -> np.ndarray | float:
     """
     Convert a change in velocity to a change in wavelength.
 
@@ -230,7 +241,8 @@ def delta_vel_to_delta_wave(delta_vel : np.ndarray | float, wave : np.ndarray | 
     """
     return delta_vel / scipy.constants.c * wave
 
-def doppler_shift_wave(wave, vel_star : float = 0.0, vel_bc : float = 0.0):
+
+def doppler_shift_wave(wave, vel_star: float = 0.0, vel_bc: float = 0.0):
     """
     Doppler-shift wavelengths by a stellar and a barycentric velocity.
 
@@ -249,11 +261,12 @@ def doppler_shift_wave(wave, vel_star : float = 0.0, vel_bc : float = 0.0):
     c = scipy.constants.c
     return wave * (1 + vel_star / c) / (1 + vel_bc / c)
 
+
 def delta_pix_to_delta_wave(
-    delta_pix : float,
-    x : float,
-    wavesol : np.ndarray | None = None,
-    dispersion : np.ndarray | float = None
+    delta_pix: float,
+    x: float,
+    wavesol: np.ndarray | None = None,
+    dispersion: np.ndarray | float = None,
 ) -> np.ndarray | float:
     """
     Convert a change in pixels to a change in wavelength.
@@ -282,10 +295,11 @@ def delta_pix_to_delta_wave(
 # Resampling
 # -----------------------------------------------------------------------------
 
+
 def resample_spectrum(
     wave: np.ndarray,
     flux: np.ndarray,
-    output_sampling_resolution: float = 3E5,
+    output_sampling_resolution: float = 3e5,
     samples_per_resolution: float = 2.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -312,7 +326,9 @@ def resample_spectrum(
     if wave.shape != flux.shape:
         raise ValueError("Wavelengths and flux must have the same shape.")
     if np.any(wave <= 0.0):
-        raise ValueError("Wavelengths (in microns) must be strictly positive for log-spaced sampling.")
+        raise ValueError(
+            "Wavelengths (in microns) must be strictly positive for log-spaced sampling.",
+        )
     if not np.all(np.diff(wave) > 0.0):
         raise ValueError("Wavelengths (in microns) must be strictly increasing.")
 
@@ -343,10 +359,11 @@ def resample_spectrum(
 # L2 spectra
 # -----------------------------------------------------------------------------
 
+
 def get_fiber_spectrum(
     model,
-    fiber : int | str,
-    orders : list[int],
+    fiber: int | str,
+    orders: list[int],
 ) -> dict[int, dict[str, np.ndarray]]:
     """
     Returns the wavelengths, flux, errors and data-quality flags of each order of one fiber of an L2 spectrum.

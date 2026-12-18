@@ -17,6 +17,7 @@ from ..line_fitting.fit_lines import _gauss_emission_model, fit_line_gauss
 from ..utils.ccf.ccf_bisector import calc_bisector_inverse_slope
 from ..utils.spectral_utils import doppler_shift_wave, get_fiber_spectrum
 
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["create_stellar_rv_preview"]
@@ -69,7 +70,11 @@ def create_stellar_rv_preview(primitive) -> None:
         The primitive that made the tables, whose output model holds the tables and the spectrum.
     """
     model = primitive._output["output"]
-    do_fibers, _ = primitive.get_do_traces(model, do_fibers=primitive.do_fibers, do_orders=primitive.do_orders)
+    do_fibers, _ = primitive.get_do_traces(
+        model,
+        do_fibers=primitive.do_fibers,
+        do_orders=primitive.do_orders,
+    )
     fiber = do_fibers[0]
     table = getattr(model, f"rvccf_fib{fiber}")
     avg_table = getattr(model, f"rvccfavg_fib{fiber}")
@@ -99,7 +104,8 @@ def create_stellar_rv_preview(primitive) -> None:
 
     # Left: the RV panel over two rows, then the spectrum. Right: the CCF, its residuals, then the bisector.
     fig = make_subplots(
-        rows=3, cols=2,
+        rows=3,
+        cols=2,
         specs=[[{"rowspan": 2}, {}], [None, {}], [{}, {}]],
         subplot_titles=(
             "RV of each chunk",
@@ -120,9 +126,16 @@ def create_stellar_rv_preview(primitive) -> None:
     rv = table["RV"].astype(np.float64)
     rv_err = table["RV_ERR"].astype(np.float64)
     inlier = np.asarray(table["INLIER"]) == 1
-    customdata = np.column_stack([
-        table["ORDER"], table["CHUNK_ID"], rv, rv_err, table["WEIGHT"], table["N_GOOD"],
-    ])
+    customdata = np.column_stack(
+        [
+            table["ORDER"],
+            table["CHUNK_ID"],
+            rv,
+            rv_err,
+            table["WEIGHT"],
+            table["N_GOOD"],
+        ],
+    )
     hovertemplate = (
         "Order %{customdata[0]:d}, chunk %{customdata[1]:d}<br>"
         "λ = %{x:.5f} µm<br>"
@@ -130,23 +143,45 @@ def create_stellar_rv_preview(primitive) -> None:
         "RV − ⟨RV⟩ = %{y:.2f} m/s<br>"
         "Weight = %{customdata[4]:.3g}, good pixels = %{customdata[5]:d}<extra></extra>"
     )
-    fig.add_trace(go.Scatter(
-        x=wave_chunks[inlier], y=rv[inlier] - rv_fiber,
-        error_y=dict(type="data", array=rv_err[inlier], width=0),
-        mode="markers", name=f"Used ({np.sum(inlier)})",
-        marker=dict(size=6, color="royalblue"),
-        customdata=customdata[inlier], hovertemplate=hovertemplate,
-    ), row=1, col=1)
-    fig.add_trace(go.Scatter(
-        x=wave_chunks[~inlier], y=rv[~inlier] - rv_fiber,
-        error_y=dict(type="data", array=rv_err[~inlier], width=0),
-        mode="markers", name=f"Not used ({np.sum(~inlier)})",
-        marker=dict(size=6, color="grey", symbol="circle-open"),
-        customdata=customdata[~inlier], hovertemplate=hovertemplate,
-    ), row=1, col=1)
+    fig.add_trace(
+        go.Scatter(
+            x=wave_chunks[inlier],
+            y=rv[inlier] - rv_fiber,
+            error_y=dict(type="data", array=rv_err[inlier], width=0),
+            mode="markers",
+            name=f"Used ({np.sum(inlier)})",
+            marker=dict(size=6, color="royalblue"),
+            customdata=customdata[inlier],
+            hovertemplate=hovertemplate,
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=wave_chunks[~inlier],
+            y=rv[~inlier] - rv_fiber,
+            error_y=dict(type="data", array=rv_err[~inlier], width=0),
+            mode="markers",
+            name=f"Not used ({np.sum(~inlier)})",
+            marker=dict(size=6, color="grey", symbol="circle-open"),
+            customdata=customdata[~inlier],
+            hovertemplate=hovertemplate,
+        ),
+        row=1,
+        col=1,
+    )
     fig.add_hline(y=0.0, line=dict(color="crimson", dash="dash", width=2), row=1, col=1)
     if np.isfinite(rv_fiber_err):
-        fig.add_hrect(y0=-rv_fiber_err, y1=rv_fiber_err, fillcolor="crimson", opacity=0.15, line_width=0, row=1, col=1)
+        fig.add_hrect(
+            y0=-rv_fiber_err,
+            y1=rv_fiber_err,
+            fillcolor="crimson",
+            opacity=0.15,
+            line_width=0,
+            row=1,
+            col=1,
+        )
 
     # The data of each chunk, which the slider puts into traces 2 to 9
     chunks = []
@@ -162,7 +197,9 @@ def create_stellar_rv_preview(primitive) -> None:
 
         # The mask lines in the chunk at their rest centers, drawn as vertical lines over the spectrum's range
         centers = lines_by_order[order].centers
-        centers = centers[(centers >= row["WAVEMIN"] / rest_factor) & (centers <= row["WAVEMAX"] / rest_factor)]
+        centers = centers[
+            (centers >= row["WAVEMIN"] / rest_factor) & (centers <= row["WAVEMAX"] / rest_factor)
+        ]
         spec_lo = np.nanmin(spec)
         spec_hi = np.nanmax(spec)
         line_x = np.repeat(centers, 3)
@@ -172,83 +209,181 @@ def create_stellar_rv_preview(primitive) -> None:
         # The CCF, its Gaussian fit and its bisector. The table holds the CCF the pipeline fit,
         # which it negated so that it peaks at the star's RV.
         ccf = row["CCF"].astype(np.float64)
-        fit = fit_line_gauss(vel_grid, ccf, None, mu_guess=vel_center, background_poly_deg=0, absorption=False)
+        fit = fit_line_gauss(
+            vel_grid,
+            ccf,
+            None,
+            mu_guess=vel_center,
+            background_poly_deg=0,
+            absorption=False,
+        )
         ccf_fit = _gauss_emission_model(fit.popt, vel_grid)
         _, _, _, _, _, _, levels, bisector = calc_bisector_inverse_slope(vel_grid, ccf)
 
-        chunks.append({
-            "x": [[row["WAVECENTER"]], wave, line_x, vel_grid, [row["RV"], row["RV"]], vel_grid, vel_grid, bisector],
-            "y": [[row["RV"] - rv_fiber], spec, line_y, ccf, [np.nanmin(ccf), np.nanmax(ccf)], ccf_fit, ccf - ccf_fit, levels],
-            "title": (
-                f"Order {order}, chunk {row['CHUNK_ID']}: RV = {row['RV']:.2f} ± {row['RV_ERR']:.2f} m/s, "
-                f"BIS = {row['BIS']:.2f} ± {row['BIS_ERR']:.2f} m/s"
-            ),
-            "label": f"m={order} | {row['WAVECENTER']:.4f}",
-        })
+        chunks.append(
+            {
+                "x": [
+                    [row["WAVECENTER"]],
+                    wave,
+                    line_x,
+                    vel_grid,
+                    [row["RV"], row["RV"]],
+                    vel_grid,
+                    vel_grid,
+                    bisector,
+                ],
+                "y": [
+                    [row["RV"] - rv_fiber],
+                    spec,
+                    line_y,
+                    ccf,
+                    [np.nanmin(ccf), np.nanmax(ccf)],
+                    ccf_fit,
+                    ccf - ccf_fit,
+                    levels,
+                ],
+                "title": (
+                    f"Order {order}, chunk {row['CHUNK_ID']}: RV = {row['RV']:.2f} ± {row['RV_ERR']:.2f} m/s, "
+                    f"BIS = {row['BIS']:.2f} ± {row['BIS_ERR']:.2f} m/s"
+                ),
+                "label": f"m={order} | {row['WAVECENTER']:.4f}",
+            },
+        )
 
     # The active chunk (traces 2 to 9), starting with the first
     first = chunks[0]
-    fig.add_trace(go.Scatter(
-        x=first["x"][0], y=first["y"][0], mode="markers", name="Active chunk",
-        marker=dict(size=14, color="crimson", symbol="diamond", line=dict(color="black", width=1)),
-        hoverinfo="skip",
-    ), row=1, col=1)
-    fig.add_trace(go.Scatter(
-        x=first["x"][1], y=first["y"][1], mode="lines", name="Spectrum",
-        line=dict(color="black", width=1),
-    ), row=3, col=1)
-    fig.add_trace(go.Scatter(
-        x=first["x"][2], y=first["y"][2], mode="lines", name="Mask lines",
-        line=dict(color="darkorange", width=1),
-    ), row=3, col=1)
-    fig.add_trace(go.Scatter(
-        x=first["x"][3], y=first["y"][3], mode="markers", name="CCF",
-        marker=dict(size=3, color="#2c3e50"),
-    ), row=1, col=2)
-    fig.add_trace(go.Scatter(
-        x=first["x"][4], y=first["y"][4], mode="lines", name="Chunk RV",
-        line=dict(color="crimson", dash="dash", width=1.5),
-    ), row=1, col=2)
-    fig.add_trace(go.Scatter(
-        x=first["x"][5], y=first["y"][5], mode="lines", name="Gaussian fit",
-        line=dict(color="darkorange", width=1.5),
-    ), row=1, col=2)
-    fig.add_trace(go.Scatter(
-        x=first["x"][6], y=first["y"][6], mode="markers", name="CCF − fit",
-        marker=dict(size=3, color="#2c3e50"),
-    ), row=2, col=2)
-    fig.add_trace(go.Scatter(
-        x=first["x"][7], y=first["y"][7], mode="lines+markers", name="Bisector",
-        line=dict(color="seagreen", width=1.5), marker=dict(size=3),
-    ), row=3, col=2)
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][0],
+            y=first["y"][0],
+            mode="markers",
+            name="Active chunk",
+            marker=dict(
+                size=14,
+                color="crimson",
+                symbol="diamond",
+                line=dict(color="black", width=1),
+            ),
+            hoverinfo="skip",
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][1],
+            y=first["y"][1],
+            mode="lines",
+            name="Spectrum",
+            line=dict(color="black", width=1),
+        ),
+        row=3,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][2],
+            y=first["y"][2],
+            mode="lines",
+            name="Mask lines",
+            line=dict(color="darkorange", width=1),
+        ),
+        row=3,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][3],
+            y=first["y"][3],
+            mode="markers",
+            name="CCF",
+            marker=dict(size=3, color="#2c3e50"),
+        ),
+        row=1,
+        col=2,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][4],
+            y=first["y"][4],
+            mode="lines",
+            name="Chunk RV",
+            line=dict(color="crimson", dash="dash", width=1.5),
+        ),
+        row=1,
+        col=2,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][5],
+            y=first["y"][5],
+            mode="lines",
+            name="Gaussian fit",
+            line=dict(color="darkorange", width=1.5),
+        ),
+        row=1,
+        col=2,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][6],
+            y=first["y"][6],
+            mode="markers",
+            name="CCF − fit",
+            marker=dict(size=3, color="#2c3e50"),
+        ),
+        row=2,
+        col=2,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=first["x"][7],
+            y=first["y"][7],
+            mode="lines+markers",
+            name="Bisector",
+            line=dict(color="seagreen", width=1.5),
+            marker=dict(size=3),
+        ),
+        row=3,
+        col=2,
+    )
     fig.add_hline(y=0.0, line=dict(color="grey", width=1), row=2, col=2)
 
     # One slider position per chunk, labeled with its order and wavelength
     title_top = f"{title}<br>⟨RV⟩ = {rv_fiber:.2f} ± {rv_fiber_err:.2f} m/s from {np.sum(inlier)}/{len(table)} chunks"
     steps = []
     for chunk in chunks:
-        steps.append(dict(
-            method="update",
-            label=chunk["label"],
-            args=[
-                {"x": chunk["x"], "y": chunk["y"]},
-                {"title.text": f"{title_top}<br>{chunk['title']}"},
-                [2, 3, 4, 5, 6, 7, 8, 9],
-            ],
-        ))
+        steps.append(
+            dict(
+                method="update",
+                label=chunk["label"],
+                args=[
+                    {"x": chunk["x"], "y": chunk["y"]},
+                    {"title.text": f"{title_top}<br>{chunk['title']}"},
+                    [2, 3, 4, 5, 6, 7, 8, 9],
+                ],
+            ),
+        )
 
     fig.update_layout(
-        title=dict(text=f"{title_top}<br>{first['title']}", yref="container", y=0.99, yanchor="top"),
-        sliders=[dict(
-            active=0,
-            steps=steps,
-            currentvalue=dict(prefix="Active chunk: ", suffix=" µm"),
-            # Above the top panel. Plotly makes room only for horizontal labels, so the bottom pad
-            # leaves room for the angled labels and the panel's title.
-            y=1.0,
-            yanchor="bottom",
-            pad=dict(t=0, b=110),
-        )],
+        title=dict(
+            text=f"{title_top}<br>{first['title']}",
+            yref="container",
+            y=0.99,
+            yanchor="top",
+        ),
+        sliders=[
+            dict(
+                active=0,
+                steps=steps,
+                currentvalue=dict(prefix="Active chunk: ", suffix=" µm"),
+                # Above the top panel. Plotly makes room only for horizontal labels, so the bottom pad
+                # leaves room for the angled labels and the panel's title.
+                y=1.0,
+                yanchor="bottom",
+                pad=dict(t=0, b=110),
+            ),
+        ],
         hovermode="closest",
         width=1400,
         height=1250,
@@ -269,7 +404,11 @@ def create_stellar_rv_preview(primitive) -> None:
     output_path_html = base_path.replace(".fits", "_preview.html")
 
     if primitive.save_preview:
-        fig.write_html(output_path_html, include_plotlyjs="cdn", post_script=_ANGLE_SLIDER_LABELS_JS)
+        fig.write_html(
+            output_path_html,
+            include_plotlyjs="cdn",
+            post_script=_ANGLE_SLIDER_LABELS_JS,
+        )
         logger.info(f"Wrote the stellar RV preview {output_path_html}")
 
     if primitive.show_preview:

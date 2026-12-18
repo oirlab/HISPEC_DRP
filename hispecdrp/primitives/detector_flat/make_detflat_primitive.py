@@ -1,18 +1,20 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-import numpy as np
-from ...datamodels.dqflags import DQ_FLAGS
-from typing import Sequence
+from collections.abc import Sequence
 from copy import copy
 
 from numba import njit, prange
-from ...utils.parallelization_utils import _arraytonumpy, numba_thread_scope
+import numpy as np
+
+from ... import datamodels
+from ...datamodels.dqflags import DQ_FLAGS
+from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
 
 
-__all__ = ['MakeDetectorFlatPrimitive']
+__all__ = ["MakeDetectorFlatPrimitive"]
 
-COLD_FLAG =  DQ_FLAGS['COLD']
+COLD_FLAG = DQ_FLAGS["COLD"]
 DO_NOT_USE_FLAG = DQ_FLAGS["DO_NOT_USE"]
+
 
 class MakeDetectorFlatPrimitive(BasePrimitive):
     """
@@ -37,13 +39,15 @@ class MakeDetectorFlatPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'output_model' : 'DetectorFlatModel',
-        'cold_pixel_threshold' : 0.9,  # Threshold below which pixels are
+        "output_model": "DetectorFlatModel",
+        "cold_pixel_threshold": 0.9,  # Threshold below which pixels are
     }
 
     def _perform(self):
-        if  isinstance(self.dataset, Sequence):
-            raise ValueError("Rate maps must be combined before computing the detector flat. Input should not be a list.")
+        if isinstance(self.dataset, Sequence):
+            raise ValueError(
+                "Rate maps must be combined before computing the detector flat. Input should not be a list.",
+            )
 
         input_model = datamodels.open(self.dataset)
         # Define output model from inputs
@@ -54,15 +58,19 @@ class MakeDetectorFlatPrimitive(BasePrimitive):
         # Median white lamp intensity for instrument monitoring
         output_detflat.meta.median_flat_whitelamp_intensity = median_flat_whitelamp_intensity
 
-        output_detflat.flat = input_model.rate/median_flat_whitelamp_intensity
-        output_detflat.flat_err = input_model.rate_err/median_flat_whitelamp_intensity
-        output_detflat.flat_var_rnoise = input_model.rate_var_rnoise/median_flat_whitelamp_intensity**2
-        output_detflat.flat_var_poisson = input_model.rate_var_poisson/median_flat_whitelamp_intensity**2
+        output_detflat.flat = input_model.rate / median_flat_whitelamp_intensity
+        output_detflat.flat_err = input_model.rate_err / median_flat_whitelamp_intensity
+        output_detflat.flat_var_rnoise = (
+            input_model.rate_var_rnoise / median_flat_whitelamp_intensity**2
+        )
+        output_detflat.flat_var_poisson = (
+            input_model.rate_var_poisson / median_flat_whitelamp_intensity**2
+        )
         output_detflat.dq = copy(input_model.dq)
 
         max_cores = self.max_cores or 1
         with numba_thread_scope(max_cores):
-            _detect_cold_pixels(output_detflat.flat, output_detflat.dq,self.cold_pixel_threshold)
+            _detect_cold_pixels(output_detflat.flat, output_detflat.dq, self.cold_pixel_threshold)
 
         return dict(output=output_detflat)
 
@@ -74,4 +82,3 @@ def _detect_cold_pixels(flat_rate: np.ndarray, dq: np.ndarray, cold_pixel_thresh
         for i in range(nx):
             if flat_rate[j, i] < cold_pixel_threshold:
                 dq[j, i] |= COLD_FLAG
-

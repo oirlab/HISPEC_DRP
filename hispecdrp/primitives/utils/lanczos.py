@@ -16,6 +16,7 @@ import numpy as np
 from ...utils.parallelization_utils import njit
 from .linear_interp import get_linear_integral_weights
 
+
 __all__ = [
     "evaluate_lanczos_kernel",
     "get_fractional_pixel_index",
@@ -181,9 +182,7 @@ def interpolate_lanczos_with_variance(
             j = n - 2
         es0 = float(e_sig[j])
         es1 = float(e_sig[j + 1])
-        if (not np.isfinite(es0) or es0 <= 0.0) or (
-            not np.isfinite(es1) or es1 <= 0.0
-        ):
+        if (not np.isfinite(es0) or es0 <= 0.0) or (not np.isfinite(es1) or es1 <= 0.0):
             return np.nan, np.nan
         x0 = float(x[j])
         x1 = float(x[j + 1])
@@ -358,8 +357,14 @@ def _integrate_lanczos_kernel(x: float, a: float) -> float:
     u = math.pi * x
     k1 = 1.0 - 1.0 / a
     k2 = 1.0 + 1.0 / a
-    return a / (2.0 * math.pi) * (
-        -2.0 * math.sin(u) * math.sin(u / a) / u + k2 * _sine_integral(k2 * u) - k1 * _sine_integral(k1 * u)
+    return (
+        a
+        / (2.0 * math.pi)
+        * (
+            -2.0 * math.sin(u) * math.sin(u / a) / u
+            + k2 * _sine_integral(k2 * u)
+            - k1 * _sine_integral(k1 * u)
+        )
     )
 
 
@@ -413,7 +418,9 @@ def get_lanczos_integral_weights(
         p_b = j + (lam_b - x0) / dx
         for m in range(k):
             i = i0 + m
-            out_w[m] += dx * (_integrate_lanczos_kernel(p_b - i, a) - _integrate_lanczos_kernel(p_a - i, a))
+            out_w[m] += dx * (
+                _integrate_lanczos_kernel(p_b - i, a) - _integrate_lanczos_kernel(p_a - i, a)
+            )
     total = 0.0
     for m in range(k):
         total += out_w[m]

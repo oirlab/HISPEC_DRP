@@ -21,6 +21,7 @@ from .simulate_level1 import _select_calibration
 from .utils import _get_sim_berv, _make_sim_meta, _resolve_simulation_mjd_start
 from .utr import create_ramp
 
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["make_ramp_from_rate_map", "simulate_ramp"]
@@ -197,7 +198,12 @@ def simulate_ramp(
     if max_snr is not None:
         n_reads = int(np.ceil(float(max_snr) ** 2 / peak_rate / readtime)) + 1
         n_reads = max(n_reads, 2)
-        logger.info("max_snr=%.1f gives n_reads=%d with readtime=%.3g s.", max_snr, n_reads, readtime)
+        logger.info(
+            "max_snr=%.1f gives n_reads=%d with readtime=%.3g s.",
+            max_snr,
+            n_reads,
+            readtime,
+        )
     exposure_time = (n_reads - 1) * readtime
 
     # ---------------- Metadata ----------------
@@ -208,7 +214,13 @@ def simulate_ramp(
     meta.setdefault("filename", "simulated_ramp.fits")
 
     # ---------------- Detector calibrations ----------------
-    from ..calibrations import BiasSelector, DarkSelector, DetectorFlatSelector, GainSelector, ReadNoiseSelector
+    from ..calibrations import (
+        BiasSelector,
+        DarkSelector,
+        DetectorFlatSelector,
+        GainSelector,
+        ReadNoiseSelector,
+    )
 
     # None takes the value from the calibration DB, and False turns the term off.
     meta_model = datamodels.RampModel(meta=meta)

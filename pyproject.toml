@@ -70,7 +70,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "psutil",  # RSS sampling for pipeline performance benchmarks
-  "ruff==0.16.10",
+  "ruff==0.17.8",
+  "pre-commit",
 ]
 test = ["pytest", "pytest-cov", "requests"]
 docs = ["sphinx==9.1.0", "nbsphinx", "sphinx-astropy", "pandoc", "sphinx-multiversion", "sphinxawesome-theme==6.0.0"]
@@ -117,12 +118,18 @@ addopts = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = [
+  "*.ipynb",
+  "hispecdrp/primitives/spectral_extraction/extract_spectroperfectionism.py",
+]
+# Apply the excludes to paths passed explicitly too (editor format-on-save)
+force-exclude = true
 
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
 line-ending = "lf"
-docstring-code-format = true
+docstring-code-format = false
 
 [tool.ruff.lint]
 select = [
@@ -140,7 +147,23 @@ ignore = [
   "E501",  # line length is handled by the formatter
   "B905",  # zip() without strict=
   "NPY002",  # legacy np.random.* calls; switching to Generator changes random streams
+  "C408",  # dict() calls instead of literals
+  "F403",  # star imports
+  "SIM108",  # if-else blocks instead of ternaries
+  "F401",  # unused imports
+  "B007",  # unused loop variables (flags loop indices read after the loop)
+  "SIM118",  # key in dict.keys() instead of key in dict
+  "SIM102",  # nested if statements instead of one combined if
+  "E741",  # variables named l, O or I
+  "SIM105",  # try-except-pass instead of contextlib.suppress
+  "SIM110",  # for loops instead of any()/all() (numba short-circuit loops)
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Package __init__ files import in an order that matters (circular imports between subpackages)
+"__init__.py" = ["I001"]
+# Skipped at module level before importing removed modules
+"tests/caldb/test_register_calibration.py" = ["E402"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["hispecdrp"]

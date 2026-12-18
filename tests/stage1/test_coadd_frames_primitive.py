@@ -1,5 +1,5 @@
-"""Tests for ``CoaddFramesPrimitive``.
-"""
+"""Tests for ``CoaddFramesPrimitive``."""
+
 import numpy as np
 
 from hispecdrp import CoaddFramesPrimitive, datamodels
@@ -21,7 +21,7 @@ def test_coadd_frames_primitive():
     sigma = np.sqrt(sigma_rnoise**2 + sigma_poisson**2)
     data_true = np.full(shape, rate, dtype=np.float32)
     input_models = []
-    for f in range(Nframes):
+    for _ in range(Nframes):
         model = datamodels.L0Model()
         model.rate_var_rnoise = np.full(shape, sigma_rnoise**2, dtype=np.float32)
         model.rate_var_poisson = np.full(shape, sigma_poisson**2, dtype=np.float32)
@@ -42,7 +42,13 @@ def test_coadd_frames_primitive():
 
     # A cosmic ray in one frame is clipped
     input_models[2].rate[10, 20] = 100.0
-    model_coadded = CoaddFramesPrimitive.call(input_models, do_sigma_clip=True, sigma_thresh_low=4.0, sigma_thresh_high=4.0, save_result=False)[0]
+    model_coadded = CoaddFramesPrimitive.call(
+        input_models,
+        do_sigma_clip=True,
+        sigma_thresh_low=4.0,
+        sigma_thresh_high=4.0,
+        save_result=False,
+    )[0]
 
     rel_residuals = np.abs(model_coadded.rate - data_true) / model_coadded.rate_err
     assert np.sum(rel_residuals > 5) == 0

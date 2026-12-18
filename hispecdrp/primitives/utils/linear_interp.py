@@ -1,7 +1,8 @@
-import numpy as np
 from numba import njit
+import numpy as np
 
 from hispecdrp.primitives.utils.cubic_spline import _find_segment
+
 
 __all__ = [
     "get_linear_integral_weights",
@@ -14,7 +15,13 @@ __all__ = [
 
 
 @njit(cache=True, nogil=True)
-def get_linear_integral_weights(lo: float, hi: float, x: np.ndarray, n: int, out_w: np.ndarray) -> tuple[int, int]:
+def get_linear_integral_weights(
+    lo: float,
+    hi: float,
+    x: np.ndarray,
+    n: int,
+    out_w: np.ndarray,
+) -> tuple[int, int]:
     """
     Writes into ``out_w`` the weights of the samples whose weighted sum is the exact mean of their linear interpolant from ``lo`` to ``hi``.
 
@@ -49,7 +56,14 @@ def get_linear_integral_weights(lo: float, hi: float, x: np.ndarray, n: int, out
 
 
 @njit(cache=True, nogil=True, inline="always")
-def linear_interp2d_from_corners(f00 : float, f01 : float, f10 : float, f11 : float, tx : float, ty : float):
+def linear_interp2d_from_corners(
+    f00: float,
+    f01: float,
+    f10: float,
+    f11: float,
+    tx: float,
+    ty: float,
+):
     """
     Bilinear blend of the four corner values of a cell (Numba-friendly).
 
@@ -62,7 +76,7 @@ def linear_interp2d_from_corners(f00 : float, f01 : float, f10 : float, f11 : fl
 
 
 @njit(cache=True, nogil=True, inline="always")
-def linear_interp2d_eval_cell(z : np.ndarray, i : int, j : int, tx : float, ty : float):
+def linear_interp2d_eval_cell(z: np.ndarray, i: int, j: int, tx: float, ty: float):
     """
     Bilinear interpolation of a 2D grid z (Nrows, Ncols) on a known cell (Numba-friendly).
 
@@ -74,7 +88,7 @@ def linear_interp2d_eval_cell(z : np.ndarray, i : int, j : int, tx : float, ty :
 
 
 @njit(cache=True)
-def linear_interp2d_eval_scalar(x : np.ndarray, y : np.ndarray, z : np.ndarray, xq : float, yq : float):
+def linear_interp2d_eval_scalar(x: np.ndarray, y: np.ndarray, z: np.ndarray, xq: float, yq: float):
     """
     Bilinear interpolation of a 2D grid at a single point.
     Points outside the knot range are extrapolated linearly from the edge cells.
@@ -105,7 +119,13 @@ def linear_interp2d_eval_scalar(x : np.ndarray, y : np.ndarray, z : np.ndarray, 
 
 
 @njit(cache=True)
-def linear_interp2d_eval(x : np.ndarray, y : np.ndarray, z : np.ndarray, xq : np.ndarray, yq : np.ndarray):
+def linear_interp2d_eval(
+    x: np.ndarray,
+    y: np.ndarray,
+    z: np.ndarray,
+    xq: np.ndarray,
+    yq: np.ndarray,
+):
     """
     Bilinear interpolation of a 2D grid at an array of points (xq[k], yq[k]), in any order.
     Points outside the knot range are extrapolated linearly from the edge cells.
@@ -136,7 +156,13 @@ def linear_interp2d_eval(x : np.ndarray, y : np.ndarray, z : np.ndarray, xq : np
 
 
 @njit(cache=True)
-def linear_interp2d_eval_grid(x : np.ndarray, y : np.ndarray, z : np.ndarray, xq : np.ndarray, yq : np.ndarray):
+def linear_interp2d_eval_grid(
+    x: np.ndarray,
+    y: np.ndarray,
+    z: np.ndarray,
+    xq: np.ndarray,
+    yq: np.ndarray,
+):
     """
     Bilinear interpolation of a 2D grid on the grid of all (xq[i], yq[j]).
     Points outside the knot range are extrapolated linearly from the edge cells.

@@ -51,28 +51,32 @@ way they do in the notebook::
 import os
 from pathlib import Path
 
-import numpy as np
 from dotenv import load_dotenv
 from joblib import Parallel, delayed
+import numpy as np
 
 import hispecdrp
 from hispecdrp import datamodels
 from hispecdrp.calibrations import HISPECCalibrationStore
+from hispecdrp.driver.logging import quiet_pipeline_logging
 from hispecdrp.pipelines import Stage1Pipeline
 from hispecdrp.primitives import BlazeCorrectionPrimitive
 from hispecdrp.primitives.utils.spectral_utils import doppler_shift_wave
-from hispecdrp.utils.photometry import normalize_2mass_band
-from hispecdrp.utils.spectral_template_utils import get_spectral_template_path, load_btsettl_spectrum
 from hispecdrp.simulations.e2e_gaia import resolve_e2e_mjd_start
 from hispecdrp.simulations.e2e_support import templates_data_dir
 from hispecdrp.simulations.plotting import plot_ideal_spectrum_rv_recovery
 from hispecdrp.simulations.simulate_rate_map import DEFAULT_RATE_MAP_FILENAME, SimulateRateMap
-from hispecdrp.driver.logging import quiet_pipeline_logging
 from hispecdrp.simulations.simulate_spectra import recover_stellar_rv
 from hispecdrp.utils.line_mask_utils import (
     paired_line_mask_path_for_template,
     read_mask_generation_meta,
 )
+from hispecdrp.utils.photometry import normalize_2mass_band
+from hispecdrp.utils.spectral_template_utils import (
+    get_spectral_template_path,
+    load_btsettl_spectrum,
+)
+
 
 # --- Configuration -----------------------------------------------------
 # Same packaged lte040 template and full-band native *.ccfopt.delta.mas line
@@ -82,7 +86,7 @@ from hispecdrp.utils.line_mask_utils import (
 OUT = Path("output")
 SPECTROGRAPH = "BSPEC"
 FIBER = 1
-#BULK_RV_KM_S = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
+# BULK_RV_KM_S = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
 BULK_RV_KM_S = np.arange(-50, 51, 1)
 TEMPLATE = "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5"
 TEMPLATE_MAG_AB = 3.05
@@ -116,7 +120,8 @@ def _configure_environment() -> None:
     # script (or here) if it is not already exported in your environment.
     print(
         "KOA_CALIBRATION_CACHE:",
-        os.environ.get("KOA_CALIBRATION_CACHE") or "(unset -- will fall back to a default, likely-empty cache)",
+        os.environ.get("KOA_CALIBRATION_CACHE")
+        or "(unset -- will fall back to a default, likely-empty cache)",
     )
     os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "0"  # never touch the network
 
@@ -131,7 +136,7 @@ def _resolve_target() -> None:
     print(f"mask: {MASK_PATH}")
     print(
         f"n_lines={meta.get('n_lines')}  n_seed={meta.get('n_seed_lines')}  "
-        f"n_drop={meta.get('n_dropped_lines')}"
+        f"n_drop={meta.get('n_dropped_lines')}",
     )
     print(f"mjd_start={MJD_START}  instrument_era={INSTRUMENT_ERA}")
 
@@ -169,7 +174,10 @@ def build_native_rate_map(bulk_km_s: float, output_dir: str) -> np.ndarray:
         continuous=False,
     )
     if bulk_km_s != 0.0:
-        srm.fibers[FIBER]["wavelength"] = doppler_shift_wave(srm.fibers[FIBER]["wavelength"], bulk_km_s * 1000.0)
+        srm.fibers[FIBER]["wavelength"] = doppler_shift_wave(
+            srm.fibers[FIBER]["wavelength"],
+            bulk_km_s * 1000.0,
+        )
 
     return srm.create_native_rate_map(
         spectrograph=SPECTROGRAPH,
@@ -178,7 +186,11 @@ def build_native_rate_map(bulk_km_s: float, output_dir: str) -> np.ndarray:
     )
 
 
-def rate_map_to_level0(rate_map: np.ndarray, spectrograph: str, mjd_start: float) -> "datamodels.L0Model":
+def rate_map_to_level0(
+    rate_map: np.ndarray,
+    spectrograph: str,
+    mjd_start: float,
+) -> datamodels.L0Model:
     """Wrap a native e-/s rate map directly as a Level-0 product (no Stage 0)."""
     rate = np.asarray(rate_map, dtype=np.float32)
     # Near-noiseless error floor, same convention as make_l2() spec_err.
@@ -227,14 +239,14 @@ def run_one_injection(bulk_km_s: float, mjd_start: float, mask_path: Path) -> di
                     "method": "box",
                     "extraction_aperture": float(EXTRACTION_APERTURE),
                 },
-                'set_wavesol': {
-                    'wavesol': {
-                        'selector_kwargs' : {
-                            'cal_type' : 'zemax_wavesol',
+                "set_wavesol": {
+                    "wavesol": {
+                        "selector_kwargs": {
+                            "cal_type": "zemax_wavesol",
                         },
-                        'selector' : WavelengthSolutionSelector,
-                    }
-                }
+                        "selector": WavelengthSolutionSelector,
+                    },
+                },
             },
         ).apply()
 
@@ -251,7 +263,7 @@ def run_one_injection(bulk_km_s: float, mjd_start: float, mask_path: Path) -> di
     bias_m_s = rec_m_s - inj_m_s
     print(
         f"injected={inj_m_s:12.4f} m/s  recovered={rec_m_s:16.6f} m/s  "
-        f"err={err_m_s:12.6f} m/s  bias={bias_m_s:12.6e} m/s"
+        f"err={err_m_s:12.6f} m/s  bias={bias_m_s:12.6e} m/s",
     )
     return {
         "label": label,
@@ -287,7 +299,7 @@ def main() -> None:
         bias = r["recover_m_s"] - r["inject_m_s"]
         print(
             f"{bulk:10.1f}  {r['inject_m_s']:14.4f}  {r['recover_m_s']:16.6f}  "
-            f"{r['recover_err_m_s']:12.6f}  {bias:12.6e}  {bias * 1e3:10.4f}"
+            f"{r['recover_err_m_s']:12.6f}  {bias:12.6e}  {bias * 1e3:10.4f}",
         )
 
     inj_m_s = np.asarray([r["inject_m_s"] for r in results], dtype=float)

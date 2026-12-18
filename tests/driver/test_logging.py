@@ -1,15 +1,18 @@
 """
 Tests for hispecdrp.driver.logging
 """
+
 import logging
+
 import pytest
+
 from hispecdrp.driver.logging import (
-    LogConfig,
-    RunIdFilter,
-    PackageCaptureFilter,
-    ROOT_LOGGER,
     LOG_CAPTURE_PACKAGES,
+    ROOT_LOGGER,
     RUN_ID,
+    LogConfig,
+    PackageCaptureFilter,
+    RunIdFilter,
     _get_level,
     logging_context,
     setup_default_logging,
@@ -17,6 +20,7 @@ from hispecdrp.driver.logging import (
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture(autouse=True)
 def isolate_loggers():
@@ -36,6 +40,7 @@ def isolate_loggers():
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+
 class TestGetLevel:
     def test_string_upper(self):
         assert _get_level("INFO") == logging.INFO
@@ -52,6 +57,7 @@ class TestGetLevel:
 
 
 # ── Filters ───────────────────────────────────────────────────────────────────
+
 
 class TestRunIdFilter:
     def test_attaches_run_id(self):
@@ -80,6 +86,7 @@ class TestPackageCaptureFilter:
 
 
 # ── LogConfig ─────────────────────────────────────────────────────────────────
+
 
 class TestLogConfig:
     def test_level_from_string(self):
@@ -118,6 +125,7 @@ class TestLogConfig:
 
 # ── logging_context ───────────────────────────────────────────────────────────
 
+
 class TestLoggingContext:
     def test_stdout(self, capsys):
         cfg = {"level": "INFO", "enable_stdout": True, "enable_file": False}
@@ -127,7 +135,12 @@ class TestLoggingContext:
         assert "ctx stdout message" in capsys.readouterr().out
 
     def test_file(self, tmp_path):
-        cfg = {"level": "INFO", "enable_stdout": False, "enable_file": True, "log_dir": str(tmp_path)}
+        cfg = {
+            "level": "INFO",
+            "enable_stdout": False,
+            "enable_file": True,
+            "log_dir": str(tmp_path),
+        }
         log = logging.getLogger(f"{ROOT_LOGGER}.ctx_file_test")
         with logging_context(cfg):
             log.info("ctx file message")
@@ -136,7 +149,12 @@ class TestLoggingContext:
         assert "ctx file message" in log_files[0].read_text()
 
     def test_level_filtering(self, tmp_path):
-        cfg = {"level": "WARNING", "enable_stdout": False, "enable_file": True, "log_dir": str(tmp_path)}
+        cfg = {
+            "level": "WARNING",
+            "enable_stdout": False,
+            "enable_file": True,
+            "log_dir": str(tmp_path),
+        }
         log = logging.getLogger(f"{ROOT_LOGGER}.level_test")
         with logging_context(cfg):
             log.debug("debug msg")
@@ -150,7 +168,12 @@ class TestLoggingContext:
         assert "error msg" in content
 
     def test_captures_koa_middleware(self, tmp_path):
-        cfg = {"level": "INFO", "enable_stdout": False, "enable_file": True, "log_dir": str(tmp_path)}
+        cfg = {
+            "level": "INFO",
+            "enable_stdout": False,
+            "enable_file": True,
+            "log_dir": str(tmp_path),
+        }
         koa_log = logging.getLogger("koa_middleware.ctx_test")
         hispec_log = logging.getLogger(f"{ROOT_LOGGER}.ctx_test")
         with logging_context(cfg):
@@ -161,7 +184,12 @@ class TestLoggingContext:
         assert "koa message" in content
 
     def test_does_not_capture_other_packages(self, tmp_path):
-        cfg = {"level": "INFO", "enable_stdout": False, "enable_file": True, "log_dir": str(tmp_path)}
+        cfg = {
+            "level": "INFO",
+            "enable_stdout": False,
+            "enable_file": True,
+            "log_dir": str(tmp_path),
+        }
         other_log = logging.getLogger("other.package")
         hispec_log = logging.getLogger(f"{ROOT_LOGGER}.ctx_test")
         with logging_context(cfg):
@@ -189,9 +217,8 @@ class TestLoggingContext:
         outer_cfg = {"level": "INFO", "enable_stdout": True, "enable_file": False}
         inner_cfg = {"level": "WARNING", "enable_stdout": True, "enable_file": False}
         log = logging.getLogger(f"{ROOT_LOGGER}.reentrant_test")
-        with logging_context(outer_cfg):
-            with logging_context(inner_cfg):
-                log.info("info inside nested")  # outer=INFO so this should appear
+        with logging_context(outer_cfg), logging_context(inner_cfg):
+            log.info("info inside nested")  # outer=INFO so this should appear
         assert "info inside nested" in capsys.readouterr().out
 
     def test_applied_sentinel_cleared_after_exit(self):
@@ -202,13 +229,13 @@ class TestLoggingContext:
 
     def test_applied_sentinel_cleared_after_exception(self):
         cfg = {"level": "INFO", "enable_stdout": False, "enable_file": False}
-        with pytest.raises(RuntimeError):
-            with logging_context(cfg):
-                raise RuntimeError("boom")
+        with pytest.raises(RuntimeError), logging_context(cfg):
+            raise RuntimeError("boom")
         assert LogConfig.applied is None
 
 
 # ── setup_default_logging ─────────────────────────────────────────────────────
+
 
 class TestSetupDefaultLogging:
     def test_installs_handler_on_hispecdrp(self):

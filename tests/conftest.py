@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+
 # Stray pipeline products that some tests write into the process cwd (often the repo root).
 _REPO_ROOT_STRAY_GLOBS = (
     "HB.*.fits",

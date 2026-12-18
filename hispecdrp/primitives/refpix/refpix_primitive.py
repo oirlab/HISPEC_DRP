@@ -1,14 +1,16 @@
-from ..base_primitive import BasePrimitive
-from ...calibrations import NonlinearCorrectionSelector
-from ... import datamodels
-import numpy as np
 import logging
+
+import numpy as np
 
 import hispecdrp.primitives.refpix.reference_SCALES_DRP as scales_drp
 
+from ... import datamodels
+from ..base_primitive import BasePrimitive
+
+
 logger = logging.getLogger(__name__)
 
-__all__ = ['RefPixelCorrectionPrimitive']
+__all__ = ["RefPixelCorrectionPrimitive"]
 
 
 class RefPixelCorrectionPrimitive(BasePrimitive):
@@ -69,13 +71,13 @@ class RefPixelCorrectionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'run' : False,
-        'suffix' : 'refpix',
-        'method' : 'scales_drp',
-        'n_channels' : None,
-        'n_ref_left' : None,
-        'n_ref_right' : None,
-        'vertical' : None,
+        "run": False,
+        "suffix": "refpix",
+        "method": "scales_drp",
+        "n_channels": None,
+        "n_ref_left": None,
+        "n_ref_right": None,
+        "vertical": None,
     }
 
     def _perform(self):
@@ -83,7 +85,7 @@ class RefPixelCorrectionPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         if self.n_channels is None:
-            _n_channels =  input_model.meta.n_channels
+            _n_channels = input_model.meta.n_channels
         else:
             _n_channels = self.n_channels
         if self.vertical is None:
@@ -107,20 +109,29 @@ class RefPixelCorrectionPrimitive(BasePrimitive):
             result.data = result.data.astype(np.float32)
 
         if not _vertical:
-            _data = np.transpose(result.data, (0,2,1))
+            _data = np.transpose(result.data, (0, 2, 1))
         else:
             _data = result.data
 
-        if self.method.lower() == 'scales_drp':
-            scales_drp.ref_filter(_data, nchans=_n_channels, in_place=True, avg_type='frame', perint=False,
-                   edge_wrap=False, left_ref=True, right_ref=True, nleft=_n_ref_left, nright=_n_ref_right)
+        if self.method.lower() == "scales_drp":
+            scales_drp.ref_filter(
+                _data,
+                nchans=_n_channels,
+                in_place=True,
+                avg_type="frame",
+                perint=False,
+                edge_wrap=False,
+                left_ref=True,
+                right_ref=True,
+                nleft=_n_ref_left,
+                nright=_n_ref_right,
+            )
         else:
             raise ValueError(f"Unknown reference pixel correction method: {self.method.lower()}")
 
         if not _vertical:
-            result.data = np.transpose(_data, (0,2,1))
+            result.data = np.transpose(_data, (0, 2, 1))
         else:
             result.data = _data
-
 
         return dict(output=result)

@@ -1,27 +1,26 @@
+from contextlib import contextmanager
+import ctypes
 import logging
 import multiprocessing as mp
-import ctypes
-from contextlib import contextmanager
+from multiprocessing.sharedctypes import RawArray
 
 import numpy as np
+from progressbar import progressbar
 from stcal.ramp_fitting import ramp_fit
 from stcal.ramp_fitting.ramp_fit_class import RampData
-from multiprocessing.sharedctypes import RawArray
-from tqdm import tqdm
-
-from ...utils.parallelization_utils import _arraytonumpy, numba_thread_scope
-from ...datamodels.dqflags import DQ_FLAGS
-from .utils import get_mid_delta_times, SECONDS_PER_DAY
-from ..jump_detection.jump_detection_jwst import _jump_detection_jwst_row
 
 import hispecdrp.primitives.ramp_fitting.fitramp_Brandt as fitramp_Brandt
 import hispecdrp.primitives.ramp_fitting.fitramp_cython_Brandt as fitramp_cython
 
-from progressbar import progressbar
+from ...datamodels.dqflags import DQ_FLAGS
+from ...utils.parallelization_utils import _arraytonumpy, numba_thread_scope
+from ..jump_detection.jump_detection_jwst import _jump_detection_jwst_row
+from .utils import SECONDS_PER_DAY, get_mid_delta_times
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['fit_ramps_jwst']
+__all__ = ["fit_ramps_jwst"]
 
 
 @contextmanager
@@ -71,7 +70,7 @@ def _stcal_likely_fit_allow_negative_rates():
 SATURATED_FLAG = DQ_FLAGS["SATURATED"]
 DO_NOT_USE_FLAG = DQ_FLAGS["DO_NOT_USE"]
 JUMP_DET_FLAG = DQ_FLAGS["JUMP_DET"]
-SATURATED_FLAG_uint8 =  np.uint8(DQ_FLAGS["SATURATED"])
+SATURATED_FLAG_uint8 = np.uint8(DQ_FLAGS["SATURATED"])
 DO_NOT_USE_FLAG_uint8 = np.uint8(DQ_FLAGS["DO_NOT_USE"])
 JUMP_DET_FLAG_uint8 = np.uint8(DQ_FLAGS["JUMP_DET"])
 
@@ -110,23 +109,32 @@ def _fit_ramps_cython_row(indata: tuple) -> tuple:
         Output error in slope image (1, nx).
     """
 
-    i, readtimes, data_3d, readnoise_2d, gain_2d, groupdq, pixeldq_2d, dark_current_2d, algorithm = indata
+    (
+        i,
+        readtimes,
+        data_3d,
+        readnoise_2d,
+        gain_2d,
+        groupdq,
+        pixeldq_2d,
+        dark_current_2d,
+        algorithm,
+    ) = indata
 
     # We are implicitly fitting by row, so columns is only other axis and nrows=1
     nints, n_reads, ny, nx = data_3d.shape
 
-    _ramps = data_3d[0, :, 0,:]
-    _dq_raw = groupdq[0, :, 0,:]
+    _ramps = data_3d[0, :, 0, :]
+    _dq_raw = groupdq[0, :, 0, :]
 
-    y0 = 0
     diff_times = np.diff(readtimes)[:, None]
     diffs = np.diff(_ramps, axis=0).astype(np.float64) / diff_times
     n0, n1 = diffs.shape
 
-    n_reads,n_ramps = _dq_raw.shape
+    n_reads, n_ramps = _dq_raw.shape
     mask = ((_dq_raw & DO_NOT_USE_FLAG_uint8) | (_dq_raw & SATURATED_FLAG_uint8)).astype(np.bool)
     mask2 = (_dq_raw & JUMP_DET_FLAG_uint8).astype(np.bool)
-    diffs2use = ~(mask[1:n_reads] | mask[0:n_reads - 1] | mask2[1:n_reads])
+    diffs2use = ~(mask[1:n_reads] | mask[0 : n_reads - 1] | mask2[1:n_reads])
     diffs2use = diffs2use.astype(np.uint8)
 
     # todo: try to put covar in shared memory?
@@ -141,10 +149,18 @@ def _fit_ramps_cython_row(indata: tuple) -> tuple:
     cguess_phnoise = np.maximum(cguess, 0.0)
 
     cython_out = fitramp_cython.fit_ramps_row(
-        diffs, diffs2use,
-        covar.alpha_phnoise, covar.beta_phnoise,
-        covar.alpha_readnoise, covar.beta_readnoise,
-        readnoise_2d[0,:].astype(np.float64),gain_2d[0,:].astype(np.float64), cguess_phnoise, n1, n0)
+        diffs,
+        diffs2use,
+        covar.alpha_phnoise,
+        covar.beta_phnoise,
+        covar.alpha_readnoise,
+        covar.beta_readnoise,
+        readnoise_2d[0, :].astype(np.float64),
+        gain_2d[0, :].astype(np.float64),
+        cguess_phnoise,
+        n1,
+        n0,
+    )
 
     if len(cython_out) >= 9:
         (
@@ -182,7 +198,7 @@ def _fit_ramps_cython_row(indata: tuple) -> tuple:
     return (i, countrate_np, dq, var_poisson, var_rnoise, err)
 
 
-def _fit_ramps_jwst_row(indata : tuple) -> tuple:
+def _fit_ramps_jwst_row(indata: tuple) -> tuple:
     """
     Passes data for each row of a ramp to stcal.ramp_fitting.likely_fit algorithms.
 
@@ -199,7 +215,7 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
             DQ image (np.ndarray)
             dark current (np.ndarray)
             algorithm (str)
-     
+
     Returns
     -------
     i : int
@@ -216,27 +232,31 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
         Output error in slope image (1, nx).
     """
 
-    i, times, data_3d, readnoise_2d, gain_2d, groupdq, pixeldq_2d, dark_current_2d, algorithm = indata
+    i, times, data_3d, readnoise_2d, gain_2d, groupdq, pixeldq_2d, dark_current_2d, algorithm = (
+        indata
+    )
 
     # We are implicitly fitting by row, so columns is only other axis and nrows=1
     nints, nframes, ny, nx = data_3d.shape
 
     # Set static parameters for stcal.ramp_fitting algorithms
-    save_opt = False # Save optional output
+    save_opt = False  # Save optional output
     weighting = "optimal"
-    suppress_one_group = False # Suppress saturated ramps with good 0th group
+    suppress_one_group = False  # Suppress saturated ramps with good 0th group
 
     # Initialize ramp data model
     ramp_data = RampData()
 
     # Explicitly set flags required by JWST pipeline
-    ramp_data.flags_do_not_use = DQ_FLAGS['DO_NOT_USE']
-    ramp_data.flags_jump_det = DQ_FLAGS['JUMP_DET']
-    ramp_data.flags_saturated = DQ_FLAGS['SATURATED']
-    ramp_data.flags_no_gain_val = DQ_FLAGS['UNRELIABLE_FLAT'] # Check if this is best/optimal flag
-    ramp_data.flags_unreliable_slope = DQ_FLAGS['UNRELIABLE_SLOPE']
-    ramp_data.flags_chargeloss = DQ_FLAGS['OUTLIER'] # Check if this is best/optimal flag - only required by FIXSEN_C
-    ramp_data.flags_persistence = DQ_FLAGS['PERSISTENCE'] # Required by FIXSEN_C
+    ramp_data.flags_do_not_use = DQ_FLAGS["DO_NOT_USE"]
+    ramp_data.flags_jump_det = DQ_FLAGS["JUMP_DET"]
+    ramp_data.flags_saturated = DQ_FLAGS["SATURATED"]
+    ramp_data.flags_no_gain_val = DQ_FLAGS["UNRELIABLE_FLAT"]  # Check if this is best/optimal flag
+    ramp_data.flags_unreliable_slope = DQ_FLAGS["UNRELIABLE_SLOPE"]
+    ramp_data.flags_chargeloss = DQ_FLAGS[
+        "OUTLIER"
+    ]  # Check if this is best/optimal flag - only required by FIXSEN_C
+    ramp_data.flags_persistence = DQ_FLAGS["PERSISTENCE"]  # Required by FIXSEN_C
 
     # Explicitly set data arrays
     ramp_data.data = data_3d
@@ -245,14 +265,14 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
     ramp_data.average_dark_current = dark_current_2d
 
     # Get average exposure time
-    diffs = [times[i+1] - times[i] for i in range(len(times)-1)]
+    diffs = [times[i + 1] - times[i] for i in range(len(times) - 1)]
     group_time = np.average(diffs)
 
     # Set other required parameters
     ramp_data.algorithm = algorithm
     ramp_data.start_row = 0
     ramp_data.num_rows = ny
-    ramp_data.nframes = 1 # this corresponds to nints instead of nframes as above
+    ramp_data.nframes = 1  # this corresponds to nints instead of nframes as above
 
     # Required by FIXSEN_C for frame time
     ramp_data.frame_time = 0.0
@@ -265,14 +285,16 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
     # Times information is set as read_pattern parameter of RampData
     ramp_data.read_pattern = list(times)
 
-    #todo: we are disabling the jump detection for now, because we cannot get the group DQ flags to return from the function.
+    # todo: we are disabling the jump detection for now, because we cannot get the group DQ flags to return from the function.
     # and we might need it to estimate the mid_time correctly.
     ramp_data.rejection_threshold = np.inf
 
     # Run ramp fitting
-    if algorithm == 'LIKELY':
+    if algorithm == "LIKELY":
         if nframes < ramp_fit.likely_fit.LIKELY_MIN_NGROUPS:
-            raise Exception(f'Input ramps have {nframes} frames which is less than LIKELY algorithm requirement of {ramp_fit.likely_fit.LIKELY_MIN_NGROUPS} frames')
+            raise Exception(
+                f"Input ramps have {nframes} frames which is less than LIKELY algorithm requirement of {ramp_fit.likely_fit.LIKELY_MIN_NGROUPS} frames",
+            )
         # stcal.likely_fit divides readnoise by √2 because JWST READNOISE
         # reference files store CDS (pairwise-difference) noise
         # (σ_CDS = √2 σ_single). HISPEC RN calibrations and create_ramp use
@@ -282,23 +304,31 @@ def _fit_ramps_jwst_row(indata : tuple) -> tuple:
         # Call directly to likely ramp fit code (allow signed / low-SNR rates)
         with _stcal_likely_fit_allow_negative_rates():
             image_info, integ_info, opt_info = ramp_fit.likely_fit.likely_ramp_fit(
-                ramp_data, readnoise_for_stcal, gain_2d
+                ramp_data,
+                readnoise_for_stcal,
+                gain_2d,
             )
-    elif algorithm == 'FIXSEN_C':
+    elif algorithm == "FIXSEN_C":
         # Call to C extension for FIXSEN slope fitting
         image_info, _, _ = ramp_fit.ols_fit.ols_slope_fitter(
-            ramp_data, gain_2d, readnoise_2d, weighting, save_opt)
+            ramp_data,
+            gain_2d,
+            readnoise_2d,
+            weighting,
+            save_opt,
+        )
 
     # Parse output image info that we need to pass to output data model
-    outdata = image_info['slope']
-    dq = image_info['dq']
-    var_poisson = image_info['var_poisson']
-    var_rnoise = image_info['var_rnoise']
-    err = image_info['err']
+    outdata = image_info["slope"]
+    dq = image_info["dq"]
+    var_poisson = image_info["var_poisson"]
+    var_rnoise = image_info["var_rnoise"]
+    err = image_info["err"]
 
     return (i, outdata, dq, var_poisson, var_rnoise, err)
 
-def _fit_ramps_worker(args : tuple) -> tuple:
+
+def _fit_ramps_worker(args: tuple) -> tuple:
     """
     Worker function for multiprocessing. Runs _fit_ramps_jwst_row on a block of rows using shared arrays.
 
@@ -306,7 +336,7 @@ def _fit_ramps_worker(args : tuple) -> tuple:
     ----------
     args : tuple
         (block_start, block_end, times, algorithm, types_tuple)
-    
+
     Returns
     -------
     block_start : int
@@ -325,12 +355,32 @@ def _fit_ramps_worker(args : tuple) -> tuple:
     gain_np = _arraytonumpy(shared_gain, shared_gain_shape, dtype=mp_float_type)
     dark_np = _arraytonumpy(shared_dark, shared_dark_shape, dtype=mp_float_type)
     rdnoise_np = _arraytonumpy(shared_read_noise, shared_read_noise_shape, dtype=mp_float_type)
-    start_times_np = _arraytonumpy(shared_start_times, shared_start_times_shape, dtype=ctypes.c_double)
+    start_times_np = _arraytonumpy(
+        shared_start_times,
+        shared_start_times_shape,
+        dtype=ctypes.c_double,
+    )
 
-    slope_image_np = _arraytonumpy(shared_slope_image, shared_slope_image_shape, dtype=mp_float_type)
-    slope_errors_np = _arraytonumpy(shared_slope_errors, shared_slope_errors_shape, dtype=mp_float_type)
-    var_poisson_image_np = _arraytonumpy(shared_var_poisson_image, shared_var_poisson_image_shape, dtype=mp_float_type)
-    var_rnoise_image_np = _arraytonumpy(shared_var_rnoise_image, shared_var_rnoise_image_shape, dtype=mp_float_type)
+    slope_image_np = _arraytonumpy(
+        shared_slope_image,
+        shared_slope_image_shape,
+        dtype=mp_float_type,
+    )
+    slope_errors_np = _arraytonumpy(
+        shared_slope_errors,
+        shared_slope_errors_shape,
+        dtype=mp_float_type,
+    )
+    var_poisson_image_np = _arraytonumpy(
+        shared_var_poisson_image,
+        shared_var_poisson_image_shape,
+        dtype=mp_float_type,
+    )
+    var_rnoise_image_np = _arraytonumpy(
+        shared_var_rnoise_image,
+        shared_var_rnoise_image_shape,
+        dtype=mp_float_type,
+    )
     mid_times_np = _arraytonumpy(shared_mid_times, shared_mid_times_shape, dtype=ctypes.c_double)
 
     results = []
@@ -338,15 +388,15 @@ def _fit_ramps_worker(args : tuple) -> tuple:
         args_row = (
             row,
             times,
-            ramps_np[np.newaxis,:, [row], :],
+            ramps_np[np.newaxis, :, [row], :],
             rdnoise_np[[row], :],
             gain_np[[row], :],
-            dq_raw_np[np.newaxis,:, [row], :],
+            dq_raw_np[np.newaxis, :, [row], :],
             dq_image_np[[row], :],
             dark_np[[row], :],
-            algorithm
+            algorithm,
         )
-        if algorithm == 'CYTHON_LIKELY':
+        if algorithm == "CYTHON_LIKELY":
             results.append(_fit_ramps_cython_row(args_row))
         else:
             results.append(_fit_ramps_jwst_row(args_row))
@@ -360,12 +410,15 @@ def _fit_ramps_worker(args : tuple) -> tuple:
         var_poisson_image_np[row, :] = var_poisson
         var_rnoise_image_np[row, :] = var_rnoise
 
-    mid_times_np[block_start:block_end, :] = start_times_np[block_start:block_end, :] +\
-                                             get_mid_delta_times(times, dq_raw_np[:, block_start:block_end, :]) / SECONDS_PER_DAY
+    mid_times_np[block_start:block_end, :] = (
+        start_times_np[block_start:block_end, :]
+        + get_mid_delta_times(times, dq_raw_np[:, block_start:block_end, :]) / SECONDS_PER_DAY
+    )
 
     return (block_start, block_end)
 
-def _jump_detection_worker(args : tuple) -> tuple:
+
+def _jump_detection_worker(args: tuple) -> tuple:
     """
     Worker function for multiprocessing. Runs _jump_detection_worker on a block of rows using shared arrays.
 
@@ -398,7 +451,7 @@ def _jump_detection_worker(args : tuple) -> tuple:
             rdnoise_np[[row], :],
             gain_np[[row], :],
             dq_raw_np[np.newaxis, :, [row], :],
-            dq_image_np[[row], :]
+            dq_image_np[[row], :],
         )
 
         results.append(_jump_detection_jwst_row(args_row))
@@ -410,19 +463,20 @@ def _jump_detection_worker(args : tuple) -> tuple:
 
     return (block_start, block_end)
 
+
 def fit_ramps_jwst(
-    times : np.ndarray,
-    ramps : np.ndarray,
-    dq_raw : np.ndarray = None,
-    dq : np.ndarray = None,
-    rdnoise : np.ndarray = None,
-    gain : np.ndarray = None,
-    dark_current : np.ndarray | None = None,
-    start_times : np.ndarray | None = None,
-    jump_detection : bool = False,
-    jump_rejection_threshold : float = 4.0,
-    max_cores : int = 1,
-    algorithm : str = 'JWST_LIKELY',
+    times: np.ndarray,
+    ramps: np.ndarray,
+    dq_raw: np.ndarray = None,
+    dq: np.ndarray = None,
+    rdnoise: np.ndarray = None,
+    gain: np.ndarray = None,
+    dark_current: np.ndarray | None = None,
+    start_times: np.ndarray | None = None,
+    jump_detection: bool = False,
+    jump_rejection_threshold: float = 4.0,
+    max_cores: int = 1,
+    algorithm: str = "JWST_LIKELY",
 ) -> dict:
     """
     Fit ramps using JWST ramp fitting algorithms from stcal.ramp_fitting.
@@ -453,7 +507,7 @@ def fit_ramps_jwst(
         Number of cores for parallelization. Default is 1 (no parallelization).
     algorithm : str, optional
         Ramp fitting algorithm to use.  Options are 'JWST_LIKELY' or 'JWST_FOXSEN'. Default is 'JWST_LIKELY'.
-    
+
     Returns
     -------
     output : dict[str, np.ndarray]
@@ -462,14 +516,14 @@ def fit_ramps_jwst(
 
     n_reads, ny, nx = ramps.shape
 
-    if algorithm.lower() in ('jwst_likely', 'jwst_like', 'jwst_likelihood'):
-        algorithm = 'LIKELY'
-    elif algorithm.lower() in ('jwst_fixsen', 'jwst_fixsen_c'):
-        algorithm = 'FIXSEN_C'
-    elif algorithm.lower() in ('cython_likely', 'cython_like', 'cython_likelihood'):
-        algorithm = 'CYTHON_LIKELY'
+    if algorithm.lower() in ("jwst_likely", "jwst_like", "jwst_likelihood"):
+        algorithm = "LIKELY"
+    elif algorithm.lower() in ("jwst_fixsen", "jwst_fixsen_c"):
+        algorithm = "FIXSEN_C"
+    elif algorithm.lower() in ("cython_likely", "cython_like", "cython_likelihood"):
+        algorithm = "CYTHON_LIKELY"
     else:
-        raise ValueError(f'Unrecognized JWST ramp fitting algorithm {algorithm}')
+        raise ValueError(f"Unrecognized JWST ramp fitting algorithm {algorithm}")
 
     if ramps.dtype is np.uint16:
         mp_data_type = ctypes.c_ushort
@@ -492,12 +546,20 @@ def fit_ramps_jwst(
 
     var_poisson_image_mp = RawArray(mp_float_type, nx * ny)
     var_poisson_image_shape = (ny, nx)
-    var_poisson_image_np = _arraytonumpy(var_poisson_image_mp, var_poisson_image_shape, dtype=mp_float_type)
+    var_poisson_image_np = _arraytonumpy(
+        var_poisson_image_mp,
+        var_poisson_image_shape,
+        dtype=mp_float_type,
+    )
     var_poisson_image_np[:] = np.zeros((ny, nx), dtype=np.float32)
 
     var_rnoise_image_mp = RawArray(mp_float_type, nx * ny)
     var_rnoise_image_shape = (ny, nx)
-    var_rnoise_image_np = _arraytonumpy(var_rnoise_image_mp, var_rnoise_image_shape, dtype=mp_float_type)
+    var_rnoise_image_np = _arraytonumpy(
+        var_rnoise_image_mp,
+        var_rnoise_image_shape,
+        dtype=mp_float_type,
+    )
     var_rnoise_image_np[:] = np.zeros((ny, nx), dtype=np.float32)
 
     dq_image_mp = RawArray(mp_dq_type, nx * ny)
@@ -548,9 +610,7 @@ def fit_ramps_jwst(
     else:
         rdnoise_np[:] = rdnoise
 
-
     if max_cores > 1:
-
         ramps_mp = RawArray(mp_data_type, nx * ny * n_reads)
         ramps_shape = (n_reads, ny, nx)
         ramps_np = _arraytonumpy(ramps_mp, ramps_shape, dtype=mp_data_type)
@@ -566,23 +626,34 @@ def fit_ramps_jwst(
             dq_raw_np[:] = dq_raw  # copy original array into shared array
             dq_raw = dq_raw_np  # free the original array from memory to avoid duplicates
 
-
         # Prepare blocks
-        block_size = max(1, ny // (4*max_cores)) if max_cores > 1 else ny
+        block_size = max(1, ny // (4 * max_cores)) if max_cores > 1 else ny
 
         _init_args = (
-            ramps_mp, ramps_shape,
-            dq_raw_mp, dq_raw_shape,
-            gain_mp, gain_shape,
-            dark_mp, dark_shape,
-            rdnoise_mp, rdnoise_shape,
-            slope_image_mp, slope_image_shape,
-            slope_errors_mp, slope_errors_shape,
-            var_poisson_image_mp, var_poisson_image_shape,
-            var_rnoise_image_mp, var_rnoise_image_shape,
-            dq_image_mp, dq_image_shape,
-            start_times_mp, start_times_shape,
-            mid_times_mp, mid_times_shape
+            ramps_mp,
+            ramps_shape,
+            dq_raw_mp,
+            dq_raw_shape,
+            gain_mp,
+            gain_shape,
+            dark_mp,
+            dark_shape,
+            rdnoise_mp,
+            rdnoise_shape,
+            slope_image_mp,
+            slope_image_shape,
+            slope_errors_mp,
+            slope_errors_shape,
+            var_poisson_image_mp,
+            var_poisson_image_shape,
+            var_rnoise_image_mp,
+            var_rnoise_image_shape,
+            dq_image_mp,
+            dq_image_shape,
+            start_times_mp,
+            start_times_shape,
+            mid_times_mp,
+            mid_times_shape,
         )
 
         ctx = mp.get_context("spawn")  # avoids unsafe fork after OpenMP init
@@ -590,7 +661,7 @@ def fit_ramps_jwst(
             processes=max_cores,
             initializer=_tpool_init_jwst_ramp,
             initargs=_init_args,
-            maxtasksperchild=50
+            maxtasksperchild=50,
         )
 
         if jump_detection:
@@ -641,10 +712,10 @@ def fit_ramps_jwst(
                     rdnoise_np[[row], :],
                     gain_np[[row], :],
                     dq_raw[np.newaxis, :, [row], :],
-                    dq_image_np[[row], :]
+                    dq_image_np[[row], :],
                 )
 
-                _row, _dq  = _jump_detection_jwst_row(args_row)
+                _row, _dq = _jump_detection_jwst_row(args_row)
                 dq_raw[:, [_row], :] = _dq
 
             args = (
@@ -658,10 +729,10 @@ def fit_ramps_jwst(
                 dq_raw[np.newaxis, :, [row], :],
                 dq_image_np[[row], :],
                 dark_np[[row], :],
-                algorithm
+                algorithm,
             )
 
-            if algorithm == 'CYTHON_LIKELY':
+            if algorithm == "CYTHON_LIKELY":
                 results.append(_fit_ramps_cython_row(args))
             else:
                 results.append(_fit_ramps_jwst_row(args))
@@ -679,45 +750,71 @@ def fit_ramps_jwst(
             mid_times_np = start_times + get_mid_delta_times(times, dq_raw) / SECONDS_PER_DAY
 
     output = {}
-    output['rate'] = slope_image_np
-    output['rate_err'] = slope_errors_np
-    output['rate_var_rnoise'] = var_rnoise_image_np
-    output['rate_var_poisson'] = var_poisson_image_np
-    output['mid_time'] = mid_times_np
-    output['dq'] = dq_image_np
+    output["rate"] = slope_image_np
+    output["rate_err"] = slope_errors_np
+    output["rate_var_rnoise"] = var_rnoise_image_np
+    output["rate_var_poisson"] = var_poisson_image_np
+    output["mid_time"] = mid_times_np
+    output["dq"] = dq_image_np
 
     return output
 
+
 def _tpool_init_jwst_ramp(
-    data : np.ndarray, data_shape : tuple,
-    dq_raw : np.ndarray, dq_raw_shape : tuple,
-    gain : np.ndarray, gain_shape : tuple,
-    dark : np.ndarray, dark_shape : tuple,
-    read_noise : np.ndarray, read_noise_shape : tuple,
-    slope_image : np.ndarray, slope_image_shape : tuple,
-    slope_errors : np.ndarray, slope_errors_shape : tuple,
-    var_poisson_image : np.ndarray, var_poisson_image_shape : tuple,
-    var_rnoise_image : np.ndarray, var_rnoise_image_shape : tuple,
-    dq_image : np.ndarray, dq_image_shape : tuple,
-    start_times : np.ndarray, start_times_shape : tuple,
-    mid_times : np.ndarray, mid_times_shape : tuple
+    data: np.ndarray,
+    data_shape: tuple,
+    dq_raw: np.ndarray,
+    dq_raw_shape: tuple,
+    gain: np.ndarray,
+    gain_shape: tuple,
+    dark: np.ndarray,
+    dark_shape: tuple,
+    read_noise: np.ndarray,
+    read_noise_shape: tuple,
+    slope_image: np.ndarray,
+    slope_image_shape: tuple,
+    slope_errors: np.ndarray,
+    slope_errors_shape: tuple,
+    var_poisson_image: np.ndarray,
+    var_poisson_image_shape: tuple,
+    var_rnoise_image: np.ndarray,
+    var_rnoise_image_shape: tuple,
+    dq_image: np.ndarray,
+    dq_image_shape: tuple,
+    start_times: np.ndarray,
+    start_times_shape: tuple,
+    mid_times: np.ndarray,
+    mid_times_shape: tuple,
 ):
     """
     Initialize shared global variables for the multiprocessing pool.
     """
 
-    global shared_data, shared_data_shape, \
-        shared_dq_raw, shared_dq_raw_shape, \
-        shared_gain, shared_gain_shape, \
-        shared_dark, shared_dark_shape, \
-        shared_read_noise, shared_read_noise_shape, \
-        shared_slope_image, shared_slope_image_shape, \
-        shared_slope_errors, shared_slope_errors_shape, \
-        shared_var_poisson_image, shared_var_poisson_image_shape, \
-        shared_var_rnoise_image, shared_var_rnoise_image_shape, \
-        shared_dq_image, shared_dq_image_shape, \
-        shared_start_times, shared_start_times_shape, \
-        shared_mid_times, shared_mid_times_shape
+    global \
+        shared_data, \
+        shared_data_shape, \
+        shared_dq_raw, \
+        shared_dq_raw_shape, \
+        shared_gain, \
+        shared_gain_shape, \
+        shared_dark, \
+        shared_dark_shape, \
+        shared_read_noise, \
+        shared_read_noise_shape, \
+        shared_slope_image, \
+        shared_slope_image_shape, \
+        shared_slope_errors, \
+        shared_slope_errors_shape, \
+        shared_var_poisson_image, \
+        shared_var_poisson_image_shape, \
+        shared_var_rnoise_image, \
+        shared_var_rnoise_image_shape, \
+        shared_dq_image, \
+        shared_dq_image_shape, \
+        shared_start_times, \
+        shared_start_times_shape, \
+        shared_mid_times, \
+        shared_mid_times_shape
 
     shared_data = data
     shared_data_shape = data_shape

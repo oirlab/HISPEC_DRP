@@ -36,5 +36,5 @@ def test_gain_primitive():
 
     # Error: the rate error scaled by the gain and the gain error scaled by the rate, added in quadrature.
     gain_err = np.sqrt(cov[0, 0])
-    expected_err = np.sqrt((gain_map * rate_err_dn_s)**2 + (rate_dn_s * gain_err)**2)
+    expected_err = np.sqrt((gain_map * rate_err_dn_s) ** 2 + (rate_dn_s * gain_err) ** 2)
     np.testing.assert_allclose(out.rate_err, expected_err, rtol=1e-6)

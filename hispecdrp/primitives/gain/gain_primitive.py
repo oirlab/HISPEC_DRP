@@ -1,15 +1,17 @@
+import logging
 
-from ..base_primitive import BasePrimitive
+from numba import njit, prange
+import numpy as np
+
 from ... import datamodels
 from ...calibrations import GainSelector
 from ...utils.parallelization_utils import numba_thread_scope
-import numpy as np
-from numba import njit, prange
-import logging
+from ..base_primitive import BasePrimitive
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['GainCorrectionPrimitive', 'gain_correction']
+__all__ = ["GainCorrectionPrimitive", "gain_correction"]
 
 
 class GainCorrectionPrimitive(BasePrimitive):
@@ -41,14 +43,14 @@ class GainCorrectionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'gaincorr',
+        "suffix": "gaincorr",
     }
 
     CALIBRATIONS = {
-        'gain': {
-            'selector': GainSelector,
-            'selector_kwargs': {}
-        }
+        "gain": {
+            "selector": GainSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
@@ -57,21 +59,23 @@ class GainCorrectionPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         # Get the gain model
-        gain, _ = self.get_calibration(input_model, 'gain')
+        gain, _ = self.get_calibration(input_model, "gain")
         gain_model = datamodels.open(gain)
 
         # Output
         result = self.get_output_model(input_model)
 
-        if not hasattr(input_model, 'RATE'):
+        if not hasattr(input_model, "RATE"):
             raise Exception("RATE extension not found in input model for detector gain correction.")
-        if not hasattr(input_model, 'RATE_ERR'):
-            raise Exception("RATE_ERR extension not found in input model for detector gain correction.")
-        if not hasattr(input_model, 'DQ'):
+        if not hasattr(input_model, "RATE_ERR"):
+            raise Exception(
+                "RATE_ERR extension not found in input model for detector gain correction.",
+            )
+        if not hasattr(input_model, "DQ"):
             raise Exception("DQ extension not found in input model for detector gain correction.")
-        if not hasattr(gain_model, 'GAIN'):
+        if not hasattr(gain_model, "GAIN"):
             raise Exception("GAIN extension not found in gain model for dark subtraction.")
-        if not hasattr(gain_model, 'DQ'):
+        if not hasattr(gain_model, "DQ"):
             raise Exception("DQ extension not found in gain model for dark subtraction.")
 
         # Log
@@ -80,9 +84,13 @@ class GainCorrectionPrimitive(BasePrimitive):
         # Perform detector flat correction
         max_cores = self.max_cores or 1
         gain_correction(
-            result.rate, result.rate_err, result.dq,
-            gain_model.gain, np.sqrt(gain_model.cov[0,0]), gain_model.dq,
-            max_cores=max_cores
+            result.rate,
+            result.rate_err,
+            result.dq,
+            gain_model.gain,
+            np.sqrt(gain_model.cov[0, 0]),
+            gain_model.dq,
+            max_cores=max_cores,
         )
 
         # Output
@@ -90,9 +98,13 @@ class GainCorrectionPrimitive(BasePrimitive):
 
 
 def gain_correction(
-    input_rate : np.ndarray, input_err : np.ndarray, input_dq : np.ndarray,
-    gain : np.ndarray, gain_err : np.ndarray, gain_dq : np.ndarray,
-    max_cores : int = 1
+    input_rate: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    gain: np.ndarray,
+    gain_err: np.ndarray,
+    gain_dq: np.ndarray,
+    max_cores: int = 1,
 ):
     """
     Apply detector gain correction to 2D rate image.
@@ -125,15 +137,24 @@ def gain_correction(
     """
     with numba_thread_scope(max_cores):
         _gain_correction_numba(
-            input_rate, input_err, input_dq,
-            gain, gain_err, gain_dq
+            input_rate,
+            input_err,
+            input_dq,
+            gain,
+            gain_err,
+            gain_dq,
         )
     return input_rate, input_err, input_dq
 
+
 @njit(nogil=True, parallel=True, cache=True)
 def _gain_correction_numba(
-    input_rate : np.ndarray, input_err : np.ndarray, input_dq : np.ndarray,
-    gain : np.ndarray, gain_err : np.ndarray, gain_dq : np.ndarray
+    input_rate: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    gain: np.ndarray,
+    gain_err: np.ndarray,
+    gain_dq: np.ndarray,
 ):
     ny, nx = input_rate.shape
     for j in prange(ny):

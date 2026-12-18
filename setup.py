@@ -1,6 +1,7 @@
-from setuptools import setup, Extension
 from Cython.Build import cythonize
 import numpy as np
+from setuptools import Extension, setup
+
 
 _ramp = "hispecdrp/primitives/ramp_fitting"
 
@@ -16,5 +17,5 @@ setup(
     ext_modules=cythonize(
         extensions,
         language_level=3,
-    )
+    ),
 )

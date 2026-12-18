@@ -4,6 +4,7 @@ import os
 import shutil
 from typing import Any
 
+
 __all__ = [
     "MIN_CALIBRATION_BYTES",
     "ensure_calibration_on_disk",
@@ -54,6 +55,6 @@ def ensure_calibration_on_disk(
     if int(size) < int(min_bytes):
         raise RuntimeError(
             f"{name} is too small ({size} bytes < {min_bytes}); "
-            "likely an empty/truncated download stub"
+            "likely an empty/truncated download stub",
         )
     return resolved

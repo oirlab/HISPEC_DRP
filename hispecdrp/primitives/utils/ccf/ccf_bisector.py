@@ -1,7 +1,8 @@
 """Computes the line bisector of a CCF and its bisector inverse slope (BIS)."""
 
-import numpy as np
 from numba import njit
+import numpy as np
+
 
 __all__ = [
     "calc_bisector_inverse_slope",
@@ -77,7 +78,7 @@ def _calc_bis(
     shallow_hi: float = 0.40,
     core_lo: float = 0.55,
     core_hi: float = 0.90,
-    pix_size: float | None = None
+    pix_size: float | None = None,
 ):
     """Bisector Inverse Slope (BIS) of a CCF, after Queloz et al. (2001).
 
@@ -163,7 +164,16 @@ def _calc_bis(
     """
     n = vel_grid.shape[0]
     if n < 4:
-        return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
+        return (
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.empty(0, dtype=np.float64),
+            np.empty(0, dtype=np.float64),
+        )
 
     i_ext = 0
     cmin = ccf[0]
@@ -192,10 +202,28 @@ def _calc_bis(
 
     full_depth = cont - extreme if is_dip else extreme - cont
     if not (full_depth > 0.0):
-        return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
+        return (
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.empty(0, dtype=np.float64),
+            np.empty(0, dtype=np.float64),
+        )
 
     if i_ext <= 0 or i_ext >= n - 1:
-        return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.empty(0, dtype=np.float64), np.empty(0, dtype=np.float64)
+        return (
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.nan,
+            np.empty(0, dtype=np.float64),
+            np.empty(0, dtype=np.float64),
+        )
 
     shallow_sum = 0.0
     shallow_var = 0.0
@@ -217,10 +245,20 @@ def _calc_bis(
             level = cont + f * full_depth
 
         vb, eb, sb, found_b = _find_ccf_level(
-            vel_grid, ccf, ccf_err, i_ext, level, -1,
+            vel_grid,
+            ccf,
+            ccf_err,
+            i_ext,
+            level,
+            -1,
         )
         vr, er, sr, found_r = _find_ccf_level(
-            vel_grid, ccf, ccf_err, i_ext, level, 1,
+            vel_grid,
+            ccf,
+            ccf_err,
+            i_ext,
+            level,
+            1,
         )
 
         if not (found_b and found_r):
@@ -275,8 +313,8 @@ def calc_bisector_inverse_slope(
     ccf: np.ndarray,
     ccf_err: np.ndarray | None = None,
     n_levels: int = 100,
-    quant_shallow : tuple[float, float] = (0.10, 0.40),
-    quant_core : tuple[float, float] = (0.6, 0.90)
+    quant_shallow: tuple[float, float] = (0.10, 0.40),
+    quant_core: tuple[float, float] = (0.6, 0.90),
 ):
     """
     Bisector Inverse Slope (BIS) of a CCF, after Queloz et al. (2001).
@@ -340,16 +378,24 @@ def calc_bisector_inverse_slope(
         element.
     """
     if ccf_err is None:
-        (bis, _, v_shallow, _, v_core, _,
-         levels, bis_curve) = _calc_bis(
-            vel_grid, ccf, np.ones_like(ccf),
-            n_levels, quant_shallow[0], quant_shallow[1],
-            quant_core[0], quant_core[1]
+        (bis, _, v_shallow, _, v_core, _, levels, bis_curve) = _calc_bis(
+            vel_grid,
+            ccf,
+            np.ones_like(ccf),
+            n_levels,
+            quant_shallow[0],
+            quant_shallow[1],
+            quant_core[0],
+            quant_core[1],
         )
-        return (bis, np.nan, v_shallow, np.nan, v_core, np.nan,
-                levels, bis_curve)
+        return (bis, np.nan, v_shallow, np.nan, v_core, np.nan, levels, bis_curve)
     return _calc_bis(
-        vel_grid, ccf, ccf_err,
-        n_levels, quant_shallow[0], quant_shallow[1],
-        quant_core[0], quant_core[1]
+        vel_grid,
+        ccf,
+        ccf_err,
+        n_levels,
+        quant_shallow[0],
+        quant_shallow[1],
+        quant_core[0],
+        quant_core[1],
     )

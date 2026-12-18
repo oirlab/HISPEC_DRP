@@ -1,20 +1,21 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-from ...calibrations import GainSelector,ReadNoiseSelector
-from ...datamodels.dqflags import DQ_FLAGS
 import logging
 
-from .fit_ramp_numba import fit_ramps_ols, fit_ramps_mcds
-from .fit_ramp_jwst import fit_ramps_jwst
-
 import numpy as np
+
+from ... import datamodels
+from ...calibrations import GainSelector, ReadNoiseSelector
+from ...datamodels.dqflags import DQ_FLAGS
+from ..base_primitive import BasePrimitive
+from .fit_ramp_jwst import fit_ramps_jwst
+from .fit_ramp_numba import fit_ramps_mcds, fit_ramps_ols
+
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    'FitRampPrimitive',
-    'sanitize_ramp_fit_rate_err',
-    'clip_noise_driven_poisson_variance',
+    "FitRampPrimitive",
+    "sanitize_ramp_fit_rate_err",
+    "clip_noise_driven_poisson_variance",
 ]
 
 _DO_NOT_USE = int(DQ_FLAGS["DO_NOT_USE"])
@@ -29,12 +30,14 @@ _POISSON_SMOOTH_NSIGMA = 1.0
 
 # Default balances empty-sky pulls with faint illuminated emp/mean(err²).
 _POISSON_VARIANCE_MODE_DEFAULT = "smooth_detect"
-_POISSON_VARIANCE_MODES = frozenset({
-    "positive_only",
-    "detect_nsigma",
-    "smooth_detect",
-    "stcal",
-})
+_POISSON_VARIANCE_MODES = frozenset(
+    {
+        "positive_only",
+        "detect_nsigma",
+        "smooth_detect",
+        "stcal",
+    },
+)
 
 
 def _nan_safe_gaussian_filter(rate: np.ndarray, sigma: float) -> np.ndarray:
@@ -98,15 +101,13 @@ def clip_noise_driven_poisson_variance(
     vr = np.asarray(rate_var_rnoise, dtype=np.float64)
     if rate_a.shape != vp.shape or rate_a.shape != vr.shape:
         raise ValueError(
-            f"shape mismatch: rate={rate_a.shape} var_poisson={vp.shape} "
-            f"var_rnoise={vr.shape}"
+            f"shape mismatch: rate={rate_a.shape} var_poisson={vp.shape} var_rnoise={vr.shape}",
         )
 
     mode_key = str(mode).strip().lower()
     if mode_key not in _POISSON_VARIANCE_MODES:
         raise ValueError(
-            f"poisson variance mode must be one of {sorted(_POISSON_VARIANCE_MODES)}, "
-            f"got {mode!r}"
+            f"poisson variance mode must be one of {sorted(_POISSON_VARIANCE_MODES)}, got {mode!r}",
         )
 
     # Only gate / rebuild where variance planes are usable. Fitters that leave
@@ -125,12 +126,7 @@ def clip_noise_driven_poisson_variance(
             # Smooth only where rates are finite; invalid vr already in ~var_ok.
             rate_s = _nan_safe_gaussian_filter(rate_a, smooth_sigma)
             thresh = float(smooth_nsigma) * sig_rn
-            nondetect = (
-                nondetect
-                | ~np.isfinite(sig_rn)
-                | ~np.isfinite(rate_s)
-                | (rate_s < thresh)
-            )
+            nondetect = nondetect | ~np.isfinite(sig_rn) | ~np.isfinite(rate_s) | (rate_s < thresh)
         clip_mask = nondetect & var_ok & (vp > 0.0)
         n_clipped = int(np.count_nonzero(clip_mask))
         vp = vp.copy()
@@ -143,7 +139,7 @@ def clip_noise_driven_poisson_variance(
         rate_err_out = np.asarray(rate_err, dtype=np.float64).copy()
         if rate_err_out.shape != rate_a.shape:
             raise ValueError(
-                f"shape mismatch: rate={rate_a.shape} rate_err={rate_err_out.shape}"
+                f"shape mismatch: rate={rate_a.shape} rate_err={rate_err_out.shape}",
             )
         rate_err_out[rebuild_ok] = rebuilt[rebuild_ok]
     else:
@@ -152,7 +148,8 @@ def clip_noise_driven_poisson_variance(
 
     bad = ~(np.isfinite(rate_err_out) & (rate_err_out >= 0.0))
     rate_err_out = rate_err_out.astype(
-        np.result_type(rate_var_poisson, np.float32), copy=False
+        np.result_type(rate_var_poisson, np.float32),
+        copy=False,
     )
     vp_out = vp.astype(np.asarray(rate_var_poisson).dtype, copy=False)
     if np.any(bad):
@@ -235,7 +232,10 @@ def flag_nonfinite_rate_pixels(rate, rate_err, dq, do_not_use: int = _DO_NOT_USE
     Returns ``(dq, n_flagged_rate)`` for compatibility with existing callers.
     """
     _rate_err, dq_out, _n_filled, n_flagged = sanitize_ramp_fit_rate_err(
-        rate, rate_err, dq, do_not_use=do_not_use
+        rate,
+        rate_err,
+        dq,
+        do_not_use=do_not_use,
     )
     return dq_out, n_flagged
 
@@ -339,47 +339,50 @@ class FitRampPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'rampfit',
-        'method' : 'cython_likely',
-        'mcds_num_coadd' : None,
-        'output_model' : 'L0Model',
-        'jwst_jump_detection': False,
-        'jwst_jump_rejection_threshold': 4.0,
-        'poisson_variance_mode': _POISSON_VARIANCE_MODE_DEFAULT,
-        'poisson_detect_nsigma': _POISSON_DETECT_NSIGMA,
-        'poisson_smooth_sigma': _POISSON_SMOOTH_SIGMA,
-        'poisson_smooth_nsigma': _POISSON_SMOOTH_NSIGMA,
+        "suffix": "rampfit",
+        "method": "cython_likely",
+        "mcds_num_coadd": None,
+        "output_model": "L0Model",
+        "jwst_jump_detection": False,
+        "jwst_jump_rejection_threshold": 4.0,
+        "poisson_variance_mode": _POISSON_VARIANCE_MODE_DEFAULT,
+        "poisson_detect_nsigma": _POISSON_DETECT_NSIGMA,
+        "poisson_smooth_sigma": _POISSON_SMOOTH_SIGMA,
+        "poisson_smooth_nsigma": _POISSON_SMOOTH_NSIGMA,
     }
 
     CALIBRATIONS = {
-        'gain': {
-            'selector': GainSelector,
-            'selector_kwargs': {}
+        "gain": {
+            "selector": GainSelector,
+            "selector_kwargs": {},
         },
         # 'dark': { # would need to be defined if we implement dark subtraction before ramp fitting.
         #     'selector': DarkSelector,
         #     'selector_kwargs': {}
         # },
-        'rn': {
-            'selector': ReadNoiseSelector,
-            'selector_kwargs': {}
-        }
+        "rn": {
+            "selector": ReadNoiseSelector,
+            "selector_kwargs": {},
+        },
     }
+
     def _perform(self):
 
-        if self.jwst_jump_detection and self.method.lower() not in ('jwst_likely', 'jwst_fixsen'):
-            raise ValueError("JWST jump detection is only for shared memory optimization in combination with JWST ramp fitting methods. "
-                             "Please set jwst_jump_detection to False or change ramp fitting algorithm.")
+        if self.jwst_jump_detection and self.method.lower() not in ("jwst_likely", "jwst_fixsen"):
+            raise ValueError(
+                "JWST jump detection is only for shared memory optimization in combination with JWST ramp fitting methods. "
+                "Please set jwst_jump_detection to False or change ramp fitting algorithm.",
+            )
 
         input_model = datamodels.open(self.dataset, copy=False)
         logger.info(f"Fitting ramp to {input_model} with method={self.method.lower()}")
 
-        gain_cal, _ = self.get_calibration(input_model, 'gain')
+        gain_cal, _ = self.get_calibration(input_model, "gain")
         gain_model = datamodels.open(gain_cal)
         # Dark would need to be defined if we implement dark subtraction before ramp fitting.
         # dark_cal, _ = self.get_calibration(input_model, 'dark')
         # dark_model = datamodels.open(dark_cal)
-        rn_cal, _ = self.get_calibration(input_model, 'rn')
+        rn_cal, _ = self.get_calibration(input_model, "rn")
         rn_model = datamodels.open(rn_cal)
 
         _mcds_num_coadd = self.mcds_num_coadd
@@ -388,7 +391,7 @@ class FitRampPrimitive(BasePrimitive):
         first_read_mjd = input_model.get_first_read_mjd()
 
         max_cores = self.max_cores or 1
-        if self.method.lower() == 'ols':
+        if self.method.lower() == "ols":
             result = fit_ramps_ols(
                 delta_readtimes,
                 input_model.data,
@@ -398,9 +401,9 @@ class FitRampPrimitive(BasePrimitive):
                 gain=gain_model.gain,
                 start_times=first_read_mjd,
                 dark_current=None,  # Not used because we assume dark subtraction is done in rate maps.
-                max_cores=max_cores
+                max_cores=max_cores,
             )
-        elif self.method.lower() in ('cds'):
+        elif self.method.lower() in ("cds"):
             result = fit_ramps_mcds(
                 delta_readtimes,
                 input_model.data,
@@ -409,14 +412,14 @@ class FitRampPrimitive(BasePrimitive):
                 rdnoise=rn_model.rn,
                 gain=gain_model.gain,
                 start_times=first_read_mjd,
-                dark_current=None, # Not used because we assume dark subtraction is done in rate maps.
+                dark_current=None,  # Not used because we assume dark subtraction is done in rate maps.
                 num_coadd=1,
-                max_cores=max_cores
+                max_cores=max_cores,
             )
-        elif self.method.lower() in ('mcds'):
+        elif self.method.lower() in ("mcds"):
             if _mcds_num_coadd is None:
                 n_read = input_model.data.shape[0]
-                _mcds_num_coadd = np.max([n_read // 4, 1]) # Ensure at least 1 read is used.
+                _mcds_num_coadd = np.max([n_read // 4, 1])  # Ensure at least 1 read is used.
             result = fit_ramps_mcds(
                 delta_readtimes,
                 input_model.data,
@@ -425,36 +428,37 @@ class FitRampPrimitive(BasePrimitive):
                 rdnoise=rn_model.rn,
                 gain=gain_model.gain,
                 start_times=first_read_mjd,
-                dark_current=None, # Not used because we assume dark subtraction is done in rate maps.
+                dark_current=None,  # Not used because we assume dark subtraction is done in rate maps.
                 num_coadd=_mcds_num_coadd,
-                max_cores=max_cores
+                max_cores=max_cores,
             )
 
-        elif self.method.lower() in ('jwst_likely', 'jwst_fixsen', 'cython_likely'):
+        elif self.method.lower() in ("jwst_likely", "jwst_fixsen", "cython_likely"):
             result = fit_ramps_jwst(
-                delta_readtimes, input_model.data,
+                delta_readtimes,
+                input_model.data,
                 dq_raw=input_model.dq_raw,
                 dq=input_model.dq,
                 rdnoise=rn_model.rn,
                 gain=gain_model.gain,
                 start_times=first_read_mjd,
-                dark_current=None, # Not used because we assume dark subtraction is done in rate maps.
+                dark_current=None,  # Not used because we assume dark subtraction is done in rate maps.
                 max_cores=max_cores,
                 algorithm=self.method.lower(),
-                jump_detection = self.jwst_jump_detection,
-                jump_rejection_threshold = self.jwst_jump_rejection_threshold
+                jump_detection=self.jwst_jump_detection,
+                jump_rejection_threshold=self.jwst_jump_rejection_threshold,
             )
         else:
             logger.error(f"Invalid ramp fit method {self.method.lower()}")
             raise ValueError(f"Invalid ramp fit method {self.method.lower()}")
 
         output_model = self.get_output_model(input_model)
-        output_model.rate = result['rate']
-        output_model.rate_err = result['rate_err']
-        output_model.rate_var_poisson = result['rate_var_poisson']
-        output_model.rate_var_rnoise = result['rate_var_rnoise']
-        output_model.dq = result['dq']
-        output_model.mid_time = result['mid_time']
+        output_model.rate = result["rate"]
+        output_model.rate_err = result["rate_err"]
+        output_model.rate_var_poisson = result["rate_var_poisson"]
+        output_model.rate_var_rnoise = result["rate_var_rnoise"]
+        output_model.dq = result["dq"]
+        output_model.mid_time = result["mid_time"]
 
         # Adjust reported Poisson variance (see clip_noise_driven_poisson_variance).
         # Default 'smooth_detect' keeps empty-sky RN pulls while preserving
@@ -505,10 +509,11 @@ class FitRampPrimitive(BasePrimitive):
             )
 
         if input_model.meta.noiseless:
-            logger.info("Ramp fit: meta.noiseless is True, so the rate errors and variances are set to zero.")
+            logger.info(
+                "Ramp fit: meta.noiseless is True, so the rate errors and variances are set to zero.",
+            )
             output_model.rate_err = np.zeros_like(output_model.rate_err)
             output_model.rate_var_poisson = np.zeros_like(output_model.rate_var_poisson)
             output_model.rate_var_rnoise = np.zeros_like(output_model.rate_var_rnoise)
 
         return dict(output=output_model, method=self.method, mcds_num_coadd=_mcds_num_coadd)
-    

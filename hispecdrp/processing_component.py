@@ -1,30 +1,37 @@
+from collections.abc import Sequence
+import logging
 import os
+from typing import Any
+
 from keckdrpframework.primitives.base_primitive import BasePrimitive as _BasePrimitive
 
-from .datamodels import DataModel
 from . import datamodels
-from .driver import load_config_file, get_config_dir
-from .driver import ConfigFile, ConfigStore, ConfigSelector, get_config_filepath
+from .datamodels import DataModel
+from .driver import (
+    ConfigFile,
+    ConfigSelector,
+    ConfigStore,
+    get_config_dir,
+    load_config_file,
+)
 
-from typing import Any, Sequence
 
-import logging
 logger = logging.getLogger(__name__)
 
-__all__ = ['ProcessingComponent']
+__all__ = ["ProcessingComponent"]
+
 
 class ProcessingComponent(_BasePrimitive):
-
     PARAMETERS = {
-        'run' : True,
-        'save_result': None,
-        'output_model': 'input',
-        'output_file' : None,
-        'output_dir': None,
-        'suffix': None,
-        'max_cores' : None,
-        'save_preview' : False,
-        'show_preview' : False,
+        "run": True,
+        "save_result": None,
+        "output_model": "input",
+        "output_file": None,
+        "output_dir": None,
+        "suffix": None,
+        "max_cores": None,
+        "save_preview": False,
+        "show_preview": False,
     }
 
     LOG_CONFIG_FILE = "logging.yaml"
@@ -41,10 +48,10 @@ class ProcessingComponent(_BasePrimitive):
         merged_args = {}
         for _cls in cls.mro()[::-1]:
             if issubclass(_cls, ProcessingComponent):
-                merged_args.update(getattr(_cls, 'PARAMETERS', {}))
+                merged_args.update(getattr(_cls, "PARAMETERS", {}))
         cls.PARAMETERS = merged_args
 
-    def _init_log_config(self, log_config : dict | str | None = None) -> None:
+    def _init_log_config(self, log_config: dict | str | None = None) -> None:
         """
         Resolve and store ``self.log_config`` by merging (lowest → highest priority):
 
@@ -67,7 +74,7 @@ class ProcessingComponent(_BasePrimitive):
 
         # 3. Runtime kwarg
         if isinstance(log_config, str):
-            #kwarg_log = read_config_file(get_config_path(log_config))
+            # kwarg_log = read_config_file(get_config_path(log_config))
             kwarg_log = load_config_file(log_config)
         elif isinstance(log_config, dict):
             kwarg_log = log_config
@@ -79,8 +86,8 @@ class ProcessingComponent(_BasePrimitive):
     @classmethod
     def get_config(
         cls,
-        dataset : Any,
-        context : dict | None = None
+        dataset: Any,
+        context: dict | None = None,
     ) -> ConfigFile:
         """
         Retrieve the configuration for this primitive based on the dataset and context.
@@ -105,14 +112,16 @@ class ProcessingComponent(_BasePrimitive):
     #### MAIN API ####
     ##################
 
-    def apply(self, dataset : Any = None, **kwargs):
+    def apply(self, dataset: Any = None, **kwargs):
         """
         One of the two primary methods a user calls to run a primitive. The other is ``Primitive.call()``.
         Users should **not** need to override this method, and care should be taken if doing so.
 
         Both BasePrimitive and BasePipeline implement apply().
         """
-        raise NotImplementedError(f"instance method apply not implemented for type {self.__class__.__name__}")
+        raise NotImplementedError(
+            f"instance method apply not implemented for type {self.__class__.__name__}",
+        )
 
     def _perform(self):
         """
@@ -120,16 +129,18 @@ class ProcessingComponent(_BasePrimitive):
         This method must be overridden to implement the main logic of the primitive.
         It should return a dictionary where the primary output is the first element.
         The return value of ``_perform`` must be one of the following:
-        
+
             - ``dict`` where the key 'output' is the primary return value. The primary output can be a:
             - Single DataModel
             - List of DataModels
             - Dictionary of DataModels
-        
+
         When returned to apply(), the output will always get stored at ``self._output``, and the main output will be at the key 'output'.
         If a ``dict``, additional keys can be included for other outputs. These are accessible at ``self._output['key_name']``.
         """
-        raise NotImplementedError(f"instance method _perform not implemented for type {self.__class__.__name__}")
+        raise NotImplementedError(
+            f"instance method _perform not implemented for type {self.__class__.__name__}",
+        )
 
     def _create_preview(self):
         """
@@ -138,13 +149,17 @@ class ProcessingComponent(_BasePrimitive):
         By default, this method does nothing.
         """
         pass
-    
+
     def _pre_condition(self):
-        raise NotImplementedError(f"instance method _pre_condition not implemented for type {self.__class__.__name__}")
-    
+        raise NotImplementedError(
+            f"instance method _pre_condition not implemented for type {self.__class__.__name__}",
+        )
+
     def _post_condition(self):
         # NOTE: This is to block anyone from calling this method since we don't support it.
-        raise NotImplementedError(f"instance method _post_condition not implemented for type {self.__class__.__name__}")
+        raise NotImplementedError(
+            f"instance method _post_condition not implemented for type {self.__class__.__name__}",
+        )
 
     #############################
     #### PARAMETER UTILITIES ####
@@ -163,7 +178,7 @@ class ProcessingComponent(_BasePrimitive):
         **kwargs
             Parameters to set as attributes.
             For primitives, one can also override calibration values.
-        
+
         Notes
         -----
         Selector logic is not run here.
@@ -174,7 +189,7 @@ class ProcessingComponent(_BasePrimitive):
                 if k not in allowed:
                     raise ValueError(
                         f"Invalid parameter name '{k}' for {self.__class__.__name__}. "
-                        f"Valid arguments are: {list(allowed)}"
+                        f"Valid arguments are: {list(allowed)}",
                     )
                 setattr(self, k, v)
             except ValueError:
@@ -200,7 +215,7 @@ class ProcessingComponent(_BasePrimitive):
     def pars_str(self) -> str:
         """
         Pretty print the current parameters and calibrations for this primitive or pipeline.
-        
+
         Returns
         -------
         str
@@ -216,8 +231,8 @@ class ProcessingComponent(_BasePrimitive):
         """
         Saves all datamodels stored at `self._output['output']`.
         """
-        if self._output is None or 'output' not in self._output:
-            logger.info('No output to save.')
+        if self._output is None or "output" not in self._output:
+            logger.info("No output to save.")
             return None
 
         def _save(item):
@@ -232,12 +247,12 @@ class ProcessingComponent(_BasePrimitive):
             else:
                 logger.warning(f"Skipping unsupported output type: {type(item)}")
 
-        _save(self._output['output'])
+        _save(self._output["output"])
 
     def save_model(
         self,
-        model : datamodels.DataModel,
-        output_path : str | None = None,
+        model: datamodels.DataModel,
+        output_path: str | None = None,
     ) -> str:
         """
         Save a DataModel to a file in the context of this processing component.
@@ -264,8 +279,8 @@ class ProcessingComponent(_BasePrimitive):
 
     def generate_output_path(
         self,
-        model : str | DataModel,
-        output_dir : str | None = None,
+        model: str | DataModel,
+        output_dir: str | None = None,
     ):
         """
         Generate an output filepath for a model.
@@ -277,7 +292,7 @@ class ProcessingComponent(_BasePrimitive):
         output_dir : str | None, optional
             The output directory to use. If None, the output directory is determined by ``self.get_output_dir(model)``.
         """
-        
+
         # Get output directory
         if output_dir is None:
             output_dir = self.get_output_dir(model)
@@ -295,7 +310,7 @@ class ProcessingComponent(_BasePrimitive):
         # Return the output path
         return output_path
 
-    def get_output_dir(self, model : str | DataModel) -> str:
+    def get_output_dir(self, model: str | DataModel) -> str:
         """
         Get the output directory for saving any results in the context of a model.
         The priority for determining the output directory is as follows:
@@ -314,7 +329,7 @@ class ProcessingComponent(_BasePrimitive):
         str
             The output directory for saving results.
         """
-        
+
         # If output_dir is explicitly set, use it regardless of the input model
         if self.output_dir is not None:
             return self.output_dir
@@ -327,7 +342,7 @@ class ProcessingComponent(_BasePrimitive):
         # Fallback is the current working directory
         return os.getcwd()
 
-    def get_input_dir(self, dataset : Any = None):
+    def get_input_dir(self, dataset: Any = None):
         """
         Get the input directory for a given model.
 
@@ -336,37 +351,37 @@ class ProcessingComponent(_BasePrimitive):
         dataset : Any, optional
             The input model to determine the input directory from. If None, uses ``self.dataset``.
         """
-        
+
         # Model contenxt
         if dataset is None:
             dataset = self.dataset
 
         # Helper function for below.
         def _get_model_filepath(model):
-            _filepath = getattr(model, '_filepath', None)
+            _filepath = getattr(model, "_filepath", None)
             if _filepath is not None:
                 return os.path.dirname(os.path.abspath(_filepath))
             else:
                 return None
-        
+
         # Case 1: Filepath string
         if isinstance(dataset, str) and os.path.exists(dataset):
             return os.path.dirname(os.path.abspath(dataset))
-        
+
         # Case 2: DataModel instance with _filepath attr
         elif isinstance(dataset, datamodels.DataModel):
             return _get_model_filepath(dataset)
-        
+
         # Case 3: Sequence
         elif isinstance(dataset, (list, tuple)):
             first_input = dataset[0]
             return _get_model_filepath(first_input)
-        
+
         # Case 4: Dict
         elif isinstance(dataset, dict):
             first_input = next(iter(dataset.values()))
             return _get_model_filepath(first_input)
-        
+
         return None
 
     #####################
@@ -378,7 +393,7 @@ class ProcessingComponent(_BasePrimitive):
         for key in self.allowed_parameters:
             s += f"\n  {key}: {getattr(self, key)}"
         return s
-    
+
     @staticmethod
     def get_do_traces(
         input_model: datamodels.DataModel,
@@ -447,10 +462,10 @@ class ProcessingComponent(_BasePrimitive):
 
     def _get_first_model(
         self,
-        dataset : Any,
-        open : bool = True,
-        return_type : bool = False,
-        **kwargs
+        dataset: Any,
+        open: bool = True,
+        return_type: bool = False,
+        **kwargs,
     ) -> DataModel | tuple[DataModel, type | None, int]:
         """
         Get the first input model and its container type from the dataset.

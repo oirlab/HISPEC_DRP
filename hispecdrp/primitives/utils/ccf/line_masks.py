@@ -22,17 +22,18 @@ PHOENIX download.
 
 from pathlib import Path
 
+from astropy.io import fits
 import astropy.units as u
 import numpy as np
 import plotly.graph_objects as go
 import scipy.constants
-import scipy.signal
-from astropy.io import fits
 from scipy.interpolate import CubicSpline
+import scipy.signal
 
 from ....datamodels.dqflags import DQ_FLAGS
 from ..phoenix import download_phoenix, get_phoenix_spectrum
 from ..stats import get_noiseless_errors
+
 
 __all__ = [
     "MAX_BERV_M_S",
@@ -122,8 +123,12 @@ class LineMask:
     def __init__(self, centers, weights, metadata=None, asymmetry=None, prominence=None):
         self.centers = np.asarray(centers, dtype=float)
         self.weights = np.asarray(weights, dtype=float)
-        self.asymmetry = np.zeros(len(self.centers)) if asymmetry is None else np.asarray(asymmetry, dtype=float)
-        self.prominence = self.weights.copy() if prominence is None else np.asarray(prominence, dtype=float)
+        self.asymmetry = (
+            np.zeros(len(self.centers)) if asymmetry is None else np.asarray(asymmetry, dtype=float)
+        )
+        self.prominence = (
+            self.weights.copy() if prominence is None else np.asarray(prominence, dtype=float)
+        )
         self.metadata = dict(metadata or {})
 
     def __len__(self) -> int:
@@ -139,10 +144,16 @@ class LineMask:
                 "asymmetry": float(self.asymmetry[index]),
                 "prominence": float(self.prominence[index]),
             }
-        return LineMask(self.centers[index], self.weights[index], metadata=self.metadata, asymmetry=self.asymmetry[index], prominence=self.prominence[index])
+        return LineMask(
+            self.centers[index],
+            self.weights[index],
+            metadata=self.metadata,
+            asymmetry=self.asymmetry[index],
+            prominence=self.prominence[index],
+        )
 
     @classmethod
-    def load(cls, path) -> "LineMask":
+    def load(cls, path) -> LineMask:
         """
         Loads a line mask from a ``.mask.fits`` file.
 
@@ -159,10 +170,18 @@ class LineMask:
         with fits.open(path) as hdul:
             header = hdul[0].header
             lines = hdul["LINES"].data
-            metadata = {key: value for key, value in header.items() if key not in _STRUCTURAL_KEYWORDS}
+            metadata = {
+                key: value for key, value in header.items() if key not in _STRUCTURAL_KEYWORDS
+            }
             asymmetry = lines["ASYMMETRY"] if "ASYMMETRY" in lines.names else None
             prominence = lines["PROMINENCE"] if "PROMINENCE" in lines.names else None
-            return cls(lines["CENTER"], lines["WEIGHT"], metadata=metadata, asymmetry=asymmetry, prominence=prominence)
+            return cls(
+                lines["CENTER"],
+                lines["WEIGHT"],
+                metadata=metadata,
+                asymmetry=asymmetry,
+                prominence=prominence,
+            )
 
     def save(self, path) -> None:
         """
@@ -183,11 +202,17 @@ class LineMask:
             fits.Column(name="PROMINENCE", format="D", array=self.prominence),
         ]
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        hdul = fits.HDUList([fits.PrimaryHDU(header=header), fits.BinTableHDU.from_columns(columns, name="LINES")])
+        hdul = fits.HDUList(
+            [fits.PrimaryHDU(header=header), fits.BinTableHDU.from_columns(columns, name="LINES")],
+        )
         hdul.writeto(path, overwrite=True)
 
 
-def find_stellar_lines(wave: np.ndarray, flux: np.ndarray, continuum_degree: int = 6) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def find_stellar_lines(
+    wave: np.ndarray,
+    flux: np.ndarray,
+    continuum_degree: int = 6,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     r"""
     Finds every absorption line in a very high resolution spectrum, including the lines on another line's wing, and returns their centers, depths, asymmetries and prominences.
 
@@ -266,7 +291,12 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray, continuum_degree: int
     bottom_prominence = scipy.signal.peak_prominences(terrain, bottom_index)[0] / bottom_continuum
 
     keep = bottom_prominence >= _INIT_LINE_MIN_DEPTH
-    bottoms, bottom_depths, bottom_continuum, bottom_prominence = bottoms[keep], bottom_depths[keep], bottom_continuum[keep], bottom_prominence[keep]
+    bottoms, bottom_depths, bottom_continuum, bottom_prominence = (
+        bottoms[keep],
+        bottom_depths[keep],
+        bottom_continuum[keep],
+        bottom_prominence[keep],
+    )
 
     # A bottom is symmetric when the continuum-normalized flux is the same at the same distance on
     # either side. The asymmetry is the integral of the antisymmetric part of the profile over the
@@ -277,7 +307,11 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray, continuum_degree: int
     f_blue = spline(bottoms[:, None] * (1 - shift)) / bottom_continuum[:, None]
     f_sym = 0.5 * (f_red + f_blue)
     f_asym = 0.5 * (f_red - f_blue)
-    bottom_asymmetry = np.trapezoid(np.abs(f_asym), shift, axis=1) / np.trapezoid(np.abs(1.0 - f_sym), shift, axis=1)
+    bottom_asymmetry = np.trapezoid(np.abs(f_asym), shift, axis=1) / np.trapezoid(
+        np.abs(1.0 - f_sym),
+        shift,
+        axis=1,
+    )
 
     # The stretches of positive curvature between inflection points that hold no bottom.
     inflections = np.unique(spline.derivative(2).roots(extrapolate=False))
@@ -288,11 +322,24 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray, continuum_degree: int
 
     # A cubic spline's curvature is linear between samples, so its largest value in a stretch is at a
     # sample, and every stretch of positive curvature holds at least one sample.
-    wing_lines = np.array([wave[a:b][np.argmax(spline(wave[a:b], 2))] for a, b in zip(np.searchsorted(wave, lo), np.searchsorted(wave, hi))])
+    wing_lines = np.array(
+        [
+            wave[a:b][np.argmax(spline(wave[a:b], 2))]
+            for a, b in zip(np.searchsorted(wave, lo), np.searchsorted(wave, hi))
+        ],
+    )
     wing_continuum = np.polyval(continuum_coeffs, wing_lines)
-    curvature_depths = spline(wing_lines, 2) * (wing_lines * _WING_LINE_SIGMA / scipy.constants.c) ** 2 / wing_continuum
+    curvature_depths = (
+        spline(wing_lines, 2)
+        * (wing_lines * _WING_LINE_SIGMA / scipy.constants.c) ** 2
+        / wing_continuum
+    )
     keep = curvature_depths >= _INIT_LINE_MIN_DEPTH
-    wing_lines, wing_continuum, wing_prominence = wing_lines[keep], wing_continuum[keep], curvature_depths[keep]
+    wing_lines, wing_continuum, wing_prominence = (
+        wing_lines[keep],
+        wing_continuum[keep],
+        curvature_depths[keep],
+    )
     wing_depths = 1 - spline(wing_lines) / wing_continuum
 
     centers = np.concatenate([bottoms, wing_lines])
@@ -303,7 +350,13 @@ def find_stellar_lines(wave: np.ndarray, flux: np.ndarray, continuum_degree: int
     return centers[order], depths[order], asymmetry[order], prominence[order]
 
 
-def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_ratio: float, min_depth: float, max_asymmetry: float) -> LineMask:
+def filter_blended_lines(
+    line_mask: LineMask,
+    min_separation: float,
+    max_blend_ratio: float,
+    min_depth: float,
+    max_asymmetry: float,
+) -> LineMask:
     """
     Returns the lines of a mask that are neither blended, shallow nor asymmetric.
 
@@ -348,15 +401,28 @@ def filter_blended_lines(line_mask: LineMask, min_separation: float, max_blend_r
     # The most prominent other line within min_separation of each line, on either side.
     lo = np.searchsorted(centers, centers * (1 - min_separation / scipy.constants.c))
     hi = np.searchsorted(centers, centers * (1 + min_separation / scipy.constants.c))
-    neighbor_depths = np.array([
-        max(prominences[lo[i]:i].max(initial=0.0), prominences[i + 1:hi[i]].max(initial=0.0)) for i in range(len(centers))
-    ])
+    neighbor_depths = np.array(
+        [
+            max(
+                prominences[lo[i] : i].max(initial=0.0),
+                prominences[i + 1 : hi[i]].max(initial=0.0),
+            )
+            for i in range(len(centers))
+        ],
+    )
 
     keep = (neighbor_depths <= max_blend_ratio * depths) & (depths >= min_depth)
     return line_mask[keep[rows_of_line] & (line_mask.asymmetry <= max_asymmetry)]
 
 
-def drop_lines_off_usable_pixels(line_mask: LineMask, wave: np.ndarray, good: np.ndarray, vel_min: float, vel_max: float, line_width: float) -> LineMask:
+def drop_lines_off_usable_pixels(
+    line_mask: LineMask,
+    wave: np.ndarray,
+    good: np.ndarray,
+    vel_min: float,
+    vel_max: float,
+    line_width: float,
+) -> LineMask:
     """
     Returns the lines of one echelle order that stay on usable pixels at every velocity in a range.
 
@@ -452,8 +518,18 @@ def drop_order_edge_lines(
         The lines that stay inside the order.
     """
     half_width = 0.5 * line_width_m_s / scipy.constants.c
-    lowest = mask_lines.centers * (1.0 - half_width) * (1.0 + v_min_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
-    highest = mask_lines.centers * (1.0 + half_width) * (1.0 + v_max_m_s / scipy.constants.c) / (1.0 + vel_bc / scipy.constants.c)
+    lowest = (
+        mask_lines.centers
+        * (1.0 - half_width)
+        * (1.0 + v_min_m_s / scipy.constants.c)
+        / (1.0 + vel_bc / scipy.constants.c)
+    )
+    highest = (
+        mask_lines.centers
+        * (1.0 + half_width)
+        * (1.0 + v_max_m_s / scipy.constants.c)
+        / (1.0 + vel_bc / scipy.constants.c)
+    )
     return mask_lines[(lowest >= w_good_min) & (highest <= w_good_max)]
 
 
@@ -534,17 +610,35 @@ def filter_lines(
     dq = np.zeros(spec.shape, dtype=np.uint32) if dq is None else np.asarray(dq, dtype=np.uint32)
     valid = np.isfinite(wave) & np.isfinite(spec) & ((dq & DQ_FLAGS["DO_NOT_USE"]) == 0)
     # A noiseless spectrum has zero errors, which would otherwise mark every pixel bad.
-    err, _ = get_noiseless_errors(err, 1.0, valid=valid, noiseless=getattr(model.meta, "noiseless", None))
+    err, _ = get_noiseless_errors(
+        err,
+        1.0,
+        valid=valid,
+        noiseless=getattr(model.meta, "noiseless", None),
+    )
     good = valid & np.isfinite(err) & (err > 0)
 
-    unblended = filter_blended_lines(line_mask, blend_separation + 2.0 * vsini, max_blend_ratio, min_depth, max_asymmetry)
+    unblended = filter_blended_lines(
+        line_mask,
+        blend_separation + 2.0 * vsini,
+        max_blend_ratio,
+        min_depth,
+        max_asymmetry,
+    )
     order_vec = list(model.make_order_vec())
     vel_min = rvsys - MAX_BERV_M_S - vel_half_window
     vel_max = rvsys + MAX_BERV_M_S + vel_half_window
     lines_by_order = {}
     for order in orders:
         row = order_vec.index(order)
-        lines_by_order[order] = drop_lines_off_usable_pixels(unblended, wave[row], good[row], vel_min, vel_max, line_width)
+        lines_by_order[order] = drop_lines_off_usable_pixels(
+            unblended,
+            wave[row],
+            good[row],
+            vel_min,
+            vel_max,
+            line_width,
+        )
     return lines_by_order
 
 
@@ -608,7 +702,13 @@ def plot_line_mask(
     """
     centers = line_mask.centers
     weights = line_mask.weights
-    kept_mask = filter_blended_lines(line_mask, 1000.0 * mask_blend_separation, mask_max_blend_ratio, mask_min_depth, mask_max_asymmetry)
+    kept_mask = filter_blended_lines(
+        line_mask,
+        1000.0 * mask_blend_separation,
+        mask_max_blend_ratio,
+        mask_min_depth,
+        mask_max_asymmetry,
+    )
     kept = np.isin(centers, kept_mask.centers)
 
     in_band = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
@@ -619,10 +719,16 @@ def plot_line_mask(
     norm_flux = flux / np.polyval(continuum_coeffs, wave)
 
     fig = go.Figure()
-    fig.add_trace(go.Scattergl(
-        x=wave.astype(np.float32), y=norm_flux.astype(np.float32), mode="lines",
-        line={"color": "black", "width": 1}, name="Template / continuum", hoverinfo="skip",
-    ))
+    fig.add_trace(
+        go.Scattergl(
+            x=wave.astype(np.float32),
+            y=norm_flux.astype(np.float32),
+            mode="lines",
+            line={"color": "black", "width": 1},
+            name="Template / continuum",
+            hoverinfo="skip",
+        ),
+    )
 
     # One stick per line from 1 down to 1 - weight, drawn as a single trace with NaN breaks, and a
     # hoverable dot at the bottom of each stick.
@@ -632,15 +738,29 @@ def plot_line_mask(
     ):
         x = centers[select]
         y = 1 - weights[select]
-        fig.add_trace(go.Scattergl(
-            x=np.repeat(x, 3), y=np.ravel(np.column_stack([np.ones(len(x)), y, np.full(len(x), np.nan)])),
-            mode="lines", line={"color": color, "width": 1}, name=name, legendgroup=name, hoverinfo="skip",
-        ))
-        fig.add_trace(go.Scattergl(
-            x=x, y=y, mode="markers", marker={"color": color, "size": 5}, legendgroup=name, showlegend=False,
-            customdata=weights[select],
-            hovertemplate="center = %{x:.6f} um<br>weight = %{customdata:.4f}<extra></extra>",
-        ))
+        fig.add_trace(
+            go.Scattergl(
+                x=np.repeat(x, 3),
+                y=np.ravel(np.column_stack([np.ones(len(x)), y, np.full(len(x), np.nan)])),
+                mode="lines",
+                line={"color": color, "width": 1},
+                name=name,
+                legendgroup=name,
+                hoverinfo="skip",
+            ),
+        )
+        fig.add_trace(
+            go.Scattergl(
+                x=x,
+                y=y,
+                mode="markers",
+                marker={"color": color, "size": 5},
+                legendgroup=name,
+                showlegend=False,
+                customdata=weights[select],
+                hovertemplate="center = %{x:.6f} um<br>weight = %{customdata:.4f}<extra></extra>",
+            ),
+        )
 
     fig.update_layout(
         title=(
@@ -677,7 +797,11 @@ def get_line_mask_path(params: dict) -> Path:
     return spectrum_path.with_name(spectrum_path.stem + ".mask.fits")
 
 
-def make_line_mask_from_template(params: dict, use_cached: bool = True, continuum_degree: int = 6) -> LineMask:
+def make_line_mask_from_template(
+    params: dict,
+    use_cached: bool = True,
+    continuum_degree: int = 6,
+) -> LineMask:
     """
     Makes the intrinsic line mask of a PHOENIX model, saves it and returns it.
 
@@ -720,7 +844,11 @@ def make_line_mask_from_template(params: dict, use_cached: bool = True, continuu
     wave = wave.to_value(u.micron)
     flux = flux.value
     keep = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
-    centers, depths, asymmetry, prominence = find_stellar_lines(wave[keep], flux[keep], continuum_degree)
+    centers, depths, asymmetry, prominence = find_stellar_lines(
+        wave[keep],
+        flux[keep],
+        continuum_degree,
+    )
 
     line_mask = LineMask(
         centers,

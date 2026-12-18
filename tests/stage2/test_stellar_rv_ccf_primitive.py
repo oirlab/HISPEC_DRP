@@ -1,13 +1,13 @@
 """Tests for ``StellarRVCCFPrimitive`` with the line-mask CCF on simulated BSPEC L1 spectra of fiber 1."""
 
 import numpy as np
+import pytest
 import scipy.constants
 
 from hispecdrp import BlazeCorrectionPrimitive, StellarRVCCFPrimitive
 from hispecdrp.primitives.utils.ccf.line_masks import make_line_mask_from_template
 from hispecdrp.simulations.simulate_level1 import simulate_L1
 
-import pytest
 
 # The star is a PHOENIX model, and the CCF uses the intrinsic line mask of the same model.
 TEMPLATE = {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
@@ -99,12 +99,18 @@ def test_stellar_rv_noiseless(zemax_cals):
     assert np.all(np.abs(np.median(order_bis, axis=1)) < 20.0)
     assert np.all(np.abs(order_bis) < 200.0)
 
+
 @pytest.mark.slow
 def test_stellar_rv_snr200(zemax_cals):
     """Recovers ten injected RVs from spectra with a mean SNR of 200 per pixel, in every order, with RVs and BIS that match the noiseless ones within their errors."""
     for i, vel_star in enumerate(VEL_STAR):
         model_noiseless, fiberflat = simulate_star(zemax_cals, vel_star)
-        model_noisy, _ = simulate_star(zemax_cals, vel_star, max_snr=get_max_snr(model_noiseless), seed=i)
+        model_noisy, _ = simulate_star(
+            zemax_cals,
+            vel_star,
+            max_snr=get_max_snr(model_noiseless),
+            seed=i,
+        )
         noiseless = measure_rv(model_noiseless, fiberflat, vel_star)
         noisy = measure_rv(model_noisy, fiberflat, vel_star)
         np.testing.assert_array_equal(noisy.rvccf_fib1["ORDER"], noiseless.rvccf_fib1["ORDER"])
@@ -116,7 +122,9 @@ def test_stellar_rv_snr200(zemax_cals):
 
         # The RV and BIS of each order match the noiseless ones within their errors.
         rv_pull = (noisy.rvccf_fib1["RV"] - noiseless.rvccf_fib1["RV"]) / noisy.rvccf_fib1["RV_ERR"]
-        bis_pull = (noisy.rvccf_fib1["BIS"] - noiseless.rvccf_fib1["BIS"]) / noisy.rvccf_fib1["BIS_ERR"]
+        bis_pull = (noisy.rvccf_fib1["BIS"] - noiseless.rvccf_fib1["BIS"]) / noisy.rvccf_fib1[
+            "BIS_ERR"
+        ]
         assert np.all(np.abs(rv_pull) < 5.0)
         assert np.all(np.abs(bis_pull) < 5.0)
 
@@ -128,12 +136,32 @@ def test_stellar_rv_chunk_modes_and_line_widths(zemax_cals):
 
     # The median width of a pixel in km/s.
     wave = model_L1.wave_fib1
-    pixel_width_vel = scipy.constants.c * np.nanmedian(np.abs(np.gradient(wave, axis=1)) / wave) / 1000.0
+    pixel_width_vel = (
+        scipy.constants.c * np.nanmedian(np.abs(np.gradient(wave, axis=1)) / wave) / 1000.0
+    )
 
-    order_delta = measure_rv(model_L1, fiberflat, vel_star, chunk_mode="order", mask_line_width="delta")
-    order_tophat = measure_rv(model_L1, fiberflat, vel_star, chunk_mode="order", mask_line_width=pixel_width_vel)
+    order_delta = measure_rv(
+        model_L1,
+        fiberflat,
+        vel_star,
+        chunk_mode="order",
+        mask_line_width="delta",
+    )
+    order_tophat = measure_rv(
+        model_L1,
+        fiberflat,
+        vel_star,
+        chunk_mode="order",
+        mask_line_width=pixel_width_vel,
+    )
     lbl_delta = measure_rv(model_L1, fiberflat, vel_star, chunk_mode="lbl", mask_line_width="delta")
-    lbl_tophat = measure_rv(model_L1, fiberflat, vel_star, chunk_mode="lbl", mask_line_width=pixel_width_vel)
+    lbl_tophat = measure_rv(
+        model_L1,
+        fiberflat,
+        vel_star,
+        chunk_mode="lbl",
+        mask_line_width=pixel_width_vel,
+    )
 
     assert abs(order_delta.rvccfavg_fib1["RV"][0] - vel_star) < 15.0
     assert abs(order_tophat.rvccfavg_fib1["RV"][0] - vel_star) < 15.0

@@ -1,11 +1,12 @@
 from dataclasses import dataclass
-
 import math
 
 import numpy as np
+
 from hispecdrp.primitives.line_fitting.fit_lines import SIGMA_TO_FWHM, fit_line_gauss
 
 from .ccf_bisector import calc_bisector_inverse_slope
+
 
 __all__ = ["CCFMetrics", "calc_ccf_metrics"]
 
@@ -128,7 +129,9 @@ def _calc_fwhm_err_from_ccf(
     sigma = fwhm / SIGMA_TO_FWHM
     z = (vel - rv) / sigma
     g = np.exp(-0.5 * z**2)
-    jac = np.column_stack([g, amplitude * g * z / sigma, amplitude * g * z**2 / fwhm, np.ones_like(vel)])
+    jac = np.column_stack(
+        [g, amplitude * g * z / sigma, amplitude * g * z**2 / fwhm, np.ones_like(vel)],
+    )
 
     # The Fisher matrix and its inverse, the covariance of the parameters
     var = nsp * err**2
@@ -253,7 +256,9 @@ def _calc_rverr_from_ccf(
 
     # Restrict to the window around rv0
     fwhm_factor_half = fwhm_factor / 2.0
-    in_window = (vel_grid >= rv0 - fwhm * fwhm_factor_half) & (vel_grid <= rv0 + fwhm * fwhm_factor_half)
+    in_window = (vel_grid >= rv0 - fwhm * fwhm_factor_half) & (
+        vel_grid <= rv0 + fwhm * fwhm_factor_half
+    )
     vel_window = vel_grid[in_window]
     ccf_window = ccf[in_window]
     ccf_err_window = ccf_err[in_window]
@@ -375,7 +380,14 @@ def calc_ccf_metrics(
     # The FWHM error from the Fisher matrix of the fitted Gaussian; an absorption fit is the
     # emission model with a negative amplitude
     amplitude = -fit_result.amplitude if absorption else fit_result.amplitude
-    fwhm_err = _calc_fwhm_err_from_ccf(vel_grid, ccf_err, amplitude, fit_result.mu, fit_result.fwhm, pix_size=pix_size)
+    fwhm_err = _calc_fwhm_err_from_ccf(
+        vel_grid,
+        ccf_err,
+        amplitude,
+        fit_result.mu,
+        fit_result.fwhm,
+        pix_size=pix_size,
+    )
 
     bis = None
     bis_err = None

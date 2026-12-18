@@ -13,15 +13,15 @@ import logging
 import os
 from typing import Any
 
+from astropy.table import Table
 import astropy.units as u
 import numpy as np
-from astropy.table import Table
 
 from .. import datamodels
 from ..datamodels import hispec_config
 from ..datamodels.dqflags import DQ_FLAGS
-from ..primitives.utils.convolve import make_fine_uniform_grid
 from ..primitives.telluric_correction.telluric_models import get_telluric_transmission
+from ..primitives.utils.convolve import make_fine_uniform_grid
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
 from ..utils.sky import get_sky_spectrum
@@ -40,6 +40,7 @@ from .utils import (
     _load_template,
     _make_sim_meta,
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +194,11 @@ def simulate_L1(
     if max_snr is not None and max_snr <= 0:
         raise ValueError(f"max_snr must be positive, got {max_snr}.")
     if template is not None:
-        mag_ab, filter_band = resolve_twomass_mag_ab(mag_ab=mag_ab, mag_vega=mag_vega, filter_band=filter_band)
+        mag_ab, filter_band = resolve_twomass_mag_ab(
+            mag_ab=mag_ab,
+            mag_vega=mag_vega,
+            filter_band=filter_band,
+        )
         if mag_ab is None:
             raise ValueError("Give the star's magnitude with mag_ab or mag_vega, and filter_band.")
 
@@ -202,7 +207,9 @@ def simulate_L1(
         orders = all_orders
     unknown_orders = sorted(set(orders) - set(all_orders))
     if unknown_orders:
-        raise ValueError(f"Orders {unknown_orders} are not {spectrograph} orders ({all_orders[0]} to {all_orders[-1]}).")
+        raise ValueError(
+            f"Orders {unknown_orders} are not {spectrograph} orders ({all_orders[0]} to {all_orders[-1]}).",
+        )
     used_sources = set()
     for sources in fiber_sources.values():
         used_sources.update(sources)
@@ -223,6 +230,7 @@ def simulate_L1(
     use_zemax_epsf = isinstance(lsf, str) and lsf == "zemax_epsf"
     if lsf is None:
         from ..calibrations import LSFSelector
+
         lsf_model = _select_calibration(l1, LSFSelector())
     elif lsf is False or isinstance(lsf, (int, float)) or use_zemax_epsf:
         lsf_model = None
@@ -282,7 +290,11 @@ def simulate_L1(
             i = all_orders.index(order)
             w_pix = wave[fiber][i]
             if use_zemax_epsf:
-                psf_wavelengths, epsf_lsfs, oversample = make_zemax_epsf_lsfs(zemax_data, fiber, order)
+                psf_wavelengths, epsf_lsfs, oversample = make_zemax_epsf_lsfs(
+                    zemax_data,
+                    fiber,
+                    order,
+                )
                 x_fine, w_fine = make_epsf_fine_grid(w_pix, oversample, epsf_lsfs.shape[1])
             else:
                 w_fine = make_fine_uniform_grid(w_pix)
@@ -313,7 +325,8 @@ def simulate_L1(
                         w_rest = doppler_shift_wave(w_fine, vel_bc=drift_etalon)
                         flux = make_etalon_transmission(w_rest, fsr, finesse)
                     density = (flux * _FLUX_UNIT * area).to_value(
-                        u.ph / u.s / u.micron, equivalencies=u.spectral_density(w_fine * u.micron)
+                        u.ph / u.s / u.micron,
+                        equivalencies=u.spectral_density(w_fine * u.micron),
                     )
                 if throughput and source in ("star", "sky"):
                     density = density * get_total_throughput(w_fine * u.micron)
@@ -323,15 +336,28 @@ def simulate_L1(
                 if use_zemax_epsf:
                     # Spread over the pixels with the Zemax effective LSF.
                     source_rate[fiber][source][i] = convolve_epsf_lsf(
-                        x_fine, w_fine, density, psf_wavelengths, epsf_lsfs, oversample, w_pix.size
+                        x_fine,
+                        w_fine,
+                        density,
+                        psf_wavelengths,
+                        epsf_lsfs,
+                        oversample,
+                        w_pix.size,
                     )
                 else:
                     if lsf_model is not None:
-                        density = lsf_model.convolve_spectrum(w_fine, density, fiber=fiber, order=order)
+                        density = lsf_model.convolve_spectrum(
+                            w_fine,
+                            density,
+                            fiber=fiber,
+                            order=order,
+                        )
                     elif lsf is not False:
                         density = _convolve_gaussian(w_fine, density, w_fine / float(lsf))
                     # Sample at the pixel centres times the pixel width in wavelength.
-                    source_rate[fiber][source][i] = np.interp(w_pix, w_fine, density) * np.abs(np.gradient(w_pix))
+                    source_rate[fiber][source][i] = np.interp(w_pix, w_fine, density) * np.abs(
+                        np.gradient(w_pix),
+                    )
 
     # With a star, each calibration source is scaled so its brightest pixel equals the brightest
     # pixel of the star's fibers (with the sky they hold).
@@ -345,7 +371,9 @@ def simulate_L1(
         for fiber, sources in fiber_sources.items():
             for source in sources:
                 if source in ("etalon", "lfc", "hcl"):
-                    source_rate[fiber][source] = source_rate[fiber][source] * (peak_star / np.nanmax(source_rate[fiber][source]))
+                    source_rate[fiber][source] = source_rate[fiber][source] * (
+                        peak_star / np.nanmax(source_rate[fiber][source])
+                    )
     rate = {}
     for fiber, sources in fiber_sources.items():
         rate[fiber] = np.sum([source_rate[fiber][source] for source in sources], axis=0)
@@ -374,7 +402,11 @@ def simulate_L1(
             spec_err = np.zeros_like(r)
         else:
             expected = np.clip(np.nan_to_num(r, nan=0.0), 0.0, None)
-            spec = np.where(np.isfinite(r), rng.poisson(expected * exposure_time) / exposure_time, np.nan)
+            spec = np.where(
+                np.isfinite(r),
+                rng.poisson(expected * exposure_time) / exposure_time,
+                np.nan,
+            )
             var_poisson = expected / exposure_time
             spec_err = np.sqrt(var_poisson)
         if flux_density:
@@ -390,7 +422,11 @@ def simulate_L1(
         setattr(l1, f"spec_uncal_dq_fib{fiber}", dq)
         setattr(l1, f"wave_fib{fiber}", wave[fiber].copy())
         setattr(l1, f"mid_time_fib{fiber}", np.full(r.shape, mid_time))
-        setattr(l1, f"barycorr_fib{fiber}", Table({"MJDUTC": [mid_time], "MBJD": [mid_time], "BERV": [berv]}))
+        setattr(
+            l1,
+            f"barycorr_fib{fiber}",
+            Table({"MJDUTC": [mid_time], "MBJD": [mid_time], "BERV": [berv]}),
+        )
 
     # ---------------- Calibrations used ----------------
     cals = {"wavesol": wavesol_model}
@@ -405,6 +441,7 @@ def simulate_L1(
 # =============================================================================
 # Calibrations
 # =============================================================================
+
 
 def _select_calibration(l1, selector) -> datamodels.CalibrationModel:
     """Selects a calibration for the L1 from the calibration DB with the given selector and returns it opened."""
@@ -441,7 +478,10 @@ def _get_wavesol(value, l1) -> datamodels.CalibrationModel:
     from ..calibrations import WavelengthSolutionSelector
 
     if isinstance(value, str) and value in _WAVESOL_CAL_TYPES:
-        selector = WavelengthSolutionSelector(cal_type=_WAVESOL_CAL_TYPES[value], fallback_cal_types=[])
+        selector = WavelengthSolutionSelector(
+            cal_type=_WAVESOL_CAL_TYPES[value],
+            fallback_cal_types=[],
+        )
         return _select_calibration(l1, selector)
     return _get_calibration(value, l1)
 
@@ -451,17 +491,19 @@ def _add_calibration_row(model, cal_model, role: str) -> None:
     import hispecdrp
 
     meta = cal_model.meta
-    model.calibrations.add_row({
-        "CAL_ROLE": role,
-        "FILENAME": meta.filename or "None",
-        "TIME_APPLIED": datetime.datetime.now().isoformat(timespec="microseconds"),
-        "CAL_TYPE": meta.cal_type,
-        "DATETIME_OBS": meta.datetime_obs or "None",
-        "LAST_PROCESSED": meta.last_processed or None,
-        "ID": meta.cal_id,
-        "CLASS": "simulate_L1",
-        "DRP_VERSION": meta.drp_version or hispecdrp._version.__version__,
-    })
+    model.calibrations.add_row(
+        {
+            "CAL_ROLE": role,
+            "FILENAME": meta.filename or "None",
+            "TIME_APPLIED": datetime.datetime.now().isoformat(timespec="microseconds"),
+            "CAL_TYPE": meta.cal_type,
+            "DATETIME_OBS": meta.datetime_obs or "None",
+            "LAST_PROCESSED": meta.last_processed or None,
+            "ID": meta.cal_id,
+            "CLASS": "simulate_L1",
+            "DRP_VERSION": meta.drp_version or hispecdrp._version.__version__,
+        },
+    )
 
 
 def _make_fiberflat(l1, wave, fiberflat_spec) -> datamodels.FiberflatModel:
@@ -470,13 +512,15 @@ def _make_fiberflat(l1, wave, fiberflat_spec) -> datamodels.FiberflatModel:
 
     Stage 2 blaze correction divides by this spectrum, so it removes exactly what was applied.
     """
-    fiberflat = datamodels.FiberflatModel(meta={
-        "spectrograph": l1.meta.spectrograph,
-        "instrument_name": l1.meta.instrument_name,
-        "order_start": l1.meta.order_start,
-        "order_end": l1.meta.order_end,
-        "mjd_start": l1.meta.mjd_start,
-    })
+    fiberflat = datamodels.FiberflatModel(
+        meta={
+            "spectrograph": l1.meta.spectrograph,
+            "instrument_name": l1.meta.instrument_name,
+            "order_start": l1.meta.order_start,
+            "order_end": l1.meta.order_end,
+            "mjd_start": l1.meta.mjd_start,
+        },
+    )
     for fiber, spec in fiberflat_spec.items():
         setattr(fiberflat, f"spec_fib{fiber}", spec.astype(np.float32))
         setattr(fiberflat, f"spec_err_fib{fiber}", np.zeros(spec.shape, dtype=np.float32))
@@ -488,6 +532,7 @@ def _make_fiberflat(l1, wave, fiberflat_spec) -> datamodels.FiberflatModel:
 # =============================================================================
 # Instrument response and LSF
 # =============================================================================
+
 
 def _get_blaze_parameters(spectrograph: str) -> tuple[u.Quantity, u.Quantity]:
     """
@@ -505,11 +550,17 @@ def _get_blaze_parameters(spectrograph: str) -> tuple[u.Quantity, u.Quantity]:
 def _get_blaze(blaze_params, order: int, wave: np.ndarray) -> np.ndarray:
     """Returns the sinc² blaze efficiency of one order at the given wavelengths in microns."""
     blaze_angle, groove_spacing = blaze_params
-    efficiency = np.asarray(blaze_efficiency_sinc(blaze_angle, order, groove_spacing, wave * u.micron))
+    efficiency = np.asarray(
+        blaze_efficiency_sinc(blaze_angle, order, groove_spacing, wave * u.micron),
+    )
     return np.nan_to_num(efficiency, nan=0.0)
 
 
-def _make_line_density(wave_fine: np.ndarray, line_wave: np.ndarray, line_rate: np.ndarray) -> np.ndarray:
+def _make_line_density(
+    wave_fine: np.ndarray,
+    line_wave: np.ndarray,
+    line_rate: np.ndarray,
+) -> np.ndarray:
     """
     Returns the photon rate density on a fine grid of a list of unresolved lines.
 

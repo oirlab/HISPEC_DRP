@@ -1,12 +1,17 @@
 """Convolution of 1-D spectra with kernels that change along the spectrum."""
 
-import numpy as np
 from numba import njit
+import numpy as np
 
-__all__ = ['convolve_numba_1d_chromatic', 'make_fine_uniform_grid']
+
+__all__ = ["convolve_numba_1d_chromatic", "make_fine_uniform_grid"]
 
 
-def make_fine_uniform_grid(wave_pix: np.ndarray, samples_per_pixel: int = 8, pad_pixels: int = 20) -> np.ndarray:
+def make_fine_uniform_grid(
+    wave_pix: np.ndarray,
+    samples_per_pixel: int = 8,
+    pad_pixels: int = 20,
+) -> np.ndarray:
     """
     Returns a uniform wavelength grid for the LSF convolution of one order.
 
@@ -70,7 +75,7 @@ def convolve_numba_1d_chromatic(
         raise ValueError(f"Kernel size must be odd; got {kernel_size}")
     if kernels.shape[0] != spec.shape[0]:
         raise ValueError(
-            f"Kernels shape {kernels.shape} does not match spectrum length {spec.shape[0]}"
+            f"Kernels shape {kernels.shape} does not match spectrum length {spec.shape[0]}",
         )
     n_pad = kernel_size // 2
     spec_padded = np.pad(spec, n_pad, mode="edge")
@@ -78,6 +83,6 @@ def convolve_numba_1d_chromatic(
         spec_out = np.full_like(spec, np.nan)
     elif spec_out.shape != spec.shape:
         raise ValueError(
-            f"Output array shape {spec_out.shape} does not match spectrum shape {spec.shape}"
+            f"Output array shape {spec_out.shape} does not match spectrum shape {spec.shape}",
         )
     return _convolve_numba_1d_chromatic(spec_padded, kernels, spec_out)

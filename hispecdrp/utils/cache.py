@@ -2,7 +2,8 @@ import os
 
 from astropy.config import get_cache_dir_path
 
-__all__ = ['get_cache_dir', 'get_calibration_cache_dir']
+
+__all__ = ["get_cache_dir", "get_calibration_cache_dir"]
 
 
 def get_cache_dir() -> str:
@@ -18,10 +19,10 @@ def get_cache_dir() -> str:
     str
         The cache root directory. It is not created here.
     """
-    path = os.environ.get('HISPECDRP_CACHE')
+    path = os.environ.get("HISPECDRP_CACHE")
     if path:
         return os.path.expanduser(path)
-    return os.path.join(get_cache_dir_path(), 'hispecdrp')
+    return os.path.join(get_cache_dir_path(), "hispecdrp")
 
 
 def get_calibration_cache_dir() -> str:
@@ -36,10 +37,10 @@ def get_calibration_cache_dir() -> str:
     str
         The calibration cache directory. It is not created here.
     """
-    path = os.environ.get('KOA_CALIBRATION_CACHE')
+    path = os.environ.get("KOA_CALIBRATION_CACHE")
     if path:
         return os.path.expanduser(path)
-    return os.path.join(get_cache_dir(), 'calibrations')
+    return os.path.join(get_cache_dir(), "calibrations")
 
 
 def get_phoenix_cache_dir() -> str:
@@ -54,10 +55,10 @@ def get_phoenix_cache_dir() -> str:
     str
         The PHOENIX cache directory. It is not created here.
     """
-    path = os.environ.get('PHOENIX_CACHE')
+    path = os.environ.get("PHOENIX_CACHE")
     if path:
         return os.path.expanduser(path)
-    return os.path.join(get_cache_dir(), 'phoenix')
+    return os.path.join(get_cache_dir(), "phoenix")
 
 
 def get_test_cal_db_cache_dir() -> str:
@@ -71,4 +72,4 @@ def get_test_cal_db_cache_dir() -> str:
     str
         The calibration cache directory. It is not created here.
     """
-    return os.path.join(get_cache_dir(), 'test_cal_db')
+    return os.path.join(get_cache_dir(), "test_cal_db")

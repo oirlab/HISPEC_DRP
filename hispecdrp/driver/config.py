@@ -1,32 +1,37 @@
+from collections.abc import Callable
 import importlib.resources
+import logging
 import os
-import yaml
-from typing import Any, Callable
-from .. import datamodels
+from typing import Any
 
 from koa_middleware import CalibrationSelector
-
 from packaging.version import Version
+import yaml
 
-_PKG_NAME = __name__.split('.')[0]
+from .. import datamodels
 
-import logging
+
+_PKG_NAME = __name__.split(".")[0]
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    'load_config_file',
-    'get_config_filepath',
-    'get_config_dir',
-    'ConfigFile',
-    'ConfigStore',
-    'ConfigSelector'
+    "load_config_file",
+    "get_config_filepath",
+    "get_config_dir",
+    "ConfigFile",
+    "ConfigStore",
+    "ConfigSelector",
 ]
+
 
 class FlowSeqDumper(yaml.SafeDumper):
     pass
 
+
 def _flow_seq(dumper, data):
-    return dumper.represent_sequence('tag:yaml.org,2002:seq', data, flow_style=True)
+    return dumper.represent_sequence("tag:yaml.org,2002:seq", data, flow_style=True)
+
 
 FlowSeqDumper.add_representer(list, _flow_seq)
 
@@ -46,11 +51,10 @@ class ConfigFile:
     """
 
     _DEFAULT_CONTEXT = {
-        'quicklook': None,
-        'instrument_era': ['0.0.1', None],
-        'instrument_mode': None,
-        'processing_mode': None,
-
+        "quicklook": None,
+        "instrument_era": ["0.0.1", None],
+        "instrument_mode": None,
+        "processing_mode": None,
     }
 
     def __init__(
@@ -60,13 +64,13 @@ class ConfigFile:
         description: str | None = None,
         filepath: str | None = None,
         context: dict | None = None,
-        parameters : dict | None = None,
-        primitives : dict | None = None,
-        logging : dict | None = None,
+        parameters: dict | None = None,
+        primitives: dict | None = None,
+        logging: dict | None = None,
     ):
         """
         Initialize a ConfigFile object.
-        
+
         Parameters
         ----------
         name : str
@@ -107,7 +111,7 @@ class ConfigFile:
 
     @property
     def class_(self):
-        if not hasattr(self, '_class') or self._class is not None:
+        if not hasattr(self, "_class") or self._class is not None:
             try:
                 class_ = get_primitive_class(self.class_name)
             except KeyError:
@@ -131,53 +135,54 @@ class ConfigFile:
     @classmethod
     def from_file(cls, filepath: str, **kwargs):
         config_data = load_config_file(filepath)
-        name = config_data.get('name', os.path.splitext(os.path.basename(filepath))[0])
+        name = config_data.get("name", os.path.splitext(os.path.basename(filepath))[0])
         return cls(
             name=name,
-            class_name=config_data['class'], # Required field
-            description=config_data.get('description'), # Optional field
+            class_name=config_data["class"],  # Required field
+            description=config_data.get("description"),  # Optional field
             filepath=filepath,
-            context=config_data.get('context', {}), # Optional section
-            parameters=config_data.get('parameters', {}), # Optional section
-            primitives=config_data.get('primitives', {}), # Optional section
-            **kwargs
+            context=config_data.get("context", {}),  # Optional section
+            parameters=config_data.get("parameters", {}),  # Optional section
+            primitives=config_data.get("primitives", {}),  # Optional section
+            **kwargs,
         )
 
     @classmethod
     def from_dict(cls, config: dict):
         return cls(
-            name=config.get('name'),
+            name=config.get("name"),
             filepath=None,
-            class_name=config['class'],
-            description=config.get('description'),
-            context=config.get('context'),
-            parameters=config.get('parameters'),
-            primitives=config.get('primitives'),
+            class_name=config["class"],
+            description=config.get("description"),
+            context=config.get("context"),
+            parameters=config.get("parameters"),
+            primitives=config.get("primitives"),
         )
 
     def to_dict(self) -> dict:
         return {
-            'name': self.name,
-            'class': self.class_name,
-            'description': self.description,
-            'context': self.context,
-            'parameters': self.parameters,
-            'primitives': self.primitives,
+            "name": self.name,
+            "class": self.class_name,
+            "description": self.description,
+            "context": self.context,
+            "parameters": self.parameters,
+            "primitives": self.primitives,
         }
-    
-    def save(self, output_path : str, output_dir : str | None = None) -> str:
+
+    def save(self, output_path: str, output_dir: str | None = None) -> str:
         if output_path is None:
             if output_dir is None:
                 raise ValueError("Either output_path or output_dir must be specified.")
             output_path = os.path.join(output_dir, f"{self.name}.yaml")
         config_dict = self.to_dict()
-        with open(output_path, 'w') as f:
+        with open(output_path, "w") as f:
             yaml.dump(config_dict, f, Dumper=FlowSeqDumper, sort_keys=False)
         return output_path
 
     @property
     def is_pipeline(self):
         from ..pipelines.base_pipeline import BasePipeline
+
         class_ = self.class_
         if class_ is None:
             return False
@@ -227,28 +232,28 @@ class ConfigStore:
         configs = []
         config_dir = self.config_dir or get_config_dir()
         for filename in os.listdir(config_dir):
-            if filename.endswith(('.yaml', '.yml')):
+            if filename.endswith((".yaml", ".yml")):
                 filepath = os.path.join(config_dir, filename)
                 try:
                     config_file = ConfigFile.from_file(filepath)
                 except KeyError:
-                    #logger.warning(f"Skipping non-config YAML file in {config_dir}: {filename}")
+                    # logger.warning(f"Skipping non-config YAML file in {config_dir}: {filename}")
                     continue
                 configs.append(config_file)
         return configs
 
     def __enter__(self):
         return self
-    
+
     def __exit__(self, exc_type, exc_value, traceback):
         if not self.keep_in_memory:
             self.configs = None
-    
+
     # Main method called to retrieve a config file for a dataset and primitives class
     def select_and_get_config(
         self,
         dataset: Any,
-        selector : ConfigSelector,
+        selector: ConfigSelector,
     ) -> ConfigFile:
         """
         Given an input dataset and a primitive class to run, select a config file.
@@ -276,7 +281,7 @@ class ConfigStore:
     # Dict interface
     def __iter__(self):
         return iter(self.configs)
-    
+
     def __len__(self):
         return len(self.configs)
 
@@ -289,21 +294,22 @@ class ConfigStore:
     def __delitem__(self, key):
         del self.configs[key]
 
-    def __contains__(self, config_name : str):
+    def __contains__(self, config_name: str):
         return config_name in self.configs
 
 
 class AmbiguousConfigError(ValueError):
     pass
 
+
 class NoConfigFoundError(ValueError):
     pass
 
 
-def _get_nested(meta : Any, path : str) -> Any:
+def _get_nested(meta: Any, path: str) -> Any:
     """Resolve a dotted path against dict-like or attribute-like metadata."""
     value = meta
-    for part in path.split('.'):
+    for part in path.split("."):
         if value is None:
             return None
         if isinstance(value, dict):
@@ -314,14 +320,13 @@ def _get_nested(meta : Any, path : str) -> Any:
 
 
 class ConfigSelector(CalibrationSelector):
-
     _CUSTOM_FILTERS: dict[str, Callable[[Any, dict], bool]] = {}
 
     def __init__(
         self,
-        class_name : str | type,
-        context : dict | None = None,
-        skip_filters : list[str] = None,
+        class_name: str | type,
+        context: dict | None = None,
+        skip_filters: list[str] = None,
     ):
         self.class_name = class_name
         self.context = context or {}
@@ -329,7 +334,7 @@ class ConfigSelector(CalibrationSelector):
 
     #### API ####
 
-    def select(self, meta, candidates : list[ConfigFile]) -> ConfigFile | None:
+    def select(self, meta, candidates: list[ConfigFile]) -> ConfigFile | None:
         """
         Select the most appropriate config file for the given metadata.
 
@@ -347,10 +352,12 @@ class ConfigSelector(CalibrationSelector):
         """
         result = self._select(meta, candidates)
         if result is None:
-            raise NoConfigFoundError(f"No config file could be selected for class {self.class_name} and the given metadata.")
+            raise NoConfigFoundError(
+                f"No config file could be selected for class {self.class_name} and the given metadata.",
+            )
         return result
 
-    def _select(self, meta, candidates : list[ConfigFile]) -> ConfigFile | None:
+    def _select(self, meta, candidates: list[ConfigFile]) -> ConfigFile | None:
         """
         Internal method to perform the core config file selection logic.
 
@@ -375,7 +382,7 @@ class ConfigSelector(CalibrationSelector):
         result = self.select_best(meta, candidates)
         return result
 
-    def get_candidates(self, meta, candidates : list[ConfigFile]) -> ConfigFile:
+    def get_candidates(self, meta, candidates: list[ConfigFile]) -> ConfigFile:
         """
         Select the most appropriate config file for the given metadata.
 
@@ -412,14 +419,16 @@ class ConfigSelector(CalibrationSelector):
 
         return candidates
 
-    def select_best(self, meta, candidates : list[ConfigFile]) -> ConfigFile:
+    def select_best(self, meta, candidates: list[ConfigFile]) -> ConfigFile:
 
         if len(candidates) == 0:
             raise NoConfigFoundError(f"No config files available for class {self.class_name}.")
 
         if len(candidates) > 1:
-            raise AmbiguousConfigError(f"Multiple config files for class {self.class_name} match the given dataset and context. Must specify a more specific config.")
-        
+            raise AmbiguousConfigError(
+                f"Multiple config files for class {self.class_name} match the given dataset and context. Must specify a more specific config.",
+            )
+
         # NOTE: Config files are versioned by the DRP,
         # so only one should remain
         candidate = candidates[0]
@@ -428,7 +437,7 @@ class ConfigSelector(CalibrationSelector):
 
     #### Filters ####
 
-    def _filter_class(self, candidates : list[ConfigFile]) -> list[ConfigFile]:
+    def _filter_class(self, candidates: list[ConfigFile]) -> list[ConfigFile]:
         """
         Filter config files by the primitive or pipeline class they are meant to configure.
 
@@ -445,18 +454,15 @@ class ConfigSelector(CalibrationSelector):
         if isinstance(self.class_name, type):
             class_name = self.class_name.__name__
         else:
-            class_name = self.class_name.rsplit('.', 1)[-1]
-        candidates_out = [
-            cf for cf in candidates
-            if cf.class_name.rsplit('.', 1)[-1] == class_name
-        ]
+            class_name = self.class_name.rsplit(".", 1)[-1]
+        candidates_out = [cf for cf in candidates if cf.class_name.rsplit(".", 1)[-1] == class_name]
 
         if len(candidates_out) == 0:
             raise ValueError(f"No config files match the class '{class_name}'.")
-        
+
         return candidates_out
 
-    def _filter_instrument_era(self, meta, candidates : list[ConfigFile]) -> list[ConfigFile]:
+    def _filter_instrument_era(self, meta, candidates: list[ConfigFile]) -> list[ConfigFile]:
         """
         Filter candidates by the valid instrument_era range.
 
@@ -472,24 +478,17 @@ class ConfigSelector(CalibrationSelector):
         filtered_candidates : list[ConfigFile]
             The filtered list of config files that match the instrument era.
         """
-        era = _get_nested(meta, 'instrument_era')
+        era = _get_nested(meta, "instrument_era")
         if era is None:
             return candidates
         era = Version(era)
         candidates_out = []
         for cf in candidates:
-
             # The valid instrument era for this config file
-            valid_era = cf.context.get('instrument_era')
+            valid_era = cf.context.get("instrument_era")
 
             # No era specified
-            if (
-                valid_era is None
-                or (
-                    isinstance(valid_era, str)
-                    and valid_era.lower() == 'any'
-                )
-            ):
+            if valid_era is None or (isinstance(valid_era, str) and valid_era.lower() == "any"):
                 candidates_out.append(cf)
                 continue
 
@@ -499,7 +498,7 @@ class ConfigSelector(CalibrationSelector):
 
             def _to_version(bound):
                 """None or 'any' means unbounded; otherwise parse as a Version."""
-                if bound is None or (isinstance(bound, str) and bound.lower() == 'any'):
+                if bound is None or (isinstance(bound, str) and bound.lower() == "any"):
                     return None
                 return Version(bound)
 
@@ -511,7 +510,7 @@ class ConfigSelector(CalibrationSelector):
 
         return candidates_out
 
-    def _filter_instrument_mode(self, meta, candidates : list[ConfigFile]) -> list[ConfigFile]:
+    def _filter_instrument_mode(self, meta, candidates: list[ConfigFile]) -> list[ConfigFile]:
         """
         Filter candidates by instrument mode.
 
@@ -527,15 +526,14 @@ class ConfigSelector(CalibrationSelector):
         filtered_candidates : list[ConfigFile]
             The filtered list of config files that match the instrument mode.
         """
-        inst_mode = _get_nested(meta, 'instrument_mode')
+        inst_mode = _get_nested(meta, "instrument_mode")
         if inst_mode is None:
             return candidates
         inst_mode = inst_mode.lower()
         candidates_out = []
         for cf in candidates:
-
             # Valid instrument modes for this config file
-            inst_mode_valid = cf.context.get('instrument_mode')
+            inst_mode_valid = cf.context.get("instrument_mode")
 
             # Applies to all modes
             if inst_mode_valid is None:
@@ -547,18 +545,17 @@ class ConfigSelector(CalibrationSelector):
             elif isinstance(inst_mode_valid, list):
                 inst_mode_valid = [m.lower() for m in inst_mode_valid]
             else:
-                raise ValueError(f"Invalid instrument_mode type in config {cf.name}: {inst_mode_valid}")
+                raise ValueError(
+                    f"Invalid instrument_mode type in config {cf.name}: {inst_mode_valid}",
+                )
 
             # Check if the dataset's instrument mode matches any of the valid modes
-            if (
-                inst_mode in inst_mode_valid
-                or 'any' in inst_mode_valid
-            ):
+            if inst_mode in inst_mode_valid or "any" in inst_mode_valid:
                 candidates_out.append(cf)
 
         return candidates_out
 
-    def _filter_ifs_mode(self, meta, candidates : list[ConfigFile]):
+    def _filter_ifs_mode(self, meta, candidates: list[ConfigFile]):
         """
         Filter candidates by IFS mode.
 
@@ -574,17 +571,16 @@ class ConfigSelector(CalibrationSelector):
         filtered_candidates : list[ConfigFile]
             The filtered list of config files that match the IFS mode.
         """
-        ifs_mode = getattr(meta.instrument, 'ifs_mode', None)
+        ifs_mode = getattr(meta.instrument, "ifs_mode", None)
         if ifs_mode is None:
             return candidates
         ifs_mode = ifs_mode.lower()
-        if ifs_mode != 'ifs':
+        if ifs_mode != "ifs":
             return candidates
         candidates_out = []
         for cf in candidates:
-
             # Valid instrument modes for this config file
-            inst_mode_valid = cf.context.get('ifs_mode')
+            inst_mode_valid = cf.context.get("ifs_mode")
 
             # Applies to all modes
             if inst_mode_valid is None:
@@ -596,18 +592,17 @@ class ConfigSelector(CalibrationSelector):
             elif isinstance(inst_mode_valid, list):
                 inst_mode_valid = [m.lower() for m in inst_mode_valid]
             else:
-                raise ValueError(f"Invalid instrument_mode type in config {cf.name}: {inst_mode_valid}")
+                raise ValueError(
+                    f"Invalid instrument_mode type in config {cf.name}: {inst_mode_valid}",
+                )
 
             # Check if the dataset's instrument mode matches any of the valid modes
-            if (
-                ifs_mode in inst_mode_valid
-                or 'any' in inst_mode_valid
-            ):
+            if ifs_mode in inst_mode_valid or "any" in inst_mode_valid:
                 candidates_out.append(cf)
 
         return candidates_out
 
-    def _filter_quicklook(self, candidates : list[ConfigFile]):
+    def _filter_quicklook(self, candidates: list[ConfigFile]):
         """
         Filter candidates by the quicklook flag (``self.quicklook``).
 
@@ -643,17 +638,17 @@ class ConfigSelector(CalibrationSelector):
         filtered_candidates : list[ConfigFile]
             The filtered list of config files that match the quicklook criteria.
         """
-        ql_input = self.context.get('quicklook')
+        ql_input = self.context.get("quicklook")
         if ql_input is None:
             ql_input = False
 
-        matched = [cf for cf in candidates if cf.context['quicklook'] is ql_input]
+        matched = [cf for cf in candidates if cf.context["quicklook"] is ql_input]
         if matched:
             return matched
 
-        return [cf for cf in candidates if cf.context['quicklook'] is None]
+        return [cf for cf in candidates if cf.context["quicklook"] is None]
 
-    def _filter_processing_mode(self, candidates : list[ConfigFile]) -> list[ConfigFile]:
+    def _filter_processing_mode(self, candidates: list[ConfigFile]) -> list[ConfigFile]:
         """
         Filter candidates by the processing mode (``self.context.processing_mode``).
 
@@ -673,22 +668,24 @@ class ConfigSelector(CalibrationSelector):
         filtered_candidates : list[ConfigFile]
             The filtered list of config files that match the processing mode criteria.
         """
-        pm_input = self.context.get('processing_mode')
+        pm_input = self.context.get("processing_mode")
         if pm_input is None:
             return candidates
 
-        matched = [cf for cf in candidates if cf.context['processing_mode'] == pm_input]
+        matched = [cf for cf in candidates if cf.context["processing_mode"] == pm_input]
         if matched:
             return matched
 
-        return [cf for cf in candidates if cf.context['processing_mode'] is None]
+        return [cf for cf in candidates if cf.context["processing_mode"] is None]
 
     @classmethod
     def register_filter(cls, key: str):
         """Register custom match logic for a selection key with non-equality semantics."""
+
         def _register(fn):
             cls._CUSTOM_FILTERS[key] = fn
             return fn
+
         return _register
 
     @classmethod
@@ -699,6 +696,7 @@ class ConfigSelector(CalibrationSelector):
 
 #### Utility methods for config file handling ####
 
+
 def get_config_dir():
     config_dir = importlib.resources.files(_PKG_NAME).joinpath("configs")
     if config_dir.is_dir():
@@ -707,7 +705,7 @@ def get_config_dir():
         raise FileNotFoundError("Config directory not found in hispecdrp.configs")
 
 
-def get_config_filepath(config_file : str) -> str:
+def get_config_filepath(config_file: str) -> str:
     """
     Resolve the path to a configuration file.
 
@@ -739,41 +737,46 @@ def get_config_filepath(config_file : str) -> str:
     raise FileNotFoundError(f"No valid config file found for: {config_file}")
 
 
-def _load_yaml_config_file(config_filepath : str) -> dict:
-    with open(config_filepath, 'r') as f:
+def _load_yaml_config_file(config_filepath: str) -> dict:
+    with open(config_filepath) as f:
         return yaml.safe_load(f)
 
 
-def load_config_file(config_filepath : str) -> dict:
+def load_config_file(config_filepath: str) -> dict:
     """
     Read a configuration file and return its contents as a dictionary."""
     ext = os.path.splitext(config_filepath)[1].lower()
     is_file = os.path.isfile(config_filepath)
     if not is_file:
         raise FileNotFoundError(f"Config file not found: {config_filepath}")
-    if config_filepath.endswith(('.yaml', '.yml')):
+    if config_filepath.endswith((".yaml", ".yml")):
         return _load_yaml_config_file(config_filepath)
-    raise ValueError(f"Unsupported config file extension: {ext}. Only .yaml and .yml are supported.")
+    raise ValueError(
+        f"Unsupported config file extension: {ext}. Only .yaml and .yml are supported.",
+    )
+
 
 def get_primitive_class(name: str) -> type | None:
     """
     Lazily resolve and return a primitive or pipeline class.
-    
+
     Accepts:
     - Short class name: "AssignWCSStep"
     - Full dot path: "some_external_pkg.module.CustomStep"
     """
     from ..primitives import PRIMITIVE_REGISTER
+
     return PRIMITIVE_REGISTER[name]
 
 
 def get_pipeline_class(name: str) -> type | None:
     """
     Lazily resolve and return a primitive or pipeline class.
-    
+
     Accepts:
     - Short class name: "AssignWCSStep"
     - Full dot path: "some_external_pkg.module.CustomStep"
     """
     from ..pipelines import PIPELINE_REGISTER
+
     return PIPELINE_REGISTER[name]

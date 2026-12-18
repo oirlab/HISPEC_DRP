@@ -17,6 +17,7 @@ from .. import datamodels
 from ..pipelines import Stage0Pipeline, Stage1Pipeline, Stage2Pipeline
 from .simulate_cals import get_zemax_sim_cal_paths
 
+
 logger = logging.getLogger(__name__)
 
 __all__ = ["run_e2e_sim_stellar_rv"]
@@ -74,23 +75,23 @@ def run_e2e_sim_stellar_rv(
 
     cals = get_zemax_sim_cal_paths(model.meta.spectrograph)
     stage0_defaults = {
-        'dq_init': {'dq': cals['dq']},
-        'saturation_check': {'saturation': cals['saturation']},
-        'bias_sub': {'bias': cals['bias']},
-        'nonlin_corr': {'nonlin': cals['nonlin']},
-        'jump_detec': {'gain': cals['gain'], 'rn': cals['rn']},
-        'ramp_fit': {'gain': cals['gain'], 'rn': cals['rn']},
-        'dark_sub': {'dark': cals['dark']},
-        'gain_corr': {'gain': cals['gain']},
-        'detflat_corr': {'detflat': cals['detflat']},
+        "dq_init": {"dq": cals["dq"]},
+        "saturation_check": {"saturation": cals["saturation"]},
+        "bias_sub": {"bias": cals["bias"]},
+        "nonlin_corr": {"nonlin": cals["nonlin"]},
+        "jump_detec": {"gain": cals["gain"], "rn": cals["rn"]},
+        "ramp_fit": {"gain": cals["gain"], "rn": cals["rn"]},
+        "dark_sub": {"dark": cals["dark"]},
+        "gain_corr": {"gain": cals["gain"]},
+        "detflat_corr": {"detflat": cals["detflat"]},
     }
     stage1_defaults = {
-        'spec_extract': {'tracepos': cals['tracepos'], 'traceprof': cals['traceprof']},
-        'set_wavesol': {'wavesol': cals['zemax_wavesol']},
+        "spec_extract": {"tracepos": cals["tracepos"], "traceprof": cals["traceprof"]},
+        "set_wavesol": {"wavesol": cals["zemax_wavesol"]},
     }
     stage2_defaults = {
-        'blaze_corr': {'fiberflat': cals['fiberflat']},
-        'sky_sub': {'fiberflat': cals['fiberflat']},
+        "blaze_corr": {"fiberflat": cals["fiberflat"]},
+        "sky_sub": {"fiberflat": cals["fiberflat"]},
     }
 
     products = {}
@@ -102,7 +103,7 @@ def run_e2e_sim_stellar_rv(
             output_dir=output_dir,
             save_result=save_result,
         )
-        products['L0'] = model
+        products["L0"] = model
     if isinstance(model, datamodels.L0Model):
         logger.info("Running Stage 1 on the L0.")
         model = Stage1Pipeline.call(
@@ -111,9 +112,9 @@ def run_e2e_sim_stellar_rv(
             output_dir=output_dir,
             save_result=save_result,
         )
-        products['L1'] = model
+        products["L1"] = model
     logger.info("Running Stage 2 on the L1.")
-    products['L2'] = Stage2Pipeline.call(
+    products["L2"] = Stage2Pipeline.call(
         model,
         primitives=_merge_params(stage2_defaults, stage2_params),
         output_dir=output_dir,

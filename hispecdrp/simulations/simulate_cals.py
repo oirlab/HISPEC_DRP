@@ -13,8 +13,8 @@ which need one frame per illuminated fiber. Nothing is coadded.
 `make_gascell_L0` simulates gas cell inputs; nothing from it goes in the calibrations.
 """
 
+from datetime import UTC, datetime
 import os
-from datetime import datetime, timezone
 
 import astropy.time
 import astropy.units as u
@@ -22,13 +22,19 @@ import numpy as np
 
 from .. import datamodels
 from ..calibrations import HISPECCalibrationStore
-from ..pipelines import ProcessFiberflatsPipeline, ProcessHCLPipeline, ProcessLFCPipeline, Stage1Pipeline
+from ..pipelines import (
+    ProcessFiberflatsPipeline,
+    ProcessHCLPipeline,
+    ProcessLFCPipeline,
+    Stage1Pipeline,
+)
 from ..primitives.blaze_correction.blaze_correction_primitive import lamp_spectrum_shape
-from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
 from ..primitives.line_fitting.fit_hcl_lines_primitive import HCL_LINELIST_FILENAME, _read_linelist
+from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
 from ..primitives.wavesol.gascell_utils import read_gascell_fts
 from ..utils.resources import get_resource_path
 from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
+
 
 __all__ = [
     "add_noise_L0",
@@ -47,10 +53,10 @@ __all__ = [
     "normalize_whitelight",
 ]
 
-#DATETIME_OBS = "2026-08-26T00:00:00.000"
-DATETIME_OBS = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+# DATETIME_OBS = "2026-08-26T00:00:00.000"
+DATETIME_OBS = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
 SHAPE = datamodels.HISPECConfig.DETECTOR_SIZE
-FIBERS = [i for i in range(1, datamodels.HISPECConfig.num_fibers+1)]
+FIBERS = list(range(1, datamodels.HISPECConfig.num_fibers + 1))
 
 # Temperature (K) of the white-light lamp of the simulated fiberflats and gas-cell frames.
 LAMP_TEMPERATURE = 1000.0
@@ -73,13 +79,14 @@ def _register(model, register: bool = True):
 #### L0 noise #########
 #######################
 
+
 def add_noise_L0(
-    model : datamodels.DataModel,
-    max_snr : float,
-    exposure_time : float | None = None,
-    rn : float = 1.0,
-    copy : bool = False,
-    solve_for : str = 'rate',
+    model: datamodels.DataModel,
+    max_snr: float,
+    exposure_time: float | None = None,
+    rn: float = 1.0,
+    copy: bool = False,
+    solve_for: str = "rate",
 ):
     """
     Bring a noiseless L0 rate map to a peak SNR, then add Poisson and read noise.
@@ -117,21 +124,23 @@ def add_noise_L0(
         Model with noisy ``rate``, ``rate_err`` in e-/s, and ``rate_var_poisson`` and
         ``rate_var_rnoise`` in (e-/s)^2.
     """
-    if solve_for not in ('rate', 'exposure_time'):
+    if solve_for not in ("rate", "exposure_time"):
         raise ValueError(f"solve_for must be 'rate' or 'exposure_time', got {solve_for!r}")
-    if solve_for == 'exposure_time' and exposure_time is not None:
-        raise ValueError("exposure_time is solved for with solve_for='exposure_time'; don't pass it")
+    if solve_for == "exposure_time" and exposure_time is not None:
+        raise ValueError(
+            "exposure_time is solved for with solve_for='exposure_time'; don't pass it",
+        )
     if copy:
         model = model.copy()
     rate = np.asarray(model.rate, dtype=np.float64)
     peak_rate = np.nanmax(rate)
 
     # Peak counts N with N / sqrt(N + rn^2) = max_snr
-    snr2 = float(max_snr)**2
+    snr2 = float(max_snr) ** 2
     peak_counts = (snr2 + np.sqrt(snr2**2 + 4 * snr2 * rn**2)) / 2
 
     # Reach the peak counts by scaling the rate, or by choosing the exposure time
-    if solve_for == 'rate':
+    if solve_for == "rate":
         if exposure_time is None:
             exposure_time = model.meta.exposure_time or 60.0
         t = float(exposure_time)
@@ -157,9 +166,10 @@ def add_noise_L0(
 #### Detector cals ######
 #########################
 
+
 def make_dq_array_refchan(
-    shape : tuple[int, int] | None = None,
-    refpix : bool = True
+    shape: tuple[int, int] | None = None,
+    refpix: bool = True,
 ) -> np.ndarray:
     """DQ map with the 4 reference pixels on every edge and the 64-column reference channel flagged."""
     if shape is None:
@@ -168,7 +178,7 @@ def make_dq_array_refchan(
     if refpix:
         Nrefpix = 4
         channel_size = 64
-        refpix_dq_val = datamodels.DQ_FLAGS['REFERENCE_PIXEL']
+        refpix_dq_val = datamodels.DQ_FLAGS["REFERENCE_PIXEL"]
         dq[:, :Nrefpix] |= refpix_dq_val
         dq[:, -Nrefpix:] |= refpix_dq_val
         dq[:Nrefpix, :] |= refpix_dq_val
@@ -178,18 +188,18 @@ def make_dq_array_refchan(
 
 
 def make_stage0_cals(
-    shape : tuple[int, int],
-    nonlin_coeffs : np.ndarray | None = None,
-    meta : dict | None = None,
-    read_noise : float | None = 5.0,
-    gain : float | None = 1.1,
-    bias : float | None = 1000.0,
-    kTC_noise : float | None = 50.0,
-    dark_current : float | None = 0.0,
-    flat_level : float | None = 1.0,
-    dq : np.ndarray | None = None,
-    sat_thresh : int | None = None,
-    register : bool = True,
+    shape: tuple[int, int],
+    nonlin_coeffs: np.ndarray | None = None,
+    meta: dict | None = None,
+    read_noise: float | None = 5.0,
+    gain: float | None = 1.1,
+    bias: float | None = 1000.0,
+    kTC_noise: float | None = 50.0,
+    dark_current: float | None = 0.0,
+    flat_level: float | None = 1.0,
+    dq: np.ndarray | None = None,
+    sat_thresh: int | None = None,
+    register: bool = True,
 ) -> dict:
     """Stage 0 detector cals of shape (Nrows, Ncols), each a constant map.
 
@@ -207,46 +217,49 @@ def make_stage0_cals(
 
     # --- Create DQ init map ---
     if dq is not None:
-        cals['dq'] = datamodels.DQModel(dq=dq, meta=meta)
+        cals["dq"] = datamodels.DQModel(dq=dq, meta=meta)
     else:
-        cals['dq'] = datamodels.DQModel(shape=shape, meta=meta)
-    dq_kwargs = {'dq': cals['dq'].dq} if dq is not None else {}
+        cals["dq"] = datamodels.DQModel(shape=shape, meta=meta)
+    dq_kwargs = {"dq": cals["dq"].dq} if dq is not None else {}
 
     if nonlin_coeffs is not None:
-        nonlin_coeffs = np.broadcast_to(nonlin_coeffs[::-1, None, None], (np.size(nonlin_coeffs), *shape))
+        nonlin_coeffs = np.broadcast_to(
+            nonlin_coeffs[::-1, None, None],
+            (np.size(nonlin_coeffs), *shape),
+        )
         nonlin_max = np.full(shape, fill_value=0.9 * np.iinfo(np.uint16).max, dtype=np.uint16)
-        cals['nonlin'] = datamodels.NonlinearCorrectionModel(
+        cals["nonlin"] = datamodels.NonlinearCorrectionModel(
             coeffs=nonlin_coeffs,
             nonlin_thresh=nonlin_max,
             nonlin_max=nonlin_max,
-            dq=cals['dq'].dq,
+            dq=cals["dq"].dq,
             meta=meta,
         )
 
     # --- Create saturation threshold map ---
     if sat_thresh is not None:
-        cals['saturation'] = datamodels.SaturationModel(
+        cals["saturation"] = datamodels.SaturationModel(
             sat_thresh=np.full(shape, sat_thresh, dtype=np.uint16),
             meta=meta,
             **dq_kwargs,
         )
     else:
-        cals['saturation'] = datamodels.SaturationModel(shape=shape, meta=meta, **dq_kwargs)
+        cals["saturation"] = datamodels.SaturationModel(shape=shape, meta=meta, **dq_kwargs)
 
     # --- Create gain map ---
     if gain is not None:
-        cals['gain'] = datamodels.GainModel(
+        cals["gain"] = datamodels.GainModel(
             gain=np.full(shape, gain, dtype=np.float32),
             cov=np.zeros((2, 2, *shape), dtype=np.float32),
             meta=meta,
             **dq_kwargs,
         )
 
-    gain_map = cals['gain'].gain if 'gain' in cals else np.ones(shape, dtype=np.float32)
+    gain_map = cals["gain"].gain if "gain" in cals else np.ones(shape, dtype=np.float32)
 
     # --- Create bias map ---
     if bias is not None:
-        cals['bias'] = datamodels.BiasModel(
+        cals["bias"] = datamodels.BiasModel(
             bias=np.full(shape, bias / gain_map, dtype=np.float32),  # Bias DataModel in DN
             ktc=np.full(shape, kTC_noise / gain_map, dtype=np.float32),  # KTC noise in DN RMS
             meta=meta,
@@ -255,23 +268,28 @@ def make_stage0_cals(
 
     # --- Create read noise map ---
     if read_noise is not None:
-        cals['rn'] = datamodels.ReadNoiseModel(
-            rn=np.full(shape, read_noise, dtype=np.float32) / gain_map,  # read noise DataModel in DN RMS
+        cals["rn"] = datamodels.ReadNoiseModel(
+            rn=np.full(shape, read_noise, dtype=np.float32)
+            / gain_map,  # read noise DataModel in DN RMS
             meta=meta,
             **dq_kwargs,
         )
 
     # --- Create dark current map ---
     if dark_current is not None:
-        cals['dark'] = datamodels.DarkModel(
-            rate=np.full(shape, dark_current / gain_map, dtype=np.float32),  # dark current DataModel in DN
+        cals["dark"] = datamodels.DarkModel(
+            rate=np.full(
+                shape,
+                dark_current / gain_map,
+                dtype=np.float32,
+            ),  # dark current DataModel in DN
             meta=meta,
             **dq_kwargs,
         )
 
     # --- Create detector flat ---
     if flat_level is not None:
-        cals['detflat'] = datamodels.DetectorFlatModel(
+        cals["detflat"] = datamodels.DetectorFlatModel(
             flat=np.full(shape, flat_level, dtype=np.float32),
             meta=meta,
             **dq_kwargs,
@@ -288,20 +306,21 @@ def make_stage0_cals(
 #### ZEMAX wavelength solution ####
 #######################################
 
-def make_zemax_wavesol(spectrograph: str, register : bool = True):
+
+def make_zemax_wavesol(spectrograph: str, register: bool = True):
     """The wavelength solution of the HDF model as a SimulatedWavesolModel (cal type ``zemax_wavesol``).
 
     Returns the path of the registered cal, or the model if register is False.
     """
     wave = get_zemax_wavelength_solution(spectrograph)
     model = datamodels.SimulatedWavesolModel(
-        meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
+        meta={"spectrograph": spectrograph, "datetime_obs": DATETIME_OBS, "origin": "KECK"},
     )
     for fiber in wave:
         orders = list(wave[fiber].keys())
         arr2d = np.full((len(orders), 4096), np.nan, dtype=np.float64)
         for i, order in enumerate(orders):
-            arr2d[i, :] = wave[fiber][order]['wavelength']
+            arr2d[i, :] = wave[fiber][order]["wavelength"]
         model[fiber].wave = arr2d
     return _register(model, register)
 
@@ -310,7 +329,12 @@ def make_zemax_wavesol(spectrograph: str, register : bool = True):
 #### Fiberflats ####
 ###################
 
-def normalize_whitelight(wave: np.ndarray, spec: np.ndarray, flux_int: float = 100E-9) -> np.ndarray:
+
+def normalize_whitelight(
+    wave: np.ndarray,
+    spec: np.ndarray,
+    flux_int: float = 100e-9,
+) -> np.ndarray:
     """Scale spec so its integral over wave is flux_int."""
     return spec * (flux_int / np.trapezoid(spec, wave))
 
@@ -329,11 +353,19 @@ def make_fiberflat_L0(
     """
     do_fibers = [int(f) for f in np.atleast_1d(do_fibers)]
     dq = make_dq_array_refchan()
-    meta = {'datetime_obs': DATETIME_OBS, 'spectrograph': spectrograph, 'exposure_type': 'SPEC', 'exposure_time': 60.0}
-    mjd_start = astropy.time.Time(meta['datetime_obs'], format='isot', scale='utc').mjd
+    meta = {
+        "datetime_obs": DATETIME_OBS,
+        "spectrograph": spectrograph,
+        "exposure_type": "SPEC",
+        "exposure_time": 60.0,
+    }
+    mjd_start = astropy.time.Time(meta["datetime_obs"], format="isot", scale="utc").mjd
 
     input_wave = np.arange(0.9, 2.5, 2.5e-6) * u.micron
-    input_flux = normalize_whitelight(input_wave.value, lamp_spectrum_shape(input_wave.value, temperature_k=LAMP_TEMPERATURE))
+    input_flux = normalize_whitelight(
+        input_wave.value,
+        lamp_spectrum_shape(input_wave.value, temperature_k=LAMP_TEMPERATURE),
+    )
     srm = SimulateRateMap(spectrograph)
     for fiber in do_fibers:
         srm.set_fiber_spectrum(
@@ -350,20 +382,27 @@ def make_fiberflat_L0(
         rate_var_rnoise=np.zeros_like(rate),
         rate_var_poisson=np.zeros_like(rate),
         dq=dq,
-        mid_time=np.full(rate.shape, mjd_start + (meta['exposure_time'] / 2) / 86400, dtype=np.float64),
+        mid_time=np.full(
+            rate.shape,
+            mjd_start + (meta["exposure_time"] / 2) / 86400,
+            dtype=np.float64,
+        ),
         meta=meta,
     )
-    model.meta.target_name = 'FIBERFLAT'
+    model.meta.target_name = "FIBERFLAT"
     model.meta.noiseless = True
     for fiber in range(1, model.num_fibers + 1):
         setattr(
             model.meta,
-            f'object_fiber{fiber}',
-            'WHITELIGHT' if fiber in do_fibers else 'BLOCKED'
+            f"object_fiber{fiber}",
+            "WHITELIGHT" if fiber in do_fibers else "BLOCKED",
         )
-    #model.config.set_meta_defaults(model)
+    # model.config.set_meta_defaults(model)
     if output_dir is not None:
-        model.save(output_dir=output_dir, suffix='FIBERFLAT-FIB' + ''.join(str(f) for f in do_fibers))
+        model.save(
+            output_dir=output_dir,
+            suffix="FIBERFLAT-FIB" + "".join(str(f) for f in do_fibers),
+        )
     return model
 
 
@@ -376,18 +415,26 @@ def make_fiberflat_cals(fiberflats_L0: list, register: bool = True, wavesol=None
     """
     ff_models_L0 = [datamodels.open(ff) for ff in fiberflats_L0]
     primitives = {
-        'register_tracepos_cal': {'run': False},
-        'register_traceprof_cal': {'run': False},
-        'register_fiberflat_cal': {'run': False},
+        "register_tracepos_cal": {"run": False},
+        "register_traceprof_cal": {"run": False},
+        "register_fiberflat_cal": {"run": False},
     }
     if wavesol is not None:
-        primitives['set_wavesol'] = {'wavesol': wavesol}
-    ff_results = ProcessFiberflatsPipeline.call(ff_models_L0, primitives=primitives, save_result=False)
+        primitives["set_wavesol"] = {"wavesol": wavesol}
+    ff_results = ProcessFiberflatsPipeline.call(
+        ff_models_L0,
+        primitives=primitives,
+        save_result=False,
+    )
 
     paths = {}
-    for key, name in (('trace_pos', 'tracepos'), ('trace_prof', 'traceprof'), ('fiberflat', 'fiberflat')):
+    for key, name in (
+        ("trace_pos", "tracepos"),
+        ("trace_prof", "traceprof"),
+        ("fiberflat", "fiberflat"),
+    ):
         model = ff_results[key]
-        model.meta.origin = 'KECK'
+        model.meta.origin = "KECK"
         paths[name] = _register(model, register)
     return paths
 
@@ -395,6 +442,7 @@ def make_fiberflat_cals(fiberflats_L0: list, register: bool = True, wavesol=None
 ############
 #### LFC ####
 ############
+
 
 def make_lfc_L0(
     spectrograph: str,
@@ -404,10 +452,10 @@ def make_lfc_L0(
     Simulate a noiseless LFC rate map in all three fibers.
     """
     SPEC = spectrograph[0].upper()
-    lfc_params = datamodels.HISPECConfig.lfc_params[f'LFC-{SPEC}']
+    lfc_params = datamodels.HISPECConfig.lfc_params[f"LFC-{SPEC}"]
     lfc_wavelengths, _, _ = gen_lfc_modes(
-        nu0=lfc_params['nu0'],
-        delta_nu=lfc_params['delta_nu'],
+        nu0=lfc_params["nu0"],
+        delta_nu=lfc_params["delta_nu"],
         wave_min=0.96,
         wave_max=2.5,
     )
@@ -425,20 +473,27 @@ def make_lfc_L0(
     model = datamodels.L0Model(
         rate=rate,
         meta={
-            'spectrograph': spectrograph,
-            'datetime_obs': DATETIME_OBS,
-            'target_name': f'LFC-{SPEC}',
-            'object_fiber1': f'LFC-{SPEC}',
-            'object_fiber2': f'LFC-{SPEC}',
-            'object_fiber3': f'LFC-{SPEC}',
-            'origin': 'KECK',
-            'noiseless': True,
+            "spectrograph": spectrograph,
+            "datetime_obs": DATETIME_OBS,
+            "target_name": f"LFC-{SPEC}",
+            "object_fiber1": f"LFC-{SPEC}",
+            "object_fiber2": f"LFC-{SPEC}",
+            "object_fiber3": f"LFC-{SPEC}",
+            "origin": "KECK",
+            "noiseless": True,
         },
     )
     return model
 
 
-def make_lfc_cals(lfc_L0, tracepos, traceprof, fiberflat, register: bool = True, wavesol=None) -> dict:
+def make_lfc_cals(
+    lfc_L0,
+    tracepos,
+    traceprof,
+    fiberflat,
+    register: bool = True,
+    wavesol=None,
+) -> dict:
     """Run Stage1Pipeline and then ProcessLFCPipeline with default settings on the LFC L0 (a model or path)
     to make the LFC wavesol and LSF cals.
 
@@ -449,25 +504,25 @@ def make_lfc_cals(lfc_L0, tracepos, traceprof, fiberflat, register: bool = True,
     with one wavesol and one LSF. Returns ``{name: path}`` of the registered cals, or
     ``{name: model}`` if register is False.
     """
-    stage1_primitives = {'spec_extract': {'tracepos': tracepos, 'traceprof': traceprof}}
+    stage1_primitives = {"spec_extract": {"tracepos": tracepos, "traceprof": traceprof}}
     if wavesol is not None:
-        stage1_primitives['set_wavesol'] = {'wavesol': wavesol}
+        stage1_primitives["set_wavesol"] = {"wavesol": wavesol}
     models_L1 = Stage1Pipeline.call(
         [datamodels.open(lfc_L0)],
         save_result=False,
         primitives=stage1_primitives,
     )
     primitives = {
-        'blaze_corr': {'fiberflat': fiberflat},
-        'register_wave_cal': {'run': False},
-        'register_lsf_cal': {'run': False},
+        "blaze_corr": {"fiberflat": fiberflat},
+        "register_wave_cal": {"run": False},
+        "register_lsf_cal": {"run": False},
     }
     result = ProcessLFCPipeline.call(models_L1, primitives=primitives, save_result=False)
-    (wavesol,) = result['wavesol']
-    (lsf,) = result['lsf']
+    (wavesol,) = result["wavesol"]
+    (lsf,) = result["lsf"]
     paths = {}
-    for name, model in (('lfc_wavesol', wavesol), ('lsf', lsf)):
-        model.meta.origin = 'KECK'
+    for name, model in (("lfc_wavesol", wavesol), ("lsf", lsf)):
+        model.meta.origin = "KECK"
         paths[name] = _register(model, register)
     return paths
 
@@ -475,6 +530,7 @@ def make_lfc_cals(lfc_L0, tracepos, traceprof, fiberflat, register: bool = True,
 #####################################
 #### Hollow cathode lamp (HCL) ####
 #####################################
+
 
 def make_hcl_L0(
     spectrograph: str,
@@ -505,17 +561,17 @@ def make_hcl_L0(
     model = datamodels.L0Model(
         rate=rate,
         meta={
-            'spectrograph': spectrograph,
-            'datetime_obs': DATETIME_OBS,
-            'exposure_type': 'SPEC',
-            'exposure_time': 60.0,
-            'target_name': 'HCL',
-            'origin': 'KECK',
-            'noiseless': True,
+            "spectrograph": spectrograph,
+            "datetime_obs": DATETIME_OBS,
+            "exposure_type": "SPEC",
+            "exposure_time": 60.0,
+            "target_name": "HCL",
+            "origin": "KECK",
+            "noiseless": True,
         },
     )
     for fiber in range(1, model.num_fibers + 1):
-        setattr(model.meta, f'object_fiber{fiber}', 'HCL' if fiber in do_fibers else 'BLOCKED')
+        setattr(model.meta, f"object_fiber{fiber}", "HCL" if fiber in do_fibers else "BLOCKED")
     return model
 
 
@@ -528,15 +584,20 @@ def make_hcl_cals(hcl_L0, register: bool = True) -> dict:
     the registered cal, or ``{'hcl_wavesol': model}`` if register is False.
     """
     models_L1 = Stage1Pipeline.call([datamodels.open(hcl_L0)], save_result=False)
-    result = ProcessHCLPipeline.call(models_L1, primitives={'register_wave_cal': {'run': False}}, save_result=False)
-    (wavesol,) = result['wavesol']
-    wavesol.meta.origin = 'KECK'
-    return {'hcl_wavesol': _register(wavesol, register)}
+    result = ProcessHCLPipeline.call(
+        models_L1,
+        primitives={"register_wave_cal": {"run": False}},
+        save_result=False,
+    )
+    (wavesol,) = result["wavesol"]
+    wavesol.meta.origin = "KECK"
+    return {"hcl_wavesol": _register(wavesol, register)}
 
 
 #################
 #### Gas cell ####
 #################
+
 
 def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Model:
     """Simulate a noiseless RSPEC rate map of a 1000 K white light through the gas cells in the fibers do_fibers
@@ -545,10 +606,13 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
     The transmission is the total FTS transmission of all gas cells, the same reference
     FitGasCellWavesolPrimitive fits with. The gas cell is only used with RSPEC.
     """
-    spectrograph = 'RSPEC'
+    spectrograph = "RSPEC"
     fts = read_gascell_fts()
-    wave, transmission = fts['wavelength'], fts['transmission_tot']
-    flux = normalize_whitelight(wave, lamp_spectrum_shape(wave, temperature_k=LAMP_TEMPERATURE)) * transmission
+    wave, transmission = fts["wavelength"], fts["transmission_tot"]
+    flux = (
+        normalize_whitelight(wave, lamp_spectrum_shape(wave, temperature_k=LAMP_TEMPERATURE))
+        * transmission
+    )
     srm = SimulateRateMap(spectrograph)
     if do_fibers is None:
         do_fibers = FIBERS
@@ -564,23 +628,24 @@ def make_gascell_L0(do_fibers: int | list[int] | None = None) -> datamodels.L0Mo
     model = datamodels.L0Model(
         rate=rate,
         meta={
-            'spectrograph': spectrograph,
-            'datetime_obs': DATETIME_OBS,
-            'exposure_type': 'SPEC',
-            'exposure_time': 60.0,
-            'target_name': 'GASCELL',
-            'origin': 'KECK',
-            'noiseless': True,
+            "spectrograph": spectrograph,
+            "datetime_obs": DATETIME_OBS,
+            "exposure_type": "SPEC",
+            "exposure_time": 60.0,
+            "target_name": "GASCELL",
+            "origin": "KECK",
+            "noiseless": True,
         },
     )
     for fiber in range(1, model.num_fibers + 1):
-        setattr(model.meta, f'object_fiber{fiber}', 'GASCELL' if fiber in do_fibers else 'BLOCKED')
+        setattr(model.meta, f"object_fiber{fiber}", "GASCELL" if fiber in do_fibers else "BLOCKED")
     return model
 
 
 ###########################
 #### All calibrations ####
 ###########################
+
 
 def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationModel]:
     """
@@ -613,21 +678,23 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
         shape=SHAPE,
         nonlin_coeffs=np.array([1.0, 0.0]),  # A straight line: the reads are linear.
         dq=make_dq_array_refchan(),
-        meta={'spectrograph': spectrograph, 'datetime_obs': DATETIME_OBS, 'origin': 'KECK'},
+        meta={"spectrograph": spectrograph, "datetime_obs": DATETIME_OBS, "origin": "KECK"},
         register=False,
     )
-    cals['zemax_wavesol'] = make_zemax_wavesol(spectrograph, register=False)
+    cals["zemax_wavesol"] = make_zemax_wavesol(spectrograph, register=False)
     ff_models_L0 = [make_fiberflat_L0(spectrograph, fiber, wavesol=None) for fiber in FIBERS]
-    cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals['zemax_wavesol']))
+    cals.update(make_fiberflat_cals(ff_models_L0, register=False, wavesol=cals["zemax_wavesol"]))
     lfc_model_L0 = make_lfc_L0(spectrograph)
-    cals.update(make_lfc_cals(
-        lfc_model_L0,
-        cals['tracepos'],
-        cals['traceprof'],
-        cals['fiberflat'],
-        register=False,
-        wavesol=cals['zemax_wavesol'],
-    ))
+    cals.update(
+        make_lfc_cals(
+            lfc_model_L0,
+            cals["tracepos"],
+            cals["traceprof"],
+            cals["fiberflat"],
+            register=False,
+            wavesol=cals["zemax_wavesol"],
+        ),
+    )
     return cals
 
 
@@ -656,11 +723,26 @@ def get_zemax_sim_cal_paths(spectrograph: str, remake: bool = False) -> dict[str
     from ..utils.cache import get_cache_dir
 
     spectrograph = spectrograph.upper()
-    cal_dir = os.path.join(get_cache_dir(), 'test_calibrations', spectrograph)
-    names = ('dq', 'nonlin', 'saturation', 'gain', 'bias', 'rn', 'dark', 'detflat', 'zemax_wavesol', 'tracepos', 'traceprof', 'fiberflat', 'lfc_wavesol', 'lsf')
+    cal_dir = os.path.join(get_cache_dir(), "test_calibrations", spectrograph)
+    names = (
+        "dq",
+        "nonlin",
+        "saturation",
+        "gain",
+        "bias",
+        "rn",
+        "dark",
+        "detflat",
+        "zemax_wavesol",
+        "tracepos",
+        "traceprof",
+        "fiberflat",
+        "lfc_wavesol",
+        "lsf",
+    )
     paths = {}
     for name in names:
-        paths[name] = os.path.join(cal_dir, f'{name}.fits')
+        paths[name] = os.path.join(cal_dir, f"{name}.fits")
     have_all = all(os.path.isfile(path) for path in paths.values())
     if have_all and not remake:
         return paths

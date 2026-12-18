@@ -1,4 +1,3 @@
-
 class _FiberProxy:
     """
     Proxy returned by ``model.spec_fib`` (any attr ending in ``_fib``).
@@ -7,20 +6,20 @@ class _FiberProxy:
     equivalent to ``model.spec_fib{fiber}``.
     """
 
-    __slots__ = ('_model', '_base')
+    __slots__ = ("_model", "_base")
 
     def __init__(self, model, base: str):
-        object.__setattr__(self, '_model', model)
-        object.__setattr__(self, '_base', base)
+        object.__setattr__(self, "_model", model)
+        object.__setattr__(self, "_base", base)
 
     def __getitem__(self, fiber: str | int):
-        return getattr(self._model, f'{self._base}{fiber}')
+        return getattr(self._model, f"{self._base}{fiber}")
 
     def __setitem__(self, fiber: str | int, value):
-        setattr(self._model, f'{self._base}{fiber}', value)
+        setattr(self._model, f"{self._base}{fiber}", value)
 
     def __repr__(self):
-        return f'<_FiberProxy {self._base!r}>'
+        return f"<_FiberProxy {self._base!r}>"
 
 
 class _FiberView:
@@ -31,28 +30,28 @@ class _FiberView:
     e.g. ``model[1].spec`` is equivalent to ``model.spec_fib1``.
     """
 
-    __slots__ = ('_model', '_fiber')
+    __slots__ = ("_model", "_fiber")
 
     def __init__(self, model, fiber: str | int):
-        object.__setattr__(self, '_model', model)
-        object.__setattr__(self, '_fiber', fiber)
+        object.__setattr__(self, "_model", model)
+        object.__setattr__(self, "_fiber", fiber)
 
     def __getattr__(self, name: str):
-        return getattr(self._model, f'{name}_fib{self._fiber}')
+        return getattr(self._model, f"{name}_fib{self._fiber}")
 
     def __setattr__(self, name: str, value):
-        setattr(self._model, f'{name}_fib{self._fiber}', value)
+        setattr(self._model, f"{name}_fib{self._fiber}", value)
 
     def __repr__(self):
-        return f'<_FiberView fiber={self._fiber!r}>'
+        return f"<_FiberView fiber={self._fiber!r}>"
 
     def __dir__(self):
         # e.g. 'SPEC_ERR_FIB1' -> 'spec_err', for fiber=1 -- so
         # `model[1].<TAB>` completes to the same names `model.<TAB>_fib1`
         # would, without the suffix.
-        suffix = f'_FIB{self._fiber}'.upper()
+        suffix = f"_FIB{self._fiber}".upper()
         bases = (
-            extname[:-len(suffix)].lower()
+            extname[: -len(suffix)].lower()
             for extname in self._model.EXTENSIONS
             if extname.upper().endswith(suffix)
         )
@@ -83,16 +82,16 @@ class FiberAttributeProxyMixin:
     def __getattr__(self, attr: str):
         attrl = attr.lower()
         # model.spec_fib[fiber] — attr already carries the _fib suffix, no trailing digit.
-        if attrl.endswith('_fib'):
+        if attrl.endswith("_fib"):
             return _FiberProxy(self, attrl)
         # model.spec[fiber] — short form: check whether attr + '_fib' is a valid
         # extension base (i.e. EXTENSIONS contains at least one ATTR_FIB# key).
         try:
-            extensions = object.__getattribute__(self, 'EXTENSIONS')
+            extensions = object.__getattribute__(self, "EXTENSIONS")
         except AttributeError:
             extensions = {}
-        if any(k.startswith(attr.upper() + '_FIB') for k in extensions):
-            return _FiberProxy(self, attrl + '_fib')
+        if any(k.startswith(attr.upper() + "_FIB") for k in extensions):
+            return _FiberProxy(self, attrl + "_fib")
         return super().__getattr__(attr)
 
     def __setattr__(self, attr: str, value):
@@ -106,5 +105,5 @@ class FiberAttributeProxyMixin:
     def __setitem__(self, fiber: str | int, value):
         raise TypeError(
             f"Cannot assign to model[{fiber!r}] directly. "
-            "Use model.<ext>_fib[fiber] = value, e.g. model.spec_fib[1] = arr."
+            "Use model.<ext>_fib[fiber] = value, e.g. model.spec_fib[1] = arr.",
         )

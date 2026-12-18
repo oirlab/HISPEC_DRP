@@ -1,14 +1,22 @@
+from collections.abc import Sequence
+
 from hispecdrp import datamodels
+
+from ...primitives import (
+    BlazeCorrectionPrimitive,
+    CalculateChebyshev2DWLSPrimitive,
+    CalculateGaussianLSFPrimitive,
+    CoaddSpectraPrimitive,
+    FitLFCLinesPrimitive,
+    RegisterCalibrationPrimitive,
+)
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import FitLFCLinesPrimitive, CalculateChebyshev2DWLSPrimitive, CalculateGaussianLSFPrimitive, RegisterCalibrationPrimitive, CoaddSpectraPrimitive, BlazeCorrectionPrimitive
 
-from typing import Sequence
 
-__all__ = ['ProcessLFCPipeline']
+__all__ = ["ProcessLFCPipeline"]
 
 
 class ProcessLFCPipeline(CalibrationPipeline):
-
     """
     Pipeline to process 1D laser frequency comb (LFC) data to generate a wavelength calibration model and line spread function (LSF) model.
 
@@ -18,17 +26,17 @@ class ProcessLFCPipeline(CalibrationPipeline):
     - :class:`~hispecdrp.primitives.lfc_wavesol.CalculateChebyshev2DWLSPrimitive`
     - :class:`~hispecdrp.primitives.gauss_lsf.CalculateGaussianLSFPrimitive`
     - :class:`~hispecdrp.primitives.register_cal.RegisterCalibrationPrimitive` (for wavelength solution and LSF)
-    
+
     """
 
     PRIMITIVES = {
-        'coadd_spectra': CoaddSpectraPrimitive,
-        'blaze_corr' : BlazeCorrectionPrimitive,
-        'fit_lfc_lines': FitLFCLinesPrimitive,
-        'lfc_wavesol': CalculateChebyshev2DWLSPrimitive,
-        'register_wave_cal' : RegisterCalibrationPrimitive,
-        'lsf': CalculateGaussianLSFPrimitive,
-        'register_lsf_cal' : RegisterCalibrationPrimitive,
+        "coadd_spectra": CoaddSpectraPrimitive,
+        "blaze_corr": BlazeCorrectionPrimitive,
+        "fit_lfc_lines": FitLFCLinesPrimitive,
+        "lfc_wavesol": CalculateChebyshev2DWLSPrimitive,
+        "register_wave_cal": RegisterCalibrationPrimitive,
+        "lsf": CalculateGaussianLSFPrimitive,
+        "register_lsf_cal": RegisterCalibrationPrimitive,
     }
 
     def _perform(self):
@@ -47,7 +55,7 @@ class ProcessLFCPipeline(CalibrationPipeline):
         for fiber_group in lfc_groups:
             lfc_models_L1_coadded[fiber_group] = self.coadd_spectra.apply(
                 lfc_groups[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
 
         # Apply blaze correction to coadded models
@@ -55,7 +63,7 @@ class ProcessLFCPipeline(CalibrationPipeline):
         for fiber_group in lfc_groups:
             lfc_models_L2_coadded[fiber_group] = self.blaze_corr.apply(
                 lfc_models_L1_coadded[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
 
         # Fit LFC lines for all models
@@ -63,7 +71,7 @@ class ProcessLFCPipeline(CalibrationPipeline):
         for fiber_group in lfc_groups:
             line_fit_models[fiber_group] = self.fit_lfc_lines.apply(
                 lfc_models_L2_coadded[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
 
         # Compute wavelength solution
@@ -71,7 +79,7 @@ class ProcessLFCPipeline(CalibrationPipeline):
         for fiber_group in lfc_groups:
             wavesol_result = self.lfc_wavesol.apply(
                 line_fit_models[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
             self.register_wave_cal.apply(wavesol_result)
             wavesols[fiber_group] = wavesol_result
@@ -81,7 +89,7 @@ class ProcessLFCPipeline(CalibrationPipeline):
         for fiber_group in lfc_groups:
             lsf_result = self.lsf.apply(
                 wavesols[fiber_group],
-                do_fibers=fiber_group
+                do_fibers=fiber_group,
             )
             self.register_lsf_cal.apply(lsf_result)
             lsfs[fiber_group] = lsf_result
@@ -124,7 +132,7 @@ class ProcessLFCPipeline(CalibrationPipeline):
         ValueError
             If no fiber carries an LFC object.
         """
-        valid_lfc_objects = ('lfc', 'lfc-b', 'lfc-r')
+        valid_lfc_objects = ("lfc", "lfc-b", "lfc-r")
         m0 = models[0]
         lfc_fibers = []
         for fiber in range(1, m0.num_fibers + 1):

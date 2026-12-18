@@ -23,10 +23,13 @@ import scipy.constants
 
 from .resources import get_resource_path
 
+
 logger = logging.getLogger(__name__)
 
 # SVO Filter Profile Service (https://svo2.cab.inta-csic.es/theory/fps3/)
-_SVO_FILTER_URL = "https://svo2.cab.inta-csic.es/theory/fps3/getdata.php?format=ascii&id=2MASS/2MASS.{band}"
+_SVO_FILTER_URL = (
+    "https://svo2.cab.inta-csic.es/theory/fps3/getdata.php?format=ascii&id=2MASS/2MASS.{band}"
+)
 
 __all__ = [
     "TWOMASS_VEGA_TO_AB",
@@ -93,7 +96,7 @@ def resolve_twomass_mag_ab(
     if filter_band is not None:
         raise ValueError(
             "filter_band was set without mag_ab or mag_vega; "
-            "provide a magnitude or set filter_band=None"
+            "provide a magnitude or set filter_band=None",
         )
     return None, None
 

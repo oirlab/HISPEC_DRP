@@ -1,22 +1,25 @@
 from numba import njit, prange
-from ..utils.array_utils import polyval1d
 import numpy as np
+
 from ...datamodels.dqflags import DQ_FLAGS
 from ...utils.parallelization_utils import numba_thread_scope
+from ..utils.array_utils import polyval1d
 
-__all__ = ['correct_nonlinearity']
+
+__all__ = ["correct_nonlinearity"]
 
 NON_LINEAR_FLAG_uint8 = np.uint8(DQ_FLAGS["NON_LINEAR"])
 DO_NOT_USE_FLAG_uint8 = np.uint8(DQ_FLAGS["DO_NOT_USE"])
 
+
 @njit(nogil=True, parallel=True, cache=True)
 def _correct_nonlinearity_numba(
-    ramps : np.ndarray,
-    dq_raw : np.ndarray,
-    dq : np.ndarray,
-    coeffs : np.ndarray,
-    nonlin_max : np.ndarray,
-    nonlin_dq : np.ndarray
+    ramps: np.ndarray,
+    dq_raw: np.ndarray,
+    dq: np.ndarray,
+    coeffs: np.ndarray,
+    nonlin_max: np.ndarray,
+    nonlin_dq: np.ndarray,
 ):
     n_reads, ny, nx = ramps.shape
     for i in prange(ny):
@@ -26,18 +29,18 @@ def _correct_nonlinearity_numba(
             ramps[:, i, j] = nl_corr_ramp
             for k in range(n_reads):
                 if ramps[k, i, j] > nonlin_max[i, j]:
-                    dq_raw[k, i, j] |= (NON_LINEAR_FLAG_uint8 | DO_NOT_USE_FLAG_uint8)
+                    dq_raw[k, i, j] |= NON_LINEAR_FLAG_uint8 | DO_NOT_USE_FLAG_uint8
             dq[i, j] |= nonlin_dq[i, j]
 
 
 def correct_nonlinearity(
-    ramps : np.ndarray,
-    dq_raw : np.ndarray,
-    dq : np.ndarray,
-    coeffs : np.ndarray,
-    nonlin_max : np.ndarray,
-    nonlin_dq : np.ndarray,
-    max_cores : int = 1,
+    ramps: np.ndarray,
+    dq_raw: np.ndarray,
+    dq: np.ndarray,
+    coeffs: np.ndarray,
+    nonlin_max: np.ndarray,
+    nonlin_dq: np.ndarray,
+    max_cores: int = 1,
 ):
     """
     Apply non-linearity correction to up-the-ramps. Correction is done in place.
@@ -73,7 +76,9 @@ def correct_nonlinearity(
     dq
         The updated DQ array (same as input `dq` but modified in place).
     """
-    assert not np.issubdtype(ramps.dtype, np.integer), f"Ramps must be floating point, got {ramps.dtype}"
+    assert not np.issubdtype(ramps.dtype, np.integer), (
+        f"Ramps must be floating point, got {ramps.dtype}"
+    )
     with numba_thread_scope(max_cores):
         _correct_nonlinearity_numba(ramps, dq_raw, dq, coeffs, nonlin_max, nonlin_dq)
     return ramps, dq_raw, dq

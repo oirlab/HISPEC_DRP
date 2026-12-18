@@ -2,8 +2,7 @@
 
 import numpy as np
 
-from hispecdrp import CheckSaturationPrimitive
-from hispecdrp import datamodels
+from hispecdrp import CheckSaturationPrimitive, datamodels
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 
 
@@ -21,7 +20,11 @@ def test_saturation_primitive():
     sat_dq = np.array([[0, 1], [0, 0]], dtype=np.uint32)
     saturation_model = datamodels.SaturationModel(sat_thresh=sat_thresh, dq=sat_dq)
 
-    model_result = CheckSaturationPrimitive.call(ramp_model, saturation=saturation_model, save_result=False)
+    model_result = CheckSaturationPrimitive.call(
+        ramp_model,
+        saturation=saturation_model,
+        save_result=False,
+    )
 
     # Pixel (1, 1) is flagged SATURATED and DO_NOT_USE from read 2 on, and nothing else is flagged.
     expected_dq_raw = np.zeros((Nreads, Nrows, Ncols), dtype=np.uint8)

@@ -1,11 +1,12 @@
 """Line-bias cull histograms for ``ccfopt_bias_cull_from_order_scan``."""
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
+from astropy.table import Table
 import matplotlib.pyplot as plt
 import numpy as np
-from astropy.table import Table
 
 from ...primitives.utils.ccf.line_masks import LineMask
 from ...utils.physical_constants import C_M_S
@@ -77,16 +78,12 @@ def compute_line_bias_table(
                 "wavelength_nm": float(ref_lam[i] * 1000.0),
                 "weight": float(ref_w[i]),
                 "n_inject_finite": int(n_finite[i]),
-                "mean_bias_m_s": (
-                    float(mean_bias[i]) if np.isfinite(mean_bias[i]) else np.nan
-                ),
-                "rms_bias_m_s": (
-                    float(rms_bias[i]) if np.isfinite(rms_bias[i]) else np.nan
-                ),
+                "mean_bias_m_s": (float(mean_bias[i]) if np.isfinite(mean_bias[i]) else np.nan),
+                "rms_bias_m_s": (float(rms_bias[i]) if np.isfinite(rms_bias[i]) else np.nan),
                 "abs_mean_bias_m_s": (
                     float(abs(mean_bias[i])) if np.isfinite(mean_bias[i]) else np.nan
                 ),
-            }
+            },
         )
     line_bias = Table(rows)
     written = None
@@ -145,9 +142,7 @@ def write_bias_cull_histograms(
         "png": str(out_png),
         "n_finite": int(mb.size),
         "median_m_s": float(np.median(mb)) if mb.size else float("nan"),
-        "mad_m_s": (
-            float(np.median(np.abs(mb - np.median(mb)))) if mb.size else float("nan")
-        ),
+        "mad_m_s": (float(np.median(np.abs(mb - np.median(mb)))) if mb.size else float("nan")),
         "p95_abs_m_s": float(np.percentile(np.abs(mb), 95)) if mb.size else float("nan"),
         "p99_abs_m_s": float(np.percentile(np.abs(mb), 99)) if mb.size else float("nan"),
         "max_abs_m_s": float(np.max(np.abs(mb))) if mb.size else float("nan"),

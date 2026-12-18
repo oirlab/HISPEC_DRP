@@ -1,12 +1,13 @@
 """Tests for ``simulate_L0``."""
 
-import numpy as np
 from astropy import units as u
+import numpy as np
 
 from hispecdrp import datamodels
 from hispecdrp.datamodels.hispec_config import HISPECConfig
 from hispecdrp.primitives.spectral_extraction.extract_box import extract_spectrum_box
 from hispecdrp.simulations.simulate_level0 import simulate_L0
+
 
 # Five BSPEC orders spread across the band (1.00 to 1.29 microns), to keep the simulations fast.
 ORDERS = [114, 122, 130, 138, 146]
@@ -26,7 +27,7 @@ def get_box_flux(rate: np.ndarray, trace_positions: np.ndarray) -> float:
             trace_positions=tp,
             extraction_aperture=10,
         )
-        total += result['spec'].sum()
+        total += result["spec"].sum()
     return total
 
 
@@ -37,20 +38,24 @@ def test_simulate_L0_flatspec(zemax_cals):
 
     # The light is placed with the Zemax model's own wavelengths, as in the Zemax cals.
     model_L0 = simulate_L0(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
-        fibers={1: 'star'},
+        fibers={1: "star"},
     )
-    tracepos = datamodels.open(zemax_cals['BSPEC']['tracepos'])
+    tracepos = datamodels.open(zemax_cals["BSPEC"]["tracepos"])
 
     # A noiseless rate map of the full detector with the star in fiber 1 only.
     assert isinstance(model_L0, datamodels.L0Model)
     assert model_L0.rate.shape == HISPECConfig.DETECTOR_SIZE
-    assert (model_L0.meta.object_fiber1, model_L0.meta.object_fiber2, model_L0.meta.object_fiber3) == ("SCIENCE", "BLOCKED", "BLOCKED")
+    assert (
+        model_L0.meta.object_fiber1,
+        model_L0.meta.object_fiber2,
+        model_L0.meta.object_fiber3,
+    ) == ("SCIENCE", "BLOCKED", "BLOCKED")
     assert np.all(model_L0.rate_err == 0)
 
     # Nearly all of the flux is box-extracted along the fiber 1 traces (the cal has all orders;
@@ -61,10 +66,10 @@ def test_simulate_L0_flatspec(zemax_cals):
     # The throughput (on by default above) passes only a few percent of the flux. The BSPEC
     # throughput curve runs from 3.4% to 7.6% over the band, so the passed fraction lies inside it.
     model_no_throughput = simulate_L0(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
         throughput=False,
@@ -75,10 +80,10 @@ def test_simulate_L0_flatspec(zemax_cals):
     # One magnitude fainter with max_snr: the exposure time gives an SNR of max_snr in the brightest pixel.
     max_snr = 300
     model_snr = simulate_L0(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=5.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
         max_snr=max_snr,
@@ -97,33 +102,33 @@ def test_simulate_L0_star_sky_etalon(zemax_cals):
     template = np.ones_like(template_wave.value) * u.erg / u.s / u.cm**2 / u.AA
 
     model_star = simulate_L0(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
         throughput=False,
     )
     model_sky = simulate_L0(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
         throughput=False,
-        fibers={1: ['star', 'sky'], 2: 'sky'},
+        fibers={1: ["star", "sky"], 2: "sky"},
     )
     model_all = simulate_L0(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
         throughput=False,
-        fibers={1: ['star', 'sky'], 2: 'sky', 3: 'etalon'},
+        fibers={1: ["star", "sky"], 2: "sky", 3: "etalon"},
     )
     assert model_all.meta.object_fiber1 == "SCIENCE"
     assert model_all.meta.object_fiber2 == "SKY"
@@ -132,7 +137,7 @@ def test_simulate_L0_star_sky_etalon(zemax_cals):
     star = model_star.rate.astype(np.float64)
     sky = model_sky.rate.astype(np.float64) - star
     etalon = model_all.rate.astype(np.float64) - model_sky.rate.astype(np.float64)
-    tracepos = datamodels.open(zemax_cals['BSPEC']['tracepos'])
+    tracepos = datamodels.open(zemax_cals["BSPEC"]["tracepos"])
 
     # The etalon lies on fiber 3, and its brightest pixel equals the star's brightest pixel.
     assert get_box_flux(etalon, tracepos.pos_fib3) / etalon.sum() > 0.99

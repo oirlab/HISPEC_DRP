@@ -1,22 +1,25 @@
-from .base_model import DataModel
-from .extensions import IMAGE_HDU, DQ_RAW, DQ_L0
 import numpy as np
 
-__all__ = ['RampModel']
+from .base_model import DataModel
+from .extensions import DQ_L0, DQ_RAW, IMAGE_HDU
+
+
+__all__ = ["RampModel"]
 
 
 class RampModel(DataModel):
     """
     The Teledyne Hawaii HXRG detectors use up-the-ramp (UTR) non-destructive reads, so raw data is a cube where each 2D slice is a single read.
     """
+
     # uint16 for real detector data; float32 also accepted for simulations run
     # with convert_to_uint16=False that intentionally keep continuous DN.
     EXTENSIONS = {
-        'DATA': IMAGE_HDU(
+        "DATA": IMAGE_HDU(
             dtype=np.uint16 | np.float32,
-            shape=('N_READS', 'DETECTOR_SIZE_Y', 'DETECTOR_SIZE_X'),
-            title='Raw UTR data.',
-            units='DN',
+            shape=("N_READS", "DETECTOR_SIZE_Y", "DETECTOR_SIZE_X"),
+            title="Raw UTR data.",
+            units="DN",
             default=0,
         ),
         **DQ_RAW,
@@ -24,13 +27,13 @@ class RampModel(DataModel):
     }
     # DQ_L0's generic 'Data quality.' title doesn't distinguish DQ from
     # DQ_RAW here -- sharpen it for this model specifically.
-    EXTENSIONS['DQ'] = {**EXTENSIONS['DQ'], 'title': 'Data quality flags that apply to all reads.'}
+    EXTENSIONS["DQ"] = {**EXTENSIONS["DQ"], "title": "Data quality flags that apply to all reads."}
 
     @property
     def data_level_suffix(self) -> str:
         return "raw"
 
-    def get_delta_readtimes(self, n_channels=None, vertical = None) -> np.ndarray:
+    def get_delta_readtimes(self, n_channels=None, vertical=None) -> np.ndarray:
         """
         Get the time for each read in the ramp in seconds relative to the first read.
         The start time of the first read in MJD is given by get_first_read_mjd().
@@ -62,13 +65,15 @@ class RampModel(DataModel):
         if vertical:
             if nx % n_channels != 0:
                 raise ValueError(
-                    "nx is not divisible by n_channels. Detector size and number of channels are incompatible.")
+                    "nx is not divisible by n_channels. Detector size and number of channels are incompatible.",
+                )
             nx_chan = nx // n_channels
             ny_chan = ny
         else:
             if ny % n_channels != 0:
                 raise ValueError(
-                    "ny is not divisible by n_channels. Detector size and number of channels are incompatible.")
+                    "ny is not divisible by n_channels. Detector size and number of channels are incompatible.",
+                )
             ny_chan = ny // n_channels
             nx_chan = nx
 
@@ -76,7 +81,7 @@ class RampModel(DataModel):
         readtimes = np.arange(n_reads, dtype=np.float32) * time_single_read
         return readtimes
 
-    def get_first_read_mjd(self, n_channels=None, vertical = None) -> np.ndarray:
+    def get_first_read_mjd(self, n_channels=None, vertical=None) -> np.ndarray:
         """
         Get the MJD times of the first reads for each pixel as a 2D array.
 
@@ -112,13 +117,18 @@ class RampModel(DataModel):
         n_reads, ny, nx = _data.shape
 
         if nx % n_channels != 0:
-            raise ValueError(f"Detector size {nx} and number of channels {n_channels} are incompatible.")
+            raise ValueError(
+                f"Detector size {nx} and number of channels {n_channels} are incompatible.",
+            )
         nx_chan = nx // n_channels
         ny_chan = ny
 
-        first_read_mjd_channel = self.meta.mjd_start \
-                        + np.arange(ny_chan * nx_chan, dtype=np.float64).reshape(ny_chan, nx_chan) \
-                        / self.meta.clock_rate / 86400.0
+        first_read_mjd_channel = (
+            self.meta.mjd_start
+            + np.arange(ny_chan * nx_chan, dtype=np.float64).reshape(ny_chan, nx_chan)
+            / self.meta.clock_rate
+            / 86400.0
+        )
 
         # TODO: Are adjacent channels flipped in the direction of readout?
         # TODO:   (i.e. channel 1 reads left to right, channel 2 reads right to left, etc.)

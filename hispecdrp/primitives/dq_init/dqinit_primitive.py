@@ -1,14 +1,16 @@
-from ..base_primitive import BasePrimitive
-from ...calibrations import DQSelector
-from ... import datamodels
-from ...utils.parallelization_utils import numba_thread_scope
+import logging
+
 from numba import njit, prange
 import numpy as np
-import logging
+
+from ... import datamodels
+from ...calibrations import DQSelector
+from ..base_primitive import BasePrimitive
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['DQInitPrimitive']
+__all__ = ["DQInitPrimitive"]
 
 
 class DQInitPrimitive(BasePrimitive):
@@ -29,7 +31,7 @@ class DQInitPrimitive(BasePrimitive):
         Suffix to append to the output filename. Default is ``'dqinit'``.
     max_cores : int, optional
         Maximum number of CPU cores to use for parallel processing. Default is 1 (no parallelization).
-    
+
     Calibrations
     ------------
     dq : DQModel
@@ -42,14 +44,14 @@ class DQInitPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'dqinit',
+        "suffix": "dqinit",
     }
 
     CALIBRATIONS = {
-        'dq': {
-            'selector': DQSelector,
-            'selector_kwargs': {}
-        }
+        "dq": {
+            "selector": DQSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
@@ -58,7 +60,7 @@ class DQInitPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         # Get the dark model
-        dq, _ = self.get_calibration(input_model, 'dq')
+        dq, _ = self.get_calibration(input_model, "dq")
         dq_model = datamodels.open(dq)
 
         # Output
@@ -71,19 +73,20 @@ class DQInitPrimitive(BasePrimitive):
         if data_ref is not None:
             logger.info(f"Note: UTR data type is {data_ref.dtype}")
 
-        if not hasattr(input_model, 'DQ_RAW') or  input_model.dq_raw is None:
+        if not hasattr(input_model, "DQ_RAW") or input_model.dq_raw is None:
             if data_ref is None:
                 raise ValueError("Cannot initialize DQ_RAW: result and input have no data array.")
             result.dq_raw = np.zeros_like(data_ref, dtype=np.uint8)
         # if hasattr(input_model, 'DQ_RAW'):
-            # result.dq_raw = _apply_dq_mask(input_model.dq_raw, dq_model.dq)
-        if hasattr(input_model, 'DQ') and input_model.dq is not None:
+        # result.dq_raw = _apply_dq_mask(input_model.dq_raw, dq_model.dq)
+        if hasattr(input_model, "DQ") and input_model.dq is not None:
             result.dq |= dq_model.dq
         else:
             result.dq = dq_model.dq
 
         # Output
         return dict(output=result, dq=dq)
+
 
 @njit(nogil=True, parallel=True, cache=True)
 def _apply_dq_mask(dq_raw, dq_model):

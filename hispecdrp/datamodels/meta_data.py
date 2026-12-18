@@ -1,30 +1,34 @@
-from pathlib import Path
-import yaml
+from collections.abc import MutableMapping
 import copy
-import numpy as np
-import jsonschema
-import jsonref
-from typing import MutableMapping, Self
-from astropy.io import fits
-import os
-
 import logging
+import os
+from pathlib import Path
+from typing import Self
+
+from astropy.io import fits
+import jsonref
+import jsonschema
+import numpy as np
+import yaml
+
+
 logger = logging.getLogger(__name__)
 
 _META_SCHEMA_DEFAULTS = {
-    'title' : '', # Human-readable title, used as FITS comment
-    'fits_section' : 'core', # Section in FITS header
-    'fits_hdu' : 'PRIMARY', # FITS HDU name
-    'type' : 'string', # JSON schema type
-    'unit' : None, # Physical unit
-    'cal_db' : None, # Column name in calibration DB. True -> Use property name, str -> use provided string, None -> not included in DB
-    'merge_rule' : 'first', # Rule for merging metadata from multiple files
-    'include_ancestors' : False, # Include in ancestors table when merging data models?
+    "title": "",  # Human-readable title, used as FITS comment
+    "fits_section": "core",  # Section in FITS header
+    "fits_hdu": "PRIMARY",  # FITS HDU name
+    "type": "string",  # JSON schema type
+    "unit": None,  # Physical unit
+    "cal_db": None,  # Column name in calibration DB. True -> Use property name, str -> use provided string, None -> not included in DB
+    "merge_rule": "first",  # Rule for merging metadata from multiple files
+    "include_ancestors": False,  # Include in ancestors table when merging data models?
 }
 
 # Additional JSON schema fields:
 # - enum: List of allowed values
 # - default: Default value
+
 
 class MetaModel(MutableMapping):
     """
@@ -40,7 +44,7 @@ class MetaModel(MutableMapping):
         Whether to validate metadata values against the schema. Defaults to True.
     """
 
-    def __init__(self, schema: dict, meta: dict | None = None, validate : bool = True):
+    def __init__(self, schema: dict, meta: dict | None = None, validate: bool = True):
         self._validate = validate
         self._schema = schema
         self._data = {}
@@ -51,13 +55,13 @@ class MetaModel(MutableMapping):
         self.set_default_values()
 
     def __getitem__(self, key):
-        if key in self._schema['properties']:
+        if key in self._schema["properties"]:
             return self._data.get(key)
         else:
             raise KeyError(f"Property '{key}' not found in metadata schema.")
 
     def __setitem__(self, key, value):
-        if key not in self._schema['properties']:
+        if key not in self._schema["properties"]:
             raise KeyError(f"Property '{key}' not found in metadata schema.")
         if self._validate:
             self.validate(key, value)
@@ -74,13 +78,13 @@ class MetaModel(MutableMapping):
             object.__setattr__(self, name, value)
         else:
             self[name] = value
-    
+
     def __dir__(self):
-         return sorted(list(self._schema['properties'].keys()))
-    
+        return sorted(self._schema["properties"].keys())
+
     def __repr__(self) -> str:
         return f"MetaModel({self._data})"
-    
+
     def __deepcopy__(self, memo) -> Self:
         cls = self.__class__
         result = cls.__new__(cls)  # blank instance
@@ -121,8 +125,8 @@ class MetaModel(MutableMapping):
 
     def validate(
         self,
-        prop_name : str,
-        value
+        prop_name: str,
+        value,
     ):
         """
         Validate a metadata field against the schema.
@@ -141,7 +145,7 @@ class MetaModel(MutableMapping):
         """
 
         # Get the sub-schema for the property
-        sub_schema = self._schema['properties'].get(prop_name)
+        sub_schema = self._schema["properties"].get(prop_name)
         if sub_schema is None:
             raise KeyError(f"Property '{prop_name}' not found in metadata schema.")
 
@@ -165,11 +169,11 @@ class MetaModel(MutableMapping):
             validator.validate(value)
         except jsonschema.ValidationError as e:
             raise ValueError(f"Invalid value for '{prop_name}': {e.message}") from None
-    
+
     def to_fits_header(
         self,
-        extname : str = 'PRIMARY',
-        include_missing_metadata : bool = False
+        extname: str = "PRIMARY",
+        include_missing_metadata: bool = False,
     ) -> fits.Header:
         """
         Convert the metadata to a FITS header.
@@ -191,19 +195,18 @@ class MetaModel(MutableMapping):
         header = fits.Header()
 
         # Helper to make comments in FITS heaers
-        def make_comment(sub_schema : dict) -> str:
-            comment = sub_schema['title']
-            unit = sub_schema['unit']
+        def make_comment(sub_schema: dict) -> str:
+            comment = sub_schema["title"]
+            unit = sub_schema["unit"]
             if unit is not None:
-                if unit.lower() != 'none':
+                if unit.lower() != "none":
                     comment += f" ({unit})"
             return comment
-        
+
         # Group based on section names
         meta_sections = self.group_meta_by_section()
 
         for section_name, section_attrs in meta_sections.items():
-
             if len(section_attrs) == 0:
                 continue
 
@@ -213,14 +216,13 @@ class MetaModel(MutableMapping):
                 continue
 
             # Add section header as COMMENT
-            header.append(('COMMENT', '=' * 40), end=True)
-            header.append(('COMMENT', f'  {section_name}'), end=True)
-            header.append(('COMMENT', '=' * 40), end=True)
+            header.append(("COMMENT", "=" * 40), end=True)
+            header.append(("COMMENT", f"  {section_name}"), end=True)
+            header.append(("COMMENT", "=" * 40), end=True)
 
             for attr in section_attrs:
-
                 # Sub schema and value
-                sub_schema = self._schema['properties'][attr]
+                sub_schema = self._schema["properties"][attr]
                 value = self[attr]
 
                 # Skip if no value and not adding empty entries
@@ -228,19 +230,19 @@ class MetaModel(MutableMapping):
                     continue
 
                 # FITS HDU
-                prop_ext = sub_schema['fits_hdu']
+                prop_ext = sub_schema["fits_hdu"]
                 if extname != prop_ext:
                     continue
 
                 # Info and value
-                keyword = sub_schema['fits_keyword']
+                keyword = sub_schema["fits_keyword"]
                 comment = make_comment(sub_schema)
 
                 # Add to header
                 header.append((keyword, value, comment), end=True)
 
         return header
-    
+
     def to_record(self) -> dict:
         """
         Convert the metadata to a dictionary record.
@@ -251,27 +253,27 @@ class MetaModel(MutableMapping):
             The metadata as a dictionary.
         """
         record = {}
-        for prop_name, sub_schema in self._schema['properties'].items():
-            if sub_schema['cal_db']:
-                db_col = sub_schema['cal_db']
+        for prop_name, sub_schema in self._schema["properties"].items():
+            if sub_schema["cal_db"]:
+                db_col = sub_schema["cal_db"]
                 if db_col is True:
                     db_col = prop_name
                 elif isinstance(db_col, str):
                     db_col = db_col
                 record[db_col] = self[prop_name]
         return record
-    
+
     def set_default_values(self):
         """
         Set default values for metadata fields based on the schema.
         """
-        for prop_name, sub_schema in self._schema['properties'].items():
+        for prop_name, sub_schema in self._schema["properties"].items():
             if self._data.get(prop_name) is None:
-                default_value = sub_schema.get('default')
+                default_value = sub_schema.get("default")
                 if default_value is not None:
                     self[prop_name] = default_value
 
-    def set_default(self, prop_name : str, value):
+    def set_default(self, prop_name: str, value):
         """
         Set a default value for a specific metadata field.
 
@@ -284,7 +286,7 @@ class MetaModel(MutableMapping):
         """
         if self[prop_name] is None:
             self[prop_name] = value
-    
+
     def group_meta_by_section(self, flat: bool = False) -> dict:
         """
         Group metadata properties by their FITS section.
@@ -293,7 +295,7 @@ class MetaModel(MutableMapping):
         ----------
         flat : bool, optional
             Whether to return a flat dictionary instead of grouped by section. Defaults to False.
-        
+
         Returns
         -------
         dict
@@ -317,7 +319,7 @@ class MetaModel(MutableMapping):
             out.update(sec_dict)
 
         return out
-    
+
     def boolean_columns(self) -> list[str]:
         """
         Return a set of columns that are logically booleans (for PostgreSQL)
@@ -328,7 +330,7 @@ class MetaModel(MutableMapping):
             if sub_schema.get("cal_db") and sub_schema.get("type") == "boolean"
         ]
 
-    def pprint(self, show_none : bool = False, header_style : bool = True):
+    def pprint(self, show_none: bool = False, header_style: bool = True):
         """
         Pretty-print the metadata, grouped by FITS section.
 
@@ -342,14 +344,14 @@ class MetaModel(MutableMapping):
             if not attrs:
                 continue
 
-            print('=' * 40)
-            print(f'  {section_name}')
-            print('=' * 40)
+            print("=" * 40)
+            print(f"  {section_name}")
+            print("=" * 40)
 
             for attr in attrs:
-                sub_schema = self._schema['properties'][attr]
+                sub_schema = self._schema["properties"][attr]
                 val = self[attr]
-                unit = sub_schema['unit']
+                unit = sub_schema["unit"]
 
                 if header_style:
                     s = f"{attr} = {val}"
@@ -375,18 +377,18 @@ class MetaModel(MutableMapping):
 
     def __len__(self):
         return len(self._data)
-    
+
     @property
     def fields(self) -> list[str]:
         """
         Return a view of metadata fields names, including those with None values.
         """
-        return self._schema['properties'].keys()
+        return self._schema["properties"].keys()
 
 
 def get_meta_schema(
-    instrument_name : str | None = None,
-    config : type | None = None,
+    instrument_name: str | None = None,
+    config: type | None = None,
 ) -> dict:
     """
     Get the metadata schema for a given instrument.
@@ -397,7 +399,7 @@ def get_meta_schema(
         Name of the instrument. Optional.
     config : type | None
         Instrument configuration class. Optional.
-    
+
     Returns
     -------
     meta : dict
@@ -407,41 +409,43 @@ def get_meta_schema(
     # Determine instrument config
     if config is None:
         from .hispec_config import HISPECConfig
+
         config = HISPECConfig
 
     # Load metadata schema for this instrument config
     meta_schema = config.get_metadata_schema()
-    
+
     return meta_schema
 
-def read_meta_schema(filepath : str) -> dict:
+
+def read_meta_schema(filepath: str) -> dict:
     def _loader(uri, **_):
         return yaml.safe_load(
             Path(
-                uri.replace("file://", "")
-            ).read_text()
+                uri.replace("file://", ""),
+            ).read_text(),
         )
-    
+
     schema = jsonref.load_uri(
         Path(filepath).absolute().as_uri(),
-        loader=_loader
+        loader=_loader,
     )
-    
+
     properties = {}
-    if 'allOf' in schema:
-        parts = schema.pop('allOf')
+    if "allOf" in schema:
+        parts = schema.pop("allOf")
         for part in parts:
-            fits_section = os.path.splitext(os.path.basename(part['id']))
-            for k, v in part.get('properties', {}).items():
+            fits_section = os.path.splitext(os.path.basename(part["id"]))
+            for k, v in part.get("properties", {}).items():
                 properties[k] = v
-                properties[k]['fits_section'] = fits_section[0].upper()
+                properties[k]["fits_section"] = fits_section[0].upper()
     else:
         raise ValueError("Metadata schema must contain 'allOf' at the top level.")
-    
+
     # Fix any nested allOf
     for k, v in properties.items():
-        if 'allOf' in v:
-            parts = v.pop('allOf')
+        if "allOf" in v:
+            parts = v.pop("allOf")
             for part in parts:
                 for pk, pv in part.items():
                     properties[k][pk] = pv
@@ -451,16 +455,19 @@ def read_meta_schema(filepath : str) -> dict:
             p.setdefault(k, v)
 
     for prop_name, sub_schema in properties.items():
-        if sub_schema['cal_db']:
-            db_col = sub_schema['cal_db']
+        if sub_schema["cal_db"]:
+            db_col = sub_schema["cal_db"]
             if db_col is True:
                 db_col = prop_name
-            assert isinstance(db_col, str), f"cal_db must be a string or True for property '{prop_name}'"
-            sub_schema['cal_db'] = db_col
+            assert isinstance(db_col, str), (
+                f"cal_db must be a string or True for property '{prop_name}'"
+            )
+            sub_schema["cal_db"] = db_col
 
-    schema['properties'] = properties
-            
+    schema["properties"] = properties
+
     return schema
+
 
 def merge_meta(models: list[dict]) -> dict:
     """
@@ -481,27 +488,27 @@ def merge_meta(models: list[dict]) -> dict:
     # Sort models
     models = sorted(models, key=lambda m: m.meta.datetime_obs)
 
-    for prop_name, sub_schema in models[0].meta._schema['properties'].items():
+    for prop_name, sub_schema in models[0].meta._schema["properties"].items():
         values = [getattr(model.meta, prop_name) for model in models]
         values = [v for v in values if v is not None]
         if not values:
             continue
-        merge_rule = sub_schema['merge_rule']
-        if merge_rule == 'drop': # Drop the value
+        merge_rule = sub_schema["merge_rule"]
+        if merge_rule == "drop":  # Drop the value
             merged_value = None
-        elif merge_rule == 'first': # First value in time
+        elif merge_rule == "first":  # First value in time
             merged_value = values[0]
-        elif merge_rule == 'last': # Last value in time
+        elif merge_rule == "last":  # Last value in time
             merged_value = values[-1]
-        elif merge_rule == 'sum': # Sum the values
+        elif merge_rule == "sum":  # Sum the values
             merged_value = np.sum(values)
-        elif merge_rule == 'max': # Max of the values
+        elif merge_rule == "max":  # Max of the values
             merged_value = max(values)
-        elif merge_rule == 'min': # Min of the values
+        elif merge_rule == "min":  # Min of the values
             merged_value = min(values)
-        elif merge_rule == 'mean': # Mean of the values
+        elif merge_rule == "mean":  # Mean of the values
             merged_value = np.mean(values)
-        elif merge_rule == 'fiber_state': # Special rule for fibers
+        elif merge_rule == "fiber_state":  # Special rule for fibers
             merged_value = _merge_fiber_state(values)
         else:
             raise ValueError(f"Unknown merge rule '{merge_rule}' for meta field '{prop_name}'")
@@ -509,13 +516,14 @@ def merge_meta(models: list[dict]) -> dict:
 
     meta_merged = MetaModel(
         meta=merged_data,
-        schema=models[0].meta._schema
+        schema=models[0].meta._schema,
     )
 
     return meta_merged
 
 
 _FIBER_EMPTY_STATES = ["BLOCKED", "NONE"]
+
 
 def _merge_fiber_state(values) -> str:
     values = [v for v in values if v is not None]

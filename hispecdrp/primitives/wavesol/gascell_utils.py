@@ -5,6 +5,7 @@ import numpy as np
 
 from ...utils.resources import get_resource_path
 
+
 __all__ = [
     "GASCELL_FTS_FILENAME",
     "read_gascell_fts",
@@ -15,7 +16,7 @@ __all__ = [
 GASCELL_FTS_FILENAME = "B0215.HISPEC.gascells.JPL-FTS.h5"
 
 
-def read_gascell_fts(filepath : str | None = None) -> dict:
+def read_gascell_fts(filepath: str | None = None) -> dict:
     """
     Read the JPL FTS gas-cell transmission spectra from an HDF5 file.
 

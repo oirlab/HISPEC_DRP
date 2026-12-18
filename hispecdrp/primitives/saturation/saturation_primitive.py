@@ -1,20 +1,24 @@
-from ..base_primitive import BasePrimitive
-from ...calibrations import SaturationSelector
-from ... import datamodels
-from ...datamodels.dqflags import DQ_FLAGS
-from ...utils.parallelization_utils import numba_thread_scope
+import logging
+
 from numba import njit, prange
 import numpy as np
-import logging
+
+from ... import datamodels
+from ...calibrations import SaturationSelector
+from ...datamodels.dqflags import DQ_FLAGS
+from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['CheckSaturationPrimitive', 'check_saturation']
+__all__ = ["CheckSaturationPrimitive", "check_saturation"]
 
-SATURATED_FLAG =  DQ_FLAGS["SATURATED"]
+SATURATED_FLAG = DQ_FLAGS["SATURATED"]
 DO_NOT_USE_FLAG = DQ_FLAGS["DO_NOT_USE"]
-SATURATED_FLAG_uint8 =  np.uint8(DQ_FLAGS["SATURATED"])
+SATURATED_FLAG_uint8 = np.uint8(DQ_FLAGS["SATURATED"])
 DO_NOT_USE_FLAG_uint8 = np.uint8(DQ_FLAGS["DO_NOT_USE"])
+
 
 class CheckSaturationPrimitive(BasePrimitive):
     """
@@ -51,14 +55,14 @@ class CheckSaturationPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'satcheck',
+        "suffix": "satcheck",
     }
 
     CALIBRATIONS = {
-        'saturation': {
-            'selector': SaturationSelector,
-            'selector_kwargs': {}
-        }
+        "saturation": {
+            "selector": SaturationSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
@@ -67,7 +71,7 @@ class CheckSaturationPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         # Get the saturation threshold model
-        sat, _ = self.get_calibration(input_model, 'saturation')
+        sat, _ = self.get_calibration(input_model, "saturation")
         saturation_model = datamodels.open(sat)
 
         # Output
@@ -84,9 +88,12 @@ class CheckSaturationPrimitive(BasePrimitive):
         # Perform saturation check
         max_cores = self.max_cores or 1
         check_saturation(
-            result.data, result.dq_raw, result.dq,
-            saturation_model.sat_thresh, saturation_model.dq,
-            max_cores=max_cores
+            result.data,
+            result.dq_raw,
+            result.dq,
+            saturation_model.sat_thresh,
+            saturation_model.dq,
+            max_cores=max_cores,
         )
 
         # Output
@@ -94,9 +101,12 @@ class CheckSaturationPrimitive(BasePrimitive):
 
 
 def check_saturation(
-    input_data : np.ndarray, input_dq_raw : np.ndarray, input_dq : np.ndarray,
-    sat_thresh : np.ndarray, sat_dq : np.ndarray,
-    max_cores : int = 1
+    input_data: np.ndarray,
+    input_dq_raw: np.ndarray,
+    input_dq: np.ndarray,
+    sat_thresh: np.ndarray,
+    sat_dq: np.ndarray,
+    max_cores: int = 1,
 ):
     """
     Flag saturated pixels in ramps.
@@ -125,10 +135,14 @@ def check_saturation(
     """
     with numba_thread_scope(max_cores):
         _check_saturation_numba(
-            input_data, input_dq_raw, input_dq,
-            sat_thresh, sat_dq,
+            input_data,
+            input_dq_raw,
+            input_dq,
+            sat_thresh,
+            sat_dq,
         )
     return input_dq_raw, input_dq
+
 
 @njit(nogil=True, parallel=True, cache=True)
 def _check_saturation_numba(data, dq_raw, dq, sat_thresh, sat_dq):
@@ -139,5 +153,5 @@ def _check_saturation_numba(data, dq_raw, dq, sat_thresh, sat_dq):
             dq[j, i] |= sat_dq[j, i]
             for r in range(n_read):
                 if data[r, j, i] >= thresh:
-                    dq_raw[r::, j, i] |= (SATURATED_FLAG_uint8 | DO_NOT_USE_FLAG_uint8)
+                    dq_raw[r::, j, i] |= SATURATED_FLAG_uint8 | DO_NOT_USE_FLAG_uint8
                     break

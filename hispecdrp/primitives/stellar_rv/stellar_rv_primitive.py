@@ -4,20 +4,19 @@ Algorithm overview and references live in ``docs/source/algorithms/stellar_rvs_c
 """
 
 import logging
-from .stellar_rv_preview import create_stellar_rv_preview
 
-import numpy as np
-import astropy.table
 from astropy.stats import mad_std
+import astropy.table
+import numpy as np
 
-from ..base_primitive import BasePrimitive
 from ... import datamodels
-
-from ..utils.ccf.rv_combine_utils import combine_rvs_median_mad
-
+from ..base_primitive import BasePrimitive
 from ..utils.ccf.ccf_utils import run_ccf_line_mask_for_fiber
 from ..utils.ccf.line_masks import LineMask, filter_lines, make_line_mask_from_template
+from ..utils.ccf.rv_combine_utils import combine_rvs_median_mad
 from ..utils.spectral_utils import get_fiber_spectrum
+from .stellar_rv_preview import create_stellar_rv_preview
+
 
 __all__ = [
     "StellarRVCCFPrimitive",
@@ -192,7 +191,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "rvsys": None,  # km/s; None -> meta.target_gaia_rvsys (0 if unset)
         # --- Shared chunking & chunk RV aggregation (both algorithms) ---
         "chunk_mode": "order",  # "order" or None (one chunk per order), or "lbl" (one chunk per line)
-        "rv_outlier_sigma": None, # None -> no outlier rejection
+        "rv_outlier_sigma": None,  # None -> no outlier rejection
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
         "vel_step": 40.0,  # m/s; step of the CCF velocity grid
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
@@ -224,7 +223,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         output_model = self.get_output_model(
             input_model,
             output_model=self.output_model,
-            include_data=True
+            include_data=True,
         )
 
         # Which fibers and orders to process
@@ -236,7 +235,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
         # Starlight can only fall on one fiber
         if do_fibers is None:
-            logger.warning(f"No fiber to process: Skipping primitive.")
+            logger.warning("No fiber to process: Skipping primitive.")
             self.run = False
             return dict(output=output_model)
         star_fiber = do_fibers[0]
@@ -251,21 +250,20 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
         # Run the desired algorithm
         method = self.method.lower()
-        if method == 'template':
-
+        if method == "template":
             # Load the template
             template_wave, template_flux = self.get_stellar_template(output_model)
 
             # Run the algorithm, outputs stored in output_model
             self.run_algorithm_template(
                 output_model,
-                template_wave, template_flux,
+                template_wave,
+                template_flux,
                 star_fiber,
                 do_orders,
             )
 
-        elif method == 'line_mask':
-
+        elif method == "line_mask":
             # Load the line mask and keep the lines each order uses
             lines_by_order = self.get_line_mask(output_model, star_fiber, do_orders)
 
@@ -310,27 +308,29 @@ class StellarRVCCFPrimitive(BasePrimitive):
             star_fiber = get_star_fiber(input_model)
             do_fibers = None if star_fiber is None else [star_fiber]
         elif len(do_fibers) != 1:
-            raise ValueError(f"StellarRVCCFPrimitive supports only one fiber, got do_fibers={do_fibers!r}.")
+            raise ValueError(
+                f"StellarRVCCFPrimitive supports only one fiber, got do_fibers={do_fibers!r}.",
+            )
 
         if do_orders is None:
             do_orders = input_model.orders
 
         return do_fibers, do_orders
 
-
     def get_stellar_template(
-        self, *args, **kwargs,
+        self,
+        *args,
+        **kwargs,
     ) -> tuple[np.ndarray, np.ndarray]:
         raise NotImplementedError("Not implemented yet")
-        #return template_wave, template_flux
-
+        # return template_wave, template_flux
 
     def get_line_mask(
         self,
-        model : datamodels.L2Model,
-        fiber : int | str | None = None,
-        orders : list[int] | None = None,
-        split_orders : bool = True,
+        model: datamodels.L2Model,
+        fiber: int | str | None = None,
+        orders: list[int] | None = None,
+        split_orders: bool = True,
     ) -> dict[int, LineMask] | LineMask:
         """
         Returns the line mask for the ``line_mask`` algorithm, either split into the lines each order uses or whole.
@@ -372,7 +372,9 @@ class StellarRVCCFPrimitive(BasePrimitive):
         elif self.mask is None:
             line_mask = get_target_line_mask(model)
         else:
-            raise ValueError("mask must be a LineMask or a path to a mask file, or None to use the PHOENIX mask.")
+            raise ValueError(
+                "mask must be a LineMask or a path to a mask file, or None to use the PHOENIX mask.",
+            )
 
         if not split_orders:
             return line_mask
@@ -402,7 +404,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             rvsys=rvsys,
         )
 
-
     def get_line_width(self) -> float:
         """
         Returns the full width in m/s of every mask line, which is 0 for delta lines.
@@ -413,7 +414,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         if self.mask_line_width == "delta":
             return 0.0
         return 1000.0 * self.mask_line_width
-
 
     def get_chunk_mode(self) -> str:
         """
@@ -433,7 +433,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             raise ValueError(f"chunk_mode must be 'lbl', 'order' or None, got {self.chunk_mode!r}.")
         return chunk_mode
 
-
     def get_vsini(self, model) -> float:
         """
         Returns the projected rotation velocity of the star in m/s.
@@ -447,7 +446,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         if vbroad_gaia is not None and np.isfinite(vbroad_gaia):
             return 1000.0 * vbroad_gaia
         return 0.0
-
 
     def get_rvsys(self, model) -> float:
         """
@@ -463,7 +461,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             return 1000.0 * rv_gaia
         return 0.0
 
-
     def get_initial_velocity(self, model) -> float:
         """
         Returns the center velocity (m/s) of the CCF velocity grid for ``model``.
@@ -478,7 +475,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             return rv_gaia * 1000.0
         return 0.0
 
-
     def get_vel_half_window(self, model) -> float:
         """
         Returns the half width (m/s) of the CCF velocity grid for ``model``.
@@ -487,7 +483,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         :meth:`get_vsini`, so the grid covers the wings of a rotationally broadened CCF.
         """
         return self.vel_half_window + self.get_vsini(model)
-
 
     def get_velocity_grid(self, model) -> np.ndarray:
         """
@@ -500,8 +495,11 @@ class StellarRVCCFPrimitive(BasePrimitive):
         center = self.get_initial_velocity(model)
         vel_half_window = self.get_vel_half_window(model)
         # The half step makes the grid include center + vel_half_window when the window is a whole number of steps
-        return np.arange(center - vel_half_window, center + vel_half_window + 0.5 * self.vel_step, self.vel_step)
-
+        return np.arange(
+            center - vel_half_window,
+            center + vel_half_window + 0.5 * self.vel_step,
+            self.vel_step,
+        )
 
     def get_barycentric_velocity(self, model) -> float:
         """
@@ -518,11 +516,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
             return 0.0
         return vel_bc
 
-
     def run_algorithm_line_mask(
         self,
-        model : datamodels.L2Model,
-        lines_by_order : dict[int, LineMask],
+        model: datamodels.L2Model,
+        lines_by_order: dict[int, LineMask],
         fiber: str,
         do_orders: list[int],
     ) -> astropy.table.Table:
@@ -571,7 +568,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
         return rvccf_table
 
-
     def run_algorithm_template(self, *args, **kwargs):
         raise NotImplementedError("Not implemented yet")
         #
@@ -613,7 +609,11 @@ class StellarRVCCFPrimitive(BasePrimitive):
         # The chunks that can be combined, less the outliers
         inlier = np.isfinite(rvs) & np.isfinite(rv_errs) & (weights > 0)
         if self.rv_outlier_sigma is not None and np.any(inlier):
-            not_outlier, _, _ = combine_rvs_median_mad(rvs, np.where(inlier, rv_errs, np.nan), self.rv_outlier_sigma)
+            not_outlier, _, _ = combine_rvs_median_mad(
+                rvs,
+                np.where(inlier, rv_errs, np.nan),
+                self.rv_outlier_sigma,
+            )
             inlier &= not_outlier
         table["INLIER"] = inlier.astype(np.uint8)
 
@@ -631,39 +631,44 @@ class StellarRVCCFPrimitive(BasePrimitive):
             fwhm_err = np.std(fwhms, ddof=1) / np.sqrt(len(fwhms))
             ccfs = np.stack(table["CCF"][inlier])
             ccf = np.sum(w[:, None] * ccfs, axis=0) / np.sum(w)
-            vel_min, vel_max, vel_step = table["VEL_MIN"][0], table["VEL_MAX"][0], table["VEL_STEP"][0]
+            vel_min, vel_max, vel_step = (
+                table["VEL_MIN"][0],
+                table["VEL_MAX"][0],
+                table["VEL_STEP"][0],
+            )
         else:
             logger.warning(f"No chunk RVs to combine for fiber {fiber}.")
             rv, rv_err, wavelength, fwhm, fwhm_err = np.nan, np.nan, np.nan, np.nan, np.nan
             ccf = np.array([], dtype=np.float64)
             vel_min, vel_max, vel_step = np.nan, np.nan, np.nan
         logger.info(
-            f"Stellar RV fiber {fiber}: RV = {rv:.2f} +/- {rv_err:.2f} m/s from {np.sum(inlier)}/{len(rvs)} chunks"
+            f"Stellar RV fiber {fiber}: RV = {rv:.2f} +/- {rv_err:.2f} m/s from {np.sum(inlier)}/{len(rvs)} chunks",
         )
 
         # The CCF column holds one array
         ccf_col = np.empty(1, dtype=object)
         ccf_col[0] = ccf
 
-        avg_table = astropy.table.Table({
-            "MBJDW": [np.nan],
-            "BERVW": [np.nan],
-            "RV": [rv],
-            "RV_ERR": [rv_err],
-            "WAVECENTER": [wavelength],
-            "FWHM": [fwhm],
-            "FWHM_ERR": [fwhm_err],
-            "RESOLUTION": [np.nan],
-            "TELL_ABS": [np.nan],
-            "RV_ABS": [np.nan],
-            "RV_ABS_ERR": [np.nan],
-            "VEL_MIN": [vel_min],
-            "VEL_MAX": [vel_max],
-            "VEL_STEP": [vel_step],
-            "CCF": ccf_col,
-        })
+        avg_table = astropy.table.Table(
+            {
+                "MBJDW": [np.nan],
+                "BERVW": [np.nan],
+                "RV": [rv],
+                "RV_ERR": [rv_err],
+                "WAVECENTER": [wavelength],
+                "FWHM": [fwhm],
+                "FWHM_ERR": [fwhm_err],
+                "RESOLUTION": [np.nan],
+                "TELL_ABS": [np.nan],
+                "RV_ABS": [np.nan],
+                "RV_ABS_ERR": [np.nan],
+                "VEL_MIN": [vel_min],
+                "VEL_MAX": [vel_max],
+                "VEL_STEP": [vel_step],
+                "CCF": ccf_col,
+            },
+        )
         setattr(output_model, f"rvccfavg_fib{fiber}", avg_table)
-
 
     def _create_preview(self):
         """
@@ -721,14 +726,16 @@ def get_target_stellar_params(model) -> dict:
     if teff is None or not np.isfinite(teff):
         raise ValueError(
             "The target has no Gaia Teff (meta.target_gaia_teff), so no PHOENIX line mask can be "
-            "picked. Pass a mask to StellarRVCCFPrimitive with mask=."
+            "picked. Pass a mask to StellarRVCCFPrimitive with mask=.",
         )
 
     # Logg
     logg = model.meta.target_gaia_logg
     if logg is None or not np.isfinite(logg):
         default_logg = 4.5
-        logger.warning(f"The target has no Gaia logg; using logg = {default_logg} for the PHOENIX line mask.")
+        logger.warning(
+            f"The target has no Gaia logg; using logg = {default_logg} for the PHOENIX line mask.",
+        )
         logg = default_logg
 
     # Metallicity is solar and alpha=0 until needed
@@ -743,7 +750,7 @@ def get_target_stellar_params(model) -> dict:
     }
 
 
-def get_star_fiber(model : datamodels.L2Model) -> int | None:
+def get_star_fiber(model: datamodels.L2Model) -> int | None:
     """
     Determine which fiber contains the star based on ``model.meta.object_fiber<N>`` == 'SCIENCE'.
 
@@ -760,6 +767,6 @@ def get_star_fiber(model : datamodels.L2Model) -> int | None:
     for fiber in model.fibers:
         obj = getattr(model.meta, f"object_fiber{fiber}", None)
         if isinstance(obj, str):
-            if obj.lower() == 'science':
+            if obj.lower() == "science":
                 return fiber
     return None

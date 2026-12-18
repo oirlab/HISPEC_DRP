@@ -1,12 +1,13 @@
-from hispecdrp.utils import download_gdrive_file, get_cache_dir
 from hispecdrp import datamodels
 from hispecdrp.datamodels import HISPECConfig
+from hispecdrp.utils import download_gdrive_file, get_cache_dir
+
 
 try:
     from pyechelle.simulator import Simulator
-    from pyechelle.telescope import Telescope
     from pyechelle.sources import CSVSource
     from pyechelle.spectrograph import ZEMAX
+    from pyechelle.telescope import Telescope
 except ImportError:
     Simulator = None  # type: ignore[misc, assignment]
     Telescope = None
@@ -15,14 +16,14 @@ except ImportError:
 
 import logging
 import os
-from functools import lru_cache
+
+import astropy.constants as const
+from astropy.io import fits
+import astropy.units as u
+from astropy.units import Quantity
 import h5py
-
-import numpy as np
-
-logger = logging.getLogger(__name__)
-
 from numba import njit, prange
+import numpy as np
 
 from hispecdrp.primitives.utils.cubic_spline import (
     cubic_spline_build,
@@ -31,18 +32,15 @@ from hispecdrp.primitives.utils.cubic_spline import (
 )
 from hispecdrp.primitives.utils.linear_interp import linear_interp2d_eval_cell
 
-
 from .throughput import blaze_efficiency_sinc
 
-import astropy.units as u
-import astropy.constants as const
-from astropy.units import Quantity
-from astropy.io import fits
+
+logger = logging.getLogger(__name__)
 
 
 # Zemax HDF models, downloaded from Google Drive by name (see hispecdrp/utils/resources.py)
-_BSPEC_HDF_FILENAME = 'HISPEC_yJ_20231006A-1_all_traces.hdf'
-_RSPEC_HDF_FILENAME = 'HISPEC_HK_20231006B-1_all_traces.hdf'
+_BSPEC_HDF_FILENAME = "HISPEC_yJ_20231006A-1_all_traces.hdf"
+_RSPEC_HDF_FILENAME = "HISPEC_HK_20231006B-1_all_traces.hdf"
 
 __all__ = [
     "SimulateRateMap",
@@ -58,7 +56,7 @@ class SimulateRateMap:
 
     Spectra are set onto fibers with `set_fiber_spectrum`, and the rate map
     can then be simulated either with pyechelle or with a native interpolation/convolution function.
-    All HDF model files are in a format usable by pyechelle. pyechelle contains photon noise, 
+    All HDF model files are in a format usable by pyechelle. pyechelle contains photon noise,
     and takes increased time to run for bright sources. The runtime for the native method is only dependent on the
     number of wavelength bins simulated. Note that the native method does not include photon noise.
     pyechelle does not interpolate the psfs, which can result in abrupt jumps in the resulting extracted
@@ -77,7 +75,7 @@ class SimulateRateMap:
 
     """
 
-    def __init__(self, spectrograph : str = 'BSPEC') -> None:
+    def __init__(self, spectrograph: str = "BSPEC") -> None:
         self.spectrograph = _validate_spectrograph(spectrograph)
         self.telescope_primary_area = HISPECConfig.telescope_primary_area
         self.zemax_data = get_zemax_hdf_data(self.spectrograph)
@@ -93,7 +91,8 @@ class SimulateRateMap:
 
     def set_fiber_spectrum(
         self,
-        wave: Quantity, flux: Quantity,
+        wave: Quantity,
+        flux: Quantity,
         fiber: int = 1,
         continuous: bool = True,
     ) -> None:
@@ -122,26 +121,26 @@ class SimulateRateMap:
 
         # Validate fiber
         if fiber not in self.fiber_range:
-            raise ValueError('Fiber must be 1, 2, or 3!')
+            raise ValueError("Fiber must be 1, 2, or 3!")
 
         # Validate spectrum units
-        if continuous and flux.unit.is_equivalent(u.ph/u.s):
+        if continuous and flux.unit.is_equivalent(u.ph / u.s):
             logger.warning(
                 "Spectrum is specified as continuous, but units match those expected from a line list. "
-                "Continuing assuming spectrum is a non-continuous line list."
+                "Continuing assuming spectrum is a non-continuous line list.",
             )
             continuous = False
-        elif not continuous and flux.unit.is_equivalent(u.erg/u.s/u.cm**2/u.AA):
+        elif not continuous and flux.unit.is_equivalent(u.erg / u.s / u.cm**2 / u.AA):
             logger.warning(
                 "Spectrum is specified as NOT continuous, but units are a spectral density. "
-                "Continuing assuming spectrum is a continuous spectrum."
+                "Continuing assuming spectrum is a continuous spectrum.",
             )
             continuous = True
 
         self.fibers[fiber] = {
             "wavelength": wave,
             "flux": flux,
-            "continuous": continuous
+            "continuous": continuous,
         }
 
     def _get_zemax_wavelength_solution(self) -> dict[int, dict[int, dict[str, np.ndarray]]]:
@@ -152,7 +151,6 @@ class SimulateRateMap:
         See `get_zemax_wavelength_solution`.
         """
         return _make_zemax_wavelength_solution(self.zemax_data, self._get_orders())
-
 
     def create_pyechelle_rate_map(
         self,
@@ -182,7 +180,7 @@ class SimulateRateMap:
             raise ImportError(
                 "pyechelle is not installed. Install the HISPEC fork "
                 "(see docs/source/installation.rst) or use "
-                "SimulateRateMap.create_native_rate_map instead."
+                "SimulateRateMap.create_native_rate_map instead.",
             )
 
         spectrograph = spectrograph.upper()
@@ -193,24 +191,28 @@ class SimulateRateMap:
         model_path = _get_zemax_hdf_model_path(spectrograph)
         if model_path is None:
             raise FileNotFoundError(f"Could not download the {spectrograph} Zemax HDF model.")
-        
+
         if os.path.isdir(self.output_directory) is False:
             os.mkdir(self.output_directory)
 
-        logger.info("Running pyechelle simulation (spectrograph=%s, exposure_time=%s).", spectrograph, exposure_time)
+        logger.info(
+            "Running pyechelle simulation (spectrograph=%s, exposure_time=%s).",
+            spectrograph,
+            exposure_time,
+        )
         sim = Simulator(ZEMAX(path=model_path))
         sim.set_ccd(1)
         sim.set_bias(0)
         sim.set_read_noise(0)
         sim.set_telescope(
-            Telescope(self.telescope_primary_diameter.to(u.m).value, 0)
+            Telescope(self.telescope_primary_diameter.to(u.m).value, 0),
         )
         sim.set_exposure_time(exposure_time.to(u.s).value)
         sim.set_fibers(list(self.fibers))
         sim.set_orders(
-            self.bspec_orders if spectrograph == "BSPEC" else self.rspec_orders
+            self.bspec_orders if spectrograph == "BSPEC" else self.rspec_orders,
         )
-        
+
         fiber_sources = []
         for fiber in self.fibers:
             csv_path = self.write_fiber_spectrum_to_pyechelle_csv(fiber)
@@ -219,28 +221,25 @@ class SimulateRateMap:
                     file_path=csv_path,
                     list_like=not self.fibers[fiber]["continuous"],
                     wavelength_units="micron",
-                    flux_units=(
-                        "ph/s/micron" if self.fibers[fiber]["continuous"] else "ph/s"
-                    ),
-                )
+                    flux_units=("ph/s/micron" if self.fibers[fiber]["continuous"] else "ph/s"),
+                ),
             )
         sim.set_sources(fiber_sources)
 
         output_path = os.path.join(
-            self.output_directory, self.pyechelle_outname
+            self.output_directory,
+            self.pyechelle_outname,
         )
 
         sim.set_output(output_path, overwrite=True)
         sim.run()
 
-        self.rate_map = (
-            fits.getdata(output_path) / exposure_time.to(u.s).value
-        )
+        self.rate_map = fits.getdata(output_path) / exposure_time.to(u.s).value
 
         # correct orientation from hdf file
         self.flip_rate_map_horizontal()
         self.rotate_rate_map_vertical()
-        self.add_channel_rate_map(where='right')
+        self.add_channel_rate_map(where="right")
 
         if save:
             save_path = os.path.join(
@@ -254,7 +253,7 @@ class SimulateRateMap:
             os.remove(output_path)
 
         return self.rate_map
-    
+
     def create_native_rate_map(
         self,
         apply_blaze: bool = True,
@@ -285,7 +284,9 @@ class SimulateRateMap:
         rate_map : ndarray[float64]
             Simulated rate map in units of photons/s/pixel."""
 
-        logger.info(f"Creating native rate map for spectrograph={self.spectrograph}, using PRF convolution.")
+        logger.info(
+            f"Creating native rate map for spectrograph={self.spectrograph}, using PRF convolution.",
+        )
 
         # Echelle orders to render
         if orders is None:
@@ -301,19 +302,18 @@ class SimulateRateMap:
             shape=(
                 len(self.fibers),
                 detector_shape[1],
-                detector_shape[0]
+                detector_shape[0],
             ),
-            dtype=np.float64
+            dtype=np.float64,
         )
         for i, fiber in enumerate(self.fibers):
-
             # Which wavelength solution to use
             if isinstance(wavesol, str | datamodels.CalibrationModel):
                 wavesol = datamodels.open(wavesol)
                 wave_fib = {
                     1: wavesol.wave_fib1,
                     2: wavesol.wave_fib2,
-                    3: wavesol.wave_fib3
+                    3: wavesol.wave_fib3,
                 }[fiber]
 
             # Each order's trace with one sample per detector column, in a new dict so the loaded
@@ -340,9 +340,7 @@ class SimulateRateMap:
             continuous = self.fibers[fiber]["continuous"]
 
             if continuous:
-                tmp_flux = (
-                    self.fibers[fiber]["flux"] * self.telescope_primary_area
-                )
+                tmp_flux = self.fibers[fiber]["flux"] * self.telescope_primary_area
                 flux = tmp_flux.to(
                     u.ph / u.s / u.micron,
                     equivalencies=u.spectral_density(wavelength),
@@ -354,7 +352,8 @@ class SimulateRateMap:
                 # Energy-rate fluxes are converted to a photon rate per line
                 # using each line's wavelength.
                 flux = _line_flux_to_photon_rate(
-                    self.fibers[fiber]["flux"], wavelength
+                    self.fibers[fiber]["flux"],
+                    wavelength,
                 )
 
             rate_map_fiber = psf_prf_convolution_rate_map(
@@ -367,7 +366,7 @@ class SimulateRateMap:
                 groove_spacing=groove_spacing,
                 continuous=continuous,
                 samples_per_pixel=samples_per_pixel,
-                bad_psf_indices=_BAD_ZEMAX_PSFS.get(fiber, None)
+                bad_psf_indices=_BAD_ZEMAX_PSFS.get(fiber),
             )
 
             rate_map_fibers[i, :, :] = rate_map_fiber
@@ -378,13 +377,13 @@ class SimulateRateMap:
         # correct orientation from hdf file
         rate_map = _flip_rate_map_horizontal(rate_map)
         rate_map = _rotate_rate_map_vertical(rate_map)
-        rate_map = _add_channel_rate_map(rate_map, where='right')
+        rate_map = _add_channel_rate_map(rate_map, where="right")
 
         return rate_map
 
     def write_fiber_spectrum_to_pyechelle_csv(
         self,
-        fiber: int
+        fiber: int,
     ) -> str:
         """Write fiber's wavelength + flux into a CSV formatted for pyechelle.
 
@@ -396,10 +395,7 @@ class SimulateRateMap:
         wavelength = self.fibers[fiber]["wavelength"].to(u.micron)
 
         if self.fibers[fiber]["continuous"]:
-            tmp_flux = (
-                self.fibers[fiber]["flux"] *
-                np.pi * (self.telescope_primary_diameter ** 2) / 4
-            )
+            tmp_flux = self.fibers[fiber]["flux"] * np.pi * (self.telescope_primary_diameter**2) / 4
             flux = tmp_flux.to(
                 u.ph / u.s / u.micron,
                 equivalencies=u.spectral_density(wavelength),
@@ -410,11 +406,12 @@ class SimulateRateMap:
             # conversion is applied. Energy-rate fluxes are converted to a
             # photon rate per line using each line's wavelength.
             flux = _line_flux_to_photon_rate(
-                self.fibers[fiber]["flux"], wavelength
+                self.fibers[fiber]["flux"],
+                wavelength,
             )
 
         arr = np.column_stack(
-            [wavelength.value, flux.value]
+            [wavelength.value, flux.value],
         )
         fname = f"fiber_{fiber}.csv"
         out_path = os.path.join(self.output_directory, fname)
@@ -427,12 +424,13 @@ class SimulateRateMap:
 #### Orientation corrections ####
 #################################
 
-def _add_channel_rate_map(rate_map : np.ndarray, where : str = 'right') -> np.ndarray:
+
+def _add_channel_rate_map(rate_map: np.ndarray, where: str = "right") -> np.ndarray:
     """Add extra channel to rate map at left or right."""
     new_channel = np.zeros((4096, _CHANNEL_WIDTH))
-    if where == 'left':
+    if where == "left":
         return np.hstack((new_channel, rate_map))
-    elif where == 'right':
+    elif where == "right":
         return np.hstack((rate_map, new_channel))
     else:
         raise ValueError("where must be 'left' or 'right'!")
@@ -443,9 +441,10 @@ def _flip_rate_map_horizontal(rate_map: np.ndarray) -> np.ndarray:
     return np.flip(rate_map, axis=1)
 
 
-def _rotate_rate_map_vertical(rate_map : np.ndarray) -> np.ndarray:
+def _rotate_rate_map_vertical(rate_map: np.ndarray) -> np.ndarray:
     """Rotate the rate map so orders are vertical"""
     return np.rot90(rate_map, 3)
+
 
 # PSF stamps generated by Zemax identified as bad
 _BAD_ZEMAX_PSFS = {
@@ -495,7 +494,7 @@ def psf_prf_convolution_rate_map(
     groove_spacing: Quantity = None,
     continuous: bool = True,
     samples_per_pixel: float | None = 4,
-    bad_psf_indices : dict[int, list[int]] | None = None
+    bad_psf_indices: dict[int, list[int]] | None = None,
 ) -> np.ndarray[np.float64]:
     """
     Generate a detector rate map by convolving oversampled PSFs with the pixel response function (PRF),
@@ -561,20 +560,22 @@ def psf_prf_convolution_rate_map(
     for order in trace_geom:
         logger.debug("Simulating order %s", order)
 
-        ow = np.asarray(trace_geom[order]['xy_wavelengths'], dtype=np.float64)
+        ow = np.asarray(trace_geom[order]["xy_wavelengths"], dtype=np.float64)
         ox = np.asarray(trace_geom[order]["x"], dtype=np.float64)
         oy = np.asarray(trace_geom[order]["y"], dtype=np.float64)
 
-        oversample = pixel_size / trace_geom[order]['psf_data_spacing']
+        oversample = pixel_size / trace_geom[order]["psf_data_spacing"]
         if not float(oversample).is_integer():
             raise ValueError("Oversample factor must be an integer")
         oversample = int(oversample)
 
         if continuous and samples_per_pixel is not None:
             order_wave, order_flux = resample_order_spectrum(
-                wave, flux,
-                ow, ox,
-                samples_per_pixel
+                wave,
+                flux,
+                ow,
+                ox,
+                samples_per_pixel,
             )
         else:
             order_wave_min = ow.min() * u.micron
@@ -597,7 +598,7 @@ def psf_prf_convolution_rate_map(
                 blaze_angle,
                 order,
                 1.0 / groove_spacing,
-                order_wave
+                order_wave,
             )
             order_flux *= blaze_eff
 
@@ -617,19 +618,21 @@ def psf_prf_convolution_rate_map(
         yc_arr = cubic_spline_eval_unsorted(cubic_spline_build(ow, oy), lam)
 
         # Get all Zemax PSFs for this order, sorted by wavelength
-        psfw_all = np.asarray(trace_geom[order]['psf_wavelengths'], dtype=np.float64)
+        psfw_all = np.asarray(trace_geom[order]["psf_wavelengths"], dtype=np.float64)
 
         # Drop known bad PSFs for this order
         if bad_psf_indices is not None:
             psf_sort = np.delete(
                 np.argsort(psfw_all),
-                bad_psf_indices.get(order, [])
+                bad_psf_indices.get(order, []),
             )
         else:
             psf_sort = np.argsort(psfw_all)
 
         # Crop Zemax PSFs to odd shape
-        psfs = _crop_psfs_to_odd(np.asarray(trace_geom[order]['psf_stamps'], dtype=np.float64)[psf_sort])
+        psfs = _crop_psfs_to_odd(
+            np.asarray(trace_geom[order]["psf_stamps"], dtype=np.float64)[psf_sort],
+        )
 
         # Create ePSFs for each Zemax PSF stamp
         psf_eff = create_zemax_epsfs(psfs, oversample)
@@ -646,18 +649,22 @@ def psf_prf_convolution_rate_map(
 
         # Deposit each stamp onto the detector at integer pixel locations
         _deposit_stamps_numba(
-            det, psf_stamps,
-            xc_int_arr, yc_int_arr,
-            photons_per_s[:n_samples]
+            det,
+            psf_stamps,
+            xc_int_arr,
+            yc_int_arr,
+            photons_per_s[:n_samples],
         )
 
     return det
 
 
 def resample_order_spectrum(
-    wave: Quantity, flux: Quantity,
-    ow: np.ndarray, ox: np.ndarray,
-    samples_per_pixel: float
+    wave: Quantity,
+    flux: Quantity,
+    ow: np.ndarray,
+    ox: np.ndarray,
+    samples_per_pixel: float,
 ) -> tuple[Quantity, Quantity]:
     """
     Resample a continuous spectrum onto detector pixels, with ``samples_per_pixel`` samples along one order.
@@ -694,7 +701,9 @@ def resample_order_spectrum(
 _ZEMAX_TRACE_POLY_DEG = 6
 
 
-def get_zemax_wavelength_solution(spectrograph : str = 'BSPEC') -> dict[int, dict[int, dict[str, np.ndarray]]]:
+def get_zemax_wavelength_solution(
+    spectrograph: str = "BSPEC",
+) -> dict[int, dict[int, dict[str, np.ndarray]]]:
     """
     Returns the wavelength at each detector column of each order and fiber in the Zemax HDF model.
 
@@ -715,10 +724,16 @@ def get_zemax_wavelength_solution(spectrograph : str = 'BSPEC') -> dict[int, dic
         with integer fibers 1, 2 and 3, and wavelengths in microns.
     """
     spectrograph = _validate_spectrograph(spectrograph)
-    return _make_zemax_wavelength_solution(get_zemax_hdf_data(spectrograph), HISPECConfig.get_order_list(spectrograph))
+    return _make_zemax_wavelength_solution(
+        get_zemax_hdf_data(spectrograph),
+        HISPECConfig.get_order_list(spectrograph),
+    )
 
 
-def _make_zemax_wavelength_solution(zemax_data: dict, orders: list[int]) -> dict[int, dict[int, dict[str, np.ndarray]]]:
+def _make_zemax_wavelength_solution(
+    zemax_data: dict,
+    orders: list[int],
+) -> dict[int, dict[int, dict[str, np.ndarray]]]:
     """
     Returns the wavelength at each detector column of the given orders, for every fiber in the loaded
     Zemax HDF data, as {fiber: {order: {'pixel': columns, 'wavelength': wavelengths}}}.
@@ -745,7 +760,9 @@ def _make_zemax_wavelength_solution(zemax_data: dict, orders: list[int]) -> dict
     return wavelength_solution
 
 
-def get_zemax_trace_positions(spectrograph : str = 'BSPEC') -> dict[int, dict[int, dict[str, np.ndarray]]]:
+def get_zemax_trace_positions(
+    spectrograph: str = "BSPEC",
+) -> dict[int, dict[int, dict[str, np.ndarray]]]:
     """
     Returns the trace row at each detector column of each order and fiber in the Zemax HDF model.
 
@@ -832,6 +849,7 @@ def _get_order_trace_rows(order_data: dict, pixels: np.ndarray) -> np.ndarray:
 ##################################################
 #### PSF fixes, interpolation, and depositing ####
 ##################################################
+
 
 def _crop_psfs_to_odd(psfs: np.ndarray) -> np.ndarray:
     """
@@ -962,16 +980,27 @@ def create_epsf_stamps(
     y_int = np.round(y).astype(np.int64)
     stamps = np.empty((wavelengths.size, Nstamp_rows, Nstamp_cols))
     _interp_prf_stamps_numba(
-        x_psf_eff, y_psf_eff, psf_a, psf_b, psf_c, psf_d, psf_wavelengths, wavelengths,
-        (x - x_int) * oversample, (y - y_int) * oversample,
-        pixel_xs, pixel_ys, stamps,
+        x_psf_eff,
+        y_psf_eff,
+        psf_a,
+        psf_b,
+        psf_c,
+        psf_d,
+        psf_wavelengths,
+        wavelengths,
+        (x - x_int) * oversample,
+        (y - y_int) * oversample,
+        pixel_xs,
+        pixel_ys,
+        stamps,
     )
     return stamps, x_int, y_int
 
 
 @njit(parallel=True, cache=True)
 def _build_psf_wavelength_linear_numba(
-    psfw: np.ndarray, z: np.ndarray
+    psfw: np.ndarray,
+    z: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Linear interpolation in wavelength between consecutive PSFs z (Npsf, Nrows, Ncols), as per-segment
@@ -1059,13 +1088,20 @@ def _interp_prf_stamps_numba(
                     for c in range(2):
                         i = ii[b] + c
                         # Clamp at zero where the linear extrapolation beyond the end PSFs goes negative
-                        psf[2 * a + r, 2 * b + c] = max(a0[j, i] + t * (b0[j, i] + t * (c0[j, i] + t * d0[j, i])), 0.0)
+                        psf[2 * a + r, 2 * b + c] = max(
+                            a0[j, i] + t * (b0[j, i] + t * (c0[j, i] + t * d0[j, i])),
+                            0.0,
+                        )
 
         # 2. Pixel-phase shift by bilinear interpolation, zero off the PSF grid
         total = 0.0
         for a in range(Nys):
             for b in range(Nxs):
-                v = linear_interp2d_eval_cell(psf, 2 * b, 2 * a, txs[b], tys[a]) if on_y[a] and on_x[b] else 0.0
+                v = (
+                    linear_interp2d_eval_cell(psf, 2 * b, 2 * a, txs[b], tys[a])
+                    if on_y[a] and on_x[b]
+                    else 0.0
+                )
                 stamps[n, a, b] = v
                 total += v
         for a in range(Nys):
@@ -1141,7 +1177,7 @@ def _line_flux_to_photon_rate(flux: Quantity, wave: Quantity) -> Quantity:
         raise ValueError(
             f"Unsupported flux unit '{flux.unit}' for continuous=False. "
             "Line-list flux must be given as a photon count rate "
-            "(e.g. ph/s) or an energy rate (e.g. erg/s, W)."
+            "(e.g. ph/s) or an energy rate (e.g. erg/s, W).",
         )
 
 
@@ -1180,7 +1216,7 @@ def _check_wavelength_sampling(
 
     # Compute input resolution
     sampling_resolution = wave[:-1] / np.diff(wave)
-    required_sampling_R = min_R * n_per_res * (1.0 - 1e-5) # NOTE: 1E-5 for numerical tolerance
+    required_sampling_R = min_R * n_per_res * (1.0 - 1e-5)  # NOTE: 1E-5 for numerical tolerance
     return bool(np.all(sampling_resolution >= required_sampling_R))
 
 
@@ -1188,17 +1224,20 @@ def _check_wavelength_sampling(
 #### Reading in the Zemax HDF model data ####
 #############################################
 
+
 def _validate_spectrograph(spectrograph: str) -> str:
     """
     Validate the spectrograph name and return it in uppercase.
     """
     spectrograph = spectrograph.upper()
-    if spectrograph not in ('BSPEC', 'RSPEC'):
-        raise ValueError(f"Unknown spectrograph '{spectrograph}'. Valid options are 'BSPEC' or 'RSPEC'.")
+    if spectrograph not in ("BSPEC", "RSPEC"):
+        raise ValueError(
+            f"Unknown spectrograph '{spectrograph}'. Valid options are 'BSPEC' or 'RSPEC'.",
+        )
     return spectrograph
 
 
-def get_zemax_hdf_data(spectrograph: str = 'BSPEC') -> dict:
+def get_zemax_hdf_data(spectrograph: str = "BSPEC") -> dict:
     """
     Reads the Zemax HDF model for the given spectrograph, downloading it to the cache first if it is not there yet.
 
@@ -1216,7 +1255,7 @@ def get_zemax_hdf_data(spectrograph: str = 'BSPEC') -> dict:
     return _read_zemax_hdf(model_path)
 
 
-def _get_zemax_hdf_model_path(spectrograph: str = 'BSPEC') -> str:
+def _get_zemax_hdf_model_path(spectrograph: str = "BSPEC") -> str:
     """
     Returns the path to the Zemax HDF model file for the given spectrograph.
     The file lives in the ``zemax`` folder of the DRP cache.
@@ -1233,8 +1272,8 @@ def _get_zemax_hdf_model_path(spectrograph: str = 'BSPEC') -> str:
         The path to the Zemax HDF model file in the cache, or None if the download fails.
     """
     spectrograph = _validate_spectrograph(spectrograph)
-    filename = _BSPEC_HDF_FILENAME if spectrograph == 'BSPEC' else _RSPEC_HDF_FILENAME
-    return download_gdrive_file(filename, output_dir=os.path.join(get_cache_dir(), 'zemax'))
+    filename = _BSPEC_HDF_FILENAME if spectrograph == "BSPEC" else _RSPEC_HDF_FILENAME
+    return download_gdrive_file(filename, output_dir=os.path.join(get_cache_dir(), "zemax"))
 
 
 def _read_zemax_hdf(hdf_model_path: str) -> dict:
@@ -1251,7 +1290,7 @@ def _read_zemax_hdf(hdf_model_path: str) -> dict:
     dict
         Nested dictionary containing Zemax model data.
         Expected input HDF structure:
-            CCD_1/Spectrograph with attributes: blaze, gpmm 
+            CCD_1/Spectrograph with attributes: blaze, gpmm
             CCD_1/fiber_#/order# datasets and psf_order_# groups
             CCD_1 with attributes: Nx, Ny, pixelsize (microns)
             order# datasets: trace samples with fields translation_x, translation_y and wavelength (and rotation, scale_x, scale_y, shear, which are not read)
@@ -1286,8 +1325,8 @@ def _read_zemax_hdf(hdf_model_path: str) -> dict:
             "Ncols": ccd1_data.attrs["Nx"],
             "Nrows": ccd1_data.attrs["Ny"],
             "pixel_size": ccd1_data.attrs["pixelsize"],
-            "blaze_angle": ccd1_data['Spectrograph'].attrs["blaze"],
-            'groove_spacing': ccd1_data['Spectrograph'].attrs["gpmm"]
+            "blaze_angle": ccd1_data["Spectrograph"].attrs["blaze"],
+            "groove_spacing": ccd1_data["Spectrograph"].attrs["gpmm"],
         }
 
         for key in ccd1_data:
@@ -1324,7 +1363,7 @@ def _read_fiber(fiber_group: h5py.Group) -> dict:
 def _read_order_psfs(
     key: str,
     group: h5py.Group,
-    fiber_dict: dict
+    fiber_dict: dict,
 ) -> None:
     """
     Read the PSF stamps of a group like 'psf_order_59' into fiber_dict[order].
@@ -1340,7 +1379,7 @@ def _read_order_psfs(
 def _read_order_trace(
     key: str,
     dataset: h5py.Dataset,
-    fiber_dict: dict
+    fiber_dict: dict,
 ) -> None:
     """
     Read a trace dataset like 'order99' into fiber_dict[order], storing its translation_x, translation_y

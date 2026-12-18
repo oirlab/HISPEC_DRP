@@ -1,14 +1,20 @@
+from collections.abc import Sequence
+
 from hispecdrp import datamodels
+
+from ...primitives import (
+    BlazeCorrectionPrimitive,
+    CoaddSpectraPrimitive,
+    FitGasCellWavesolPrimitive,
+    RegisterCalibrationPrimitive,
+)
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import FitGasCellWavesolPrimitive, RegisterCalibrationPrimitive, CoaddSpectraPrimitive, BlazeCorrectionPrimitive
 
-from typing import Sequence
 
-__all__ = ['ProcessGasCellPipeline']
+__all__ = ["ProcessGasCellPipeline"]
 
 
 class ProcessGasCellPipeline(CalibrationPipeline):
-
     """
     Pipeline to process 1D gas cell data to generate a wavelength calibration model.
 
@@ -22,10 +28,10 @@ class ProcessGasCellPipeline(CalibrationPipeline):
     """
 
     PRIMITIVES = {
-        'coadd_spectra': CoaddSpectraPrimitive,
-        'blaze_corr' : BlazeCorrectionPrimitive,
-        'gascell_wavesol': FitGasCellWavesolPrimitive,
-        'register_wave_cal' : RegisterCalibrationPrimitive,
+        "coadd_spectra": CoaddSpectraPrimitive,
+        "blaze_corr": BlazeCorrectionPrimitive,
+        "gascell_wavesol": FitGasCellWavesolPrimitive,
+        "register_wave_cal": RegisterCalibrationPrimitive,
     }
 
     def _perform(self):
@@ -44,14 +50,14 @@ class ProcessGasCellPipeline(CalibrationPipeline):
         for fiber_group in gascell_groups:
             gascell_models_coadded[fiber_group] = self.coadd_spectra.apply(
                 gascell_groups[fiber_group],
-                do_fibers=_fiber_list(fiber_group)
+                do_fibers=_fiber_list(fiber_group),
             )
 
         # Apply blaze correction to coadded models
         for fiber_group in gascell_groups:
             gascell_models_coadded[fiber_group] = self.blaze_corr.apply(
                 gascell_models_coadded[fiber_group],
-                do_fibers=_fiber_list(fiber_group)
+                do_fibers=_fiber_list(fiber_group),
             )
 
         # Compute wavelength solution
@@ -59,7 +65,7 @@ class ProcessGasCellPipeline(CalibrationPipeline):
         for fiber_group in gascell_groups:
             wavesol_result = self.gascell_wavesol.apply(
                 gascell_models_coadded[fiber_group],
-                do_fibers=_fiber_list(fiber_group)
+                do_fibers=_fiber_list(fiber_group),
             )
             self.register_wave_cal.apply(wavesol_result)
             wavesols[fiber_group] = wavesol_result
@@ -107,7 +113,7 @@ class ProcessGasCellPipeline(CalibrationPipeline):
             if fiber_obj is None:
                 continue
             # 'GASCELL' (HISPEC), 'GASCELL-QUAD' / 'GASCELL-HF4' (PARVI)
-            if fiber_obj.lower().startswith('gascell'):
+            if fiber_obj.lower().startswith("gascell"):
                 gascell_fibers.append(fiber)
 
         if not gascell_fibers:
@@ -117,5 +123,5 @@ class ProcessGasCellPipeline(CalibrationPipeline):
         return {key: list(models)}
 
 
-def _fiber_list(fiber_group : int | tuple[int, ...]) -> list[int]:
+def _fiber_list(fiber_group: int | tuple[int, ...]) -> list[int]:
     return list(fiber_group) if isinstance(fiber_group, tuple) else [fiber_group]

@@ -1,15 +1,20 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-from .barycenter_corr import calc_barycenter_corrections, calc_solar_barycenter_corrections
+import logging
+
 from astropy.table import Table
 
-from .barycenter_corr import get_barycorrpy_star_data
+from ... import datamodels
+from ..base_primitive import BasePrimitive
+from .barycenter_corr import (
+    calc_barycenter_corrections,
+    calc_solar_barycenter_corrections,
+    get_barycorrpy_star_data,
+)
 
-import logging
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    'BarycenterCorrectionPrimitive',
+    "BarycenterCorrectionPrimitive",
 ]
 
 
@@ -47,10 +52,11 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
         The data model with per-fiber ``barycorr_fib*`` tables and
         ``meta.target_barycentric_velocity``.
     """
+
     PARAMETERS = {
-        'suffix' : 'barycorr',
-        'solar' : None,
-        'do_fibers' : None,
+        "suffix": "barycorr",
+        "solar": None,
+        "do_fibers": None,
     }
 
     def _perform(self):
@@ -62,7 +68,9 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
         # Exposure mid-point (MJD, UTC)
         mjd_mid = input_model.meta.mjd_mid
         if mjd_mid is None:
-            raise ValueError("meta.mjd_mid is not set; the barycenter correction needs the exposure mid-point.")
+            raise ValueError(
+                "meta.mjd_mid is not set; the barycenter correction needs the exposure mid-point.",
+            )
 
         # Solar RVs?
         if self.solar is None:
@@ -81,27 +89,36 @@ class BarycenterCorrectionPrimitive(BasePrimitive):
             mbjd, vel_bc = mjd_mid, preset_berv
         elif solar:
             logger.info("Calculating SOLAR barycenter correction...")
-            mbjds, vel_bcs = calc_solar_barycenter_corrections(mjd_mid, observatory=input_model.meta.telescope)
+            mbjds, vel_bcs = calc_solar_barycenter_corrections(
+                mjd_mid,
+                observatory=input_model.meta.telescope,
+            )
             mbjd, vel_bc = mbjds[0], vel_bcs[0]
         else:
             logger.info("Calculating barycenter correction...")
             star_data = get_barycorrpy_star_data(input_model)
-            mbjds, vel_bcs = calc_barycenter_corrections(mjd_mid, star_data, observatory=input_model.meta.telescope)
+            mbjds, vel_bcs = calc_barycenter_corrections(
+                mjd_mid,
+                star_data,
+                observatory=input_model.meta.telescope,
+            )
             mbjd, vel_bc = mbjds[0], vel_bcs[0]
 
         # The same table for every fiber processed
         do_fibers, _ = self.get_do_traces(input_model, do_fibers=self.do_fibers)
         if len(do_fibers) == 0:
-            logger.warning("No fiber is marked SCIENCE in meta.object_fiber<N>; no barycorr_fib* table is written.")
+            logger.warning(
+                "No fiber is marked SCIENCE in meta.object_fiber<N>; no barycorr_fib* table is written.",
+            )
         for fiber in do_fibers:
             bc_table = Table(
                 {
-                    'MJDUTC' : [mjd_mid],
-                    'MBJD' : [mbjd],
-                    'BERV' : [vel_bc],
-                }
+                    "MJDUTC": [mjd_mid],
+                    "MBJD": [mbjd],
+                    "BERV": [vel_bc],
+                },
             )
-            setattr(output_model, f'barycorr_fib{fiber}', bc_table)
+            setattr(output_model, f"barycorr_fib{fiber}", bc_table)
 
         # One barycentric velocity for the exposure, read by the stellar RV primitive.
         output_model.meta.target_barycentric_velocity = vel_bc

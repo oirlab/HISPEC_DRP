@@ -1,14 +1,17 @@
-from ..base_primitive import BasePrimitive
-from ...calibrations import BiasSelector
-from ... import datamodels
-from ...utils.parallelization_utils import numba_thread_scope
+import logging
+
 from numba import njit, prange
 import numpy as np
-import logging
+
+from ... import datamodels
+from ...calibrations import BiasSelector
+from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['BiasSubtractionPrimitive']
+__all__ = ["BiasSubtractionPrimitive"]
 
 
 class BiasSubtractionPrimitive(BasePrimitive):
@@ -48,14 +51,14 @@ class BiasSubtractionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'biassub',
+        "suffix": "biassub",
     }
 
     CALIBRATIONS = {
-        'bias': {
-            'selector': BiasSelector,
-            'selector_kwargs': {}
-        }
+        "bias": {
+            "selector": BiasSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
@@ -64,15 +67,15 @@ class BiasSubtractionPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         # Get the bias model
-        bias, _ = self.get_calibration(input_model, 'bias')
+        bias, _ = self.get_calibration(input_model, "bias")
         bias_model = datamodels.open(bias)
 
         # Output
         result = self.get_output_model(input_model)
 
-        if not hasattr(result, 'DATA'):
+        if not hasattr(result, "DATA"):
             raise Exception("DATA extension not found in input model for bias subtraction.")
-        if not hasattr(result, 'DQ'):
+        if not hasattr(result, "DQ"):
             raise Exception("DQ extension not found in input model for bias subtraction.")
 
         # Log
@@ -85,9 +88,11 @@ class BiasSubtractionPrimitive(BasePrimitive):
         # Perform bias subtraction
         max_cores = self.max_cores or 1
         _bias_subtraction(
-            result.data, result.dq,
-            bias_model.bias, bias_model.dq,
-            max_cores=max_cores
+            result.data,
+            result.dq,
+            bias_model.bias,
+            bias_model.dq,
+            max_cores=max_cores,
         )
 
         # Output
@@ -95,11 +100,11 @@ class BiasSubtractionPrimitive(BasePrimitive):
 
 
 def _bias_subtraction(
-    input_data : np.ndarray,
-    input_dq : np.ndarray,
-    bias_data : np.ndarray,
-    bias_dq : np.ndarray,
-    max_cores : int = 1
+    input_data: np.ndarray,
+    input_dq: np.ndarray,
+    bias_data: np.ndarray,
+    bias_dq: np.ndarray,
+    max_cores: int = 1,
 ):
     """
     Subtract the bias from the ramps.
@@ -123,7 +128,12 @@ def _bias_subtraction(
 
 
 @njit(nogil=True, parallel=True, cache=True)
-def _bias_subtraction_numba(data : np.ndarray, dq : np.ndarray, bias : np.ndarray, bias_dq : np.ndarray):
+def _bias_subtraction_numba(
+    data: np.ndarray,
+    dq: np.ndarray,
+    bias: np.ndarray,
+    bias_dq: np.ndarray,
+):
     n_read, ny, nx = data.shape
     for j in prange(ny):
         for i in range(nx):

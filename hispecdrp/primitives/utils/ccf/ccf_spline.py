@@ -5,13 +5,14 @@ import math
 import numpy as np
 
 from hispecdrp.utils.physical_constants import C_M_S
-from ....utils.parallelization_utils import njit
 
+from ....utils.parallelization_utils import njit
 from ..cubic_spline import (
     cubic_spline_build,
     cubic_spline_eval_scalar_arrays,
     cubic_spline_integrate_scalar_arrays,
 )
+
 
 __all__ = [
     "compute_ccf_spline",
@@ -299,9 +300,7 @@ def _compute_ccf_spline(
             if use_variance:
                 ccf_err_out[idx_vel] = math.sqrt(var_acc) / denom
             else:
-                ccf_err_out[idx_vel] = (
-                    math.sqrt(ccf_val) if ccf_val > 0.0 else np.nan
-                )
+                ccf_err_out[idx_vel] = math.sqrt(ccf_val) if ccf_val > 0.0 else np.nan
         else:
             ccf_out[idx_vel] = np.nan
             ccf_err_out[idx_vel] = np.nan
@@ -372,9 +371,7 @@ def compute_ccf_spline(
 
     vel_grid_out = np.asarray(vel_grid, dtype=np.float64).ravel()
 
-    freeze_line_set = (
-        line_set_velocity is not None and np.isfinite(float(line_set_velocity))
-    )
+    freeze_line_set = line_set_velocity is not None and np.isfinite(float(line_set_velocity))
     v_line_set = float(line_set_velocity) if freeze_line_set else 0.0
 
     good = spec_dq == 0

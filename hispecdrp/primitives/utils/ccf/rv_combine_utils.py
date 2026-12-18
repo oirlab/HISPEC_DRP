@@ -1,7 +1,8 @@
 """Helpers for combining per-chunk RV estimates into aggregates."""
 
-import numpy as np
 from astropy.stats import mad_std
+import numpy as np
+
 
 __all__ = [
     "combine_rvs_median_mad",

@@ -1,32 +1,40 @@
+from collections.abc import Sequence
 import logging
-from typing import Sequence
 
 from hispecdrp import datamodels
+
+from ...primitives import (
+    CoaddFramesPrimitive,
+    MakeFiberflatPrimitive,
+    RegisterCalibrationPrimitive,
+    SetInitialWLSPrimitive,
+    SpectralExtractionPrimitive,
+    TracePositionPrimitive,
+    TraceProfilePrimitive,
+)
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import CoaddFramesPrimitive, TracePositionPrimitive, TraceProfilePrimitive, RegisterCalibrationPrimitive, SpectralExtractionPrimitive, SetInitialWLSPrimitive, MakeFiberflatPrimitive
 
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['ProcessFiberflatsPipeline']
+__all__ = ["ProcessFiberflatsPipeline"]
 
 
 class ProcessFiberflatsPipeline(CalibrationPipeline):
-
     PARAMETERS = {
-        'use_derived_trace_cals' : True # True for boostrapping until we have good trace cals
+        "use_derived_trace_cals": True,  # True for boostrapping until we have good trace cals
     }
 
     PRIMITIVES = {
-        'coadd_frames': CoaddFramesPrimitive,
-        'trace_pos': TracePositionPrimitive,
-        'trace_prof': TraceProfilePrimitive,
-        'register_tracepos_cal': RegisterCalibrationPrimitive,
-        'register_traceprof_cal': RegisterCalibrationPrimitive,
-        'spec_extract': SpectralExtractionPrimitive,
-        'set_wavesol' : SetInitialWLSPrimitive,
-        'make_fiberflat': MakeFiberflatPrimitive,
-        'register_fiberflat_cal': RegisterCalibrationPrimitive,
+        "coadd_frames": CoaddFramesPrimitive,
+        "trace_pos": TracePositionPrimitive,
+        "trace_prof": TraceProfilePrimitive,
+        "register_tracepos_cal": RegisterCalibrationPrimitive,
+        "register_traceprof_cal": RegisterCalibrationPrimitive,
+        "spec_extract": SpectralExtractionPrimitive,
+        "set_wavesol": SetInitialWLSPrimitive,
+        "make_fiberflat": MakeFiberflatPrimitive,
+        "register_fiberflat_cal": RegisterCalibrationPrimitive,
     }
 
     def _perform(self):
@@ -36,21 +44,23 @@ class ProcessFiberflatsPipeline(CalibrationPipeline):
         ff_coadded_models_L0 = self.coadd_frames.apply(self.dataset)
 
         ff_coadded_models_L0 = datamodels.group_by_fiber_combination(ff_coadded_models_L0)
-        
+
         first_key = next(iter(ff_coadded_models_L0))
 
         # Current keys: ('WHITELIGHT', 'BLOCKED', 'BLOCKED') : file, etc.
         # Want: ('1' : file, '2' : file, '3' : file)
         if not str(first_key).isdigit():
             ff_coadded_models_L0 = {
-                str(t.index(next(x for x in t if x.upper() != "BLOCKED")) + 1) : v
+                str(t.index(next(x for x in t if x.upper() != "BLOCKED")) + 1): v
                 for t, v in ff_coadded_models_L0.items()
             }
 
         # Make sure each value is a single datamodel
         for key, value in ff_coadded_models_L0.items():
             if isinstance(value, Sequence):
-                assert len(value) == 1, f"Expected only one model for fiber {key}, but got {len(value)}."
+                assert len(value) == 1, (
+                    f"Expected only one model for fiber {key}, but got {len(value)}."
+                )
                 ff_coadded_models_L0[key] = value[0]
 
         # Create trace pos and prof cals
@@ -61,7 +71,7 @@ class ProcessFiberflatsPipeline(CalibrationPipeline):
         # Register the trace pos and prof cals
         trace_pos_reg = self.register_tracepos_cal.apply(trace_position_model)
         trace_prof_reg = self.register_traceprof_cal.apply(trace_profile_model)
-        
+
         # Set the trace pos and prof cals in the spectral extraction primitive
         # NOTE: Final behavior TBD - sometimes we want to use the these trace cals, sometimes we want older trace cals.
         if self.use_derived_trace_cals:
@@ -89,7 +99,8 @@ class ProcessFiberflatsPipeline(CalibrationPipeline):
 
         return dict(
             output=dict(
-                trace_pos=trace_pos_reg, trace_prof=trace_prof_reg,
-                fiberflat=ff_reg
-            )
+                trace_pos=trace_pos_reg,
+                trace_prof=trace_prof_reg,
+                fiberflat=ff_reg,
+            ),
         )

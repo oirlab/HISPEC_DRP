@@ -21,15 +21,16 @@ The convolution is linear and its kernels do not depend on p, so::
 
 i.e. the same convolution applied to the derivative of the interpolant times T_i.
 """
+
 from concurrent.futures import ThreadPoolExecutor
 
-import numpy as np
 from numba import njit, prange
+import numpy as np
 from numpy.polynomial import chebyshev as C
 from scipy.optimize import least_squares
 
-from ..utils.convolve import convolve_numba_1d_chromatic
 from ..utils.array_utils import solve_chebyshev2d_ols
+from ..utils.convolve import convolve_numba_1d_chromatic
 
 
 def _to_cheb_domain(v, lo, hi):
@@ -89,9 +90,20 @@ def _fill_jacobian_numba(J, B, Tm, cont, conv, isig, Tc, nc, Q):
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
-def make_fit_context(orders, flux, sigma, lam_ref, F_ref, kernels, osamp,
-                     deg_intra_order, deg_inter_order, dq=None, continuum_deg_intra_order=None,
-                     order_bounds=None):
+def make_fit_context(
+    orders,
+    flux,
+    sigma,
+    lam_ref,
+    F_ref,
+    kernels,
+    osamp,
+    deg_intra_order,
+    deg_inter_order,
+    dq=None,
+    continuum_deg_intra_order=None,
+    order_bounds=None,
+):
     """Precompute everything that does not depend on the parameters.
 
     ::
@@ -124,14 +136,16 @@ def make_fit_context(orders, flux, sigma, lam_ref, F_ref, kernels, osamp,
         raise ValueError(f"osamp must be odd so a sample sits on each pixel centre; got {osamp}")
     S = X * osamp
     if kernels.shape[:2] != (O, S):
-        raise ValueError(f"kernels must have shape (O, X*osamp, Ks) = ({O}, {S}, Ks); got {kernels.shape}")
+        raise ValueError(
+            f"kernels must have shape (O, X*osamp, Ks) = ({O}, {S}, Ks); got {kernels.shape}",
+        )
 
     good = np.isfinite(flux) & np.isfinite(sigma) & (sigma > 0)
     if dq is not None:
         good &= dq == 0
     isig = np.zeros((O, X))
     np.divide(1.0, sigma, out=isig, where=good)  # 1/sigma on good pixels, exactly 0 elsewhere
-    flux = np.where(good, flux, 0.0)             # a NaN in a masked pixel would give NaN * 0 = NaN
+    flux = np.where(good, flux, 0.0)  # a NaN in a masked pixel would give NaN * 0 = NaN
 
     pix = np.arange(X)
     pix_s = (np.arange(S) - osamp // 2) / osamp
@@ -140,18 +154,32 @@ def make_fit_context(orders, flux, sigma, lam_ref, F_ref, kernels, osamp,
         order_bounds = (int(orders.min()) - 1, int(orders.max()) + 1)
     Q = 0 if continuum_deg_intra_order is None else continuum_deg_intra_order + 1
     return dict(
-        O=O, X=X, S=S, osamp=osamp, shape=(deg_intra_order + 1, deg_inter_order + 1),
-        nc=(deg_intra_order + 1) * (deg_inter_order + 1), Q=Q,
+        O=O,
+        X=X,
+        S=S,
+        osamp=osamp,
+        shape=(deg_intra_order + 1, deg_inter_order + 1),
+        nc=(deg_intra_order + 1) * (deg_inter_order + 1),
+        Q=Q,
         cont_shape=(O, Q),
-        orders=orders, pixel_bounds=pixel_bounds, order_bounds=order_bounds,
-        flux=flux, isig=isig, n_valid=np.count_nonzero(isig),
-        xp=lam_ref, fp=F_ref, kernels=kernels,
-        dec=slice(osamp // 2, None, osamp),                                          # oversampled -> pixel centres
-        pool=ThreadPoolExecutor(),                                                   # convolve is nogil
-        Tm=C.chebvander(_to_cheb_domain(orders, *order_bounds), deg_inter_order) / orders[:, None],  # (O, Ncord), includes 1/m
-        Txs=C.chebvander(_to_cheb_domain(pix_s, *pixel_bounds), deg_intra_order),    # (S, Ncpix)
-        Tx0=C.chebvander(_to_cheb_domain(pix, *pixel_bounds), deg_intra_order),      # (X, Ncpix)
-        Tc=C.chebvander(_to_cheb_domain(pix, *pixel_bounds), continuum_deg_intra_order) if Q else np.zeros((X, 0)),
+        orders=orders,
+        pixel_bounds=pixel_bounds,
+        order_bounds=order_bounds,
+        flux=flux,
+        isig=isig,
+        n_valid=np.count_nonzero(isig),
+        xp=lam_ref,
+        fp=F_ref,
+        kernels=kernels,
+        dec=slice(osamp // 2, None, osamp),  # oversampled -> pixel centres
+        pool=ThreadPoolExecutor(),  # convolve is nogil
+        Tm=C.chebvander(_to_cheb_domain(orders, *order_bounds), deg_inter_order)
+        / orders[:, None],  # (O, Ncord), includes 1/m
+        Txs=C.chebvander(_to_cheb_domain(pix_s, *pixel_bounds), deg_intra_order),  # (S, Ncpix)
+        Tx0=C.chebvander(_to_cheb_domain(pix, *pixel_bounds), deg_intra_order),  # (X, Ncpix)
+        Tc=C.chebvander(_to_cheb_domain(pix, *pixel_bounds), continuum_deg_intra_order)
+        if Q
+        else np.zeros((X, 0)),
     )
 
 
@@ -167,13 +195,14 @@ def coeffs_from_wavelength_grid(wave, ctx):
         _to_cheb_domain(pix_grid[ok], *ctx["pixel_bounds"]),
         _to_cheb_domain(order_grid[ok], *ctx["order_bounds"]),
         order_grid[ok] * wave[ok],
-        ctx["shape"][0] - 1, ctx["shape"][1] - 1,
+        ctx["shape"][0] - 1,
+        ctx["shape"][1] - 1,
     )
 
 
 def _unpack_params(p, ctx):
-    c = p[:ctx["nc"]].reshape(ctx["shape"])
-    a = p[ctx["nc"]:].reshape(ctx["cont_shape"])
+    c = p[: ctx["nc"]].reshape(ctx["shape"])
+    a = p[ctx["nc"] :].reshape(ctx["cont_shape"])
     return c, a
 
 
@@ -192,7 +221,10 @@ def build_continuum_1d(amat, pix, pixel_bounds):
     Each order's continuum is its own Chebyshev series in the normalized pixel.
     """
     amat = np.asarray(amat, dtype=np.float64)
-    Tc = C.chebvander(_to_cheb_domain(np.asarray(pix, dtype=np.float64), *pixel_bounds), amat.shape[1] - 1)
+    Tc = C.chebvander(
+        _to_cheb_domain(np.asarray(pix, dtype=np.float64), *pixel_bounds),
+        amat.shape[1] - 1,
+    )
     return amat @ Tc.T
 
 
@@ -215,7 +247,15 @@ def _lsf_convolved_reference(cmat, ctx, want_B=False):
 
     F_hi = np.empty((O, S))
     G_hi = np.empty((O, Ncpix, S)) if want_B else np.empty((1, 1, 1))
-    _interp_reference_numba(ctx["Tm"] @ cmat.T, ctx["Txs"], ctx["xp"], ctx["fp"], F_hi, G_hi, want_B)
+    _interp_reference_numba(
+        ctx["Tm"] @ cmat.T,
+        ctx["Txs"],
+        ctx["xp"],
+        ctx["fp"],
+        F_hi,
+        G_hi,
+        want_B,
+    )
 
     conv = np.empty((O, X))
     B = np.empty((O, X, Ncpix)) if want_B else np.empty((1, 1, 1))
@@ -257,7 +297,17 @@ def _residuals_jacobian(p, ctx):
     c, a = _unpack_params(p, ctx)
     conv, B = _lsf_convolved_reference(c, ctx, want_B=True)
     J = np.zeros((ctx["O"] * ctx["X"], ctx["nc"] + a.size))
-    _fill_jacobian_numba(J, B, ctx["Tm"], evaluate_continuum(a, ctx), conv, ctx["isig"], ctx["Tc"], ctx["nc"], ctx["Q"])
+    _fill_jacobian_numba(
+        J,
+        B,
+        ctx["Tm"],
+        evaluate_continuum(a, ctx),
+        conv,
+        ctx["isig"],
+        ctx["Tc"],
+        ctx["nc"],
+        ctx["Q"],
+    )
     return J
 
 
@@ -276,14 +326,24 @@ def fit_wavelength_solution(ctx, c0, a0=None, max_nfev=50, ftol=1e-9):
         p0 = np.concatenate([p0, a0.ravel()])
 
     res = least_squares(
-        _normalized_residuals, p0, jac=_residuals_jacobian, args=(ctx,),
-        method="lm", x_scale="jac", ftol=ftol, max_nfev=max_nfev,
+        _normalized_residuals,
+        p0,
+        jac=_residuals_jacobian,
+        args=(ctx,),
+        method="lm",
+        x_scale="jac",
+        ftol=ftol,
+        max_nfev=max_nfev,
     )
     cov = np.linalg.inv(res.jac.T @ res.jac)
     chi2_red = 2.0 * res.cost / (ctx["n_valid"] - res.x.size)
     c, a = _unpack_params(res.x, ctx)
     info = {
-        "nfev": res.nfev, "njev": res.njev, "cost": res.cost,
-        "status": res.status, "message": res.message, "converged": res.success,
+        "nfev": res.nfev,
+        "njev": res.njev,
+        "cost": res.cost,
+        "status": res.status,
+        "message": res.message,
+        "converged": res.success,
     }
     return c, (a if ctx["Q"] else None), cov * chi2_red, chi2_red, info

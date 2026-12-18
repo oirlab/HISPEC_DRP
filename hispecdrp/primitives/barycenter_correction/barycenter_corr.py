@@ -1,31 +1,32 @@
-from barycorrpy import JDUTC_to_HJDTDB, get_BC_vel, JDUTC_to_BJDTDB
+from dataclasses import dataclass
+import logging
+
+from astropy.coordinates import EarthLocation
+from barycorrpy import JDUTC_to_BJDTDB, JDUTC_to_HJDTDB, get_BC_vel
 import numpy as np
 import scipy.constants
-from astropy.coordinates import EarthLocation
-from dataclasses import dataclass
 
-from ..utils.gaia_query import _convert_epoch_gaia
 from ... import datamodels
 
-import logging
+
 logger = logging.getLogger(__name__)
 
-KECK_LOCATION = EarthLocation.of_site('Keck')
-PARVI_LOCATION = EarthLocation.of_site('Palomar')
+KECK_LOCATION = EarthLocation.of_site("Keck")
+PARVI_LOCATION = EarthLocation.of_site("Palomar")
 
 
 @dataclass
 class BarycorrpyStarData:
-    ra : float
-    dec : float
-    epoch : float = 2000.0
-    pm_ra : float = 0.0
-    pm_dec : float = 0.0
-    px : float = 0.0
-    rvsys : float = 0.0
+    ra: float
+    dec: float
+    epoch: float = 2000.0
+    pm_ra: float = 0.0
+    pm_dec: float = 0.0
+    px: float = 0.0
+    rvsys: float = 0.0
 
 
-def get_barycorrpy_star_data(input_model : datamodels.L2Model) -> BarycorrpyStarData:
+def get_barycorrpy_star_data(input_model: datamodels.L2Model) -> BarycorrpyStarData:
     """
     Extract the necessary stellar data from the input model for barycorrpy calculations.
 
@@ -50,16 +51,21 @@ def get_barycorrpy_star_data(input_model : datamodels.L2Model) -> BarycorrpyStar
     rvsys = (input_model.meta.target_gaia_rvsys or 0.0) * 1000
 
     return BarycorrpyStarData(
-        ra=ra, dec=dec, epoch=epoch,
-        pm_ra=pm_ra, pm_dec=pm_dec,
-        px=px, rvsys=rvsys
+        ra=ra,
+        dec=dec,
+        epoch=epoch,
+        pm_ra=pm_ra,
+        pm_dec=pm_dec,
+        px=px,
+        rvsys=rvsys,
     )
 
-def _resolve_location(observatory : str | EarthLocation) -> EarthLocation:
+
+def _resolve_location(observatory: str | EarthLocation) -> EarthLocation:
     if isinstance(observatory, EarthLocation):
         return observatory
     elif isinstance(observatory, str):
-        if 'keck' in observatory.lower():
+        if "keck" in observatory.lower():
             return KECK_LOCATION
         elif any(k in observatory.lower() for k in ("palomar", "hale")):
             return PARVI_LOCATION
@@ -70,10 +76,10 @@ def _resolve_location(observatory : str | EarthLocation) -> EarthLocation:
 
 
 def calc_barycenter_corrections(
-    mjd_utc : float | np.ndarray,
-    star_data : BarycorrpyStarData,
-    observatory : str | EarthLocation,
-    zmeas : float = 0.0,
+    mjd_utc: float | np.ndarray,
+    star_data: BarycorrpyStarData,
+    observatory: str | EarthLocation,
+    zmeas: float = 0.0,
 ) -> dict:
     """
     Calculate the barycenter corrections for the input data using barycorrpy.
@@ -111,9 +117,9 @@ def calc_barycenter_corrections(
 
     # Get observatory location
     obs_loc = _resolve_location(observatory)
-    lat = obs_loc.lat.to_value('deg')
-    longi = obs_loc.lon.to_value('deg')
-    alt = obs_loc.height.to_value('m')
+    lat = obs_loc.lat.to_value("deg")
+    longi = obs_loc.lon.to_value("deg")
+    alt = obs_loc.height.to_value("m")
 
     # Convert to JDUTC
     JDUTC = mjd_utc + 2400000.5
@@ -122,17 +128,36 @@ def calc_barycenter_corrections(
     # and log errors/warnings as needed.
     bjd, _, _ = JDUTC_to_BJDTDB(
         JDUTC,
-        ra=star_data.ra, dec=star_data.dec, epoch=star_data.epoch, pmra=star_data.pm_ra, pmdec=star_data.pm_dec, px=star_data.px, rv=star_data.rvsys,
-        lat=lat, longi=longi, alt=alt,
-        ephemeris='de430', leap_update=True
+        ra=star_data.ra,
+        dec=star_data.dec,
+        epoch=star_data.epoch,
+        pmra=star_data.pm_ra,
+        pmdec=star_data.pm_dec,
+        px=star_data.px,
+        rv=star_data.rvsys,
+        lat=lat,
+        longi=longi,
+        alt=alt,
+        ephemeris="de430",
+        leap_update=True,
     )
 
     vel_bc, _, _ = get_BC_vel(
         JDUTC,
-        ra=star_data.ra, dec=star_data.dec, epoch=star_data.epoch, pmra=star_data.pm_ra, pmdec=star_data.pm_dec, px=star_data.px, rv=star_data.rvsys,
-        lat=lat, longi=longi, alt=alt,
-        ephemeris='de430', leap_update=True, predictive=False,
-        zmeas=zmeas
+        ra=star_data.ra,
+        dec=star_data.dec,
+        epoch=star_data.epoch,
+        pmra=star_data.pm_ra,
+        pmdec=star_data.pm_dec,
+        px=star_data.px,
+        rv=star_data.rvsys,
+        lat=lat,
+        longi=longi,
+        alt=alt,
+        ephemeris="de430",
+        leap_update=True,
+        predictive=False,
+        zmeas=zmeas,
     )
 
     # Convert BJD to MBJD
@@ -142,8 +167,8 @@ def calc_barycenter_corrections(
 
 
 def calc_solar_barycenter_corrections(
-    mjd_utc : float | np.ndarray,
-    observatory : str | EarthLocation = None,
+    mjd_utc: float | np.ndarray,
+    observatory: str | EarthLocation = None,
 ) -> dict:
     """
     Calculate the solar system barycenter corrections for the input data using barycorrpy.
@@ -164,9 +189,9 @@ def calc_solar_barycenter_corrections(
     """
 
     obs_loc = _resolve_location(observatory)
-    lat = obs_loc.lat.to_value('deg')
-    longi = obs_loc.lon.to_value('deg')
-    alt = obs_loc.height.to_value('m')
+    lat = obs_loc.lat.to_value("deg")
+    longi = obs_loc.lon.to_value("deg")
+    alt = obs_loc.height.to_value("m")
 
     JDUTC = mjd_utc + 2400000.5
 
@@ -174,19 +199,25 @@ def calc_solar_barycenter_corrections(
     # - Difference is a few seconds, negligible for most applications.
     bjd, _, _ = JDUTC_to_HJDTDB(
         JDUTC=JDUTC,
-        lat=lat, longi=longi, alt=alt,
-        ephemeris='de430', leap_update=True
+        lat=lat,
+        longi=longi,
+        alt=alt,
+        ephemeris="de430",
+        leap_update=True,
     )
 
     # The predicted redshift of a quiet Sun, with the Earth's motion, the Sun's motion from the
     # planets and the gravitational redshifts (Wright & Kanodia 2020).
     vel_predicted, _, _ = get_BC_vel(
         JDUTC=JDUTC,
-        lat=lat, longi=longi, alt=alt,
-        ephemeris='de430', leap_update=True,
-        SolSystemTarget='Sun',
+        lat=lat,
+        longi=longi,
+        alt=alt,
+        ephemeris="de430",
+        leap_update=True,
+        SolSystemTarget="Sun",
         predictive=True,
-        zmeas=0.0
+        zmeas=0.0,
     )
 
     # The CCF finds v from 1 + v/c = (1 + z_meas)(1 + vel_bc/c), so 1 + vel_bc/c = 1/(1 + z_predicted)

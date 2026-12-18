@@ -1,12 +1,13 @@
 """Tests for ``simulate_ramp``."""
 
+from astropy import units as u
 import numpy as np
 import pytest
-from astropy import units as u
 
 from hispecdrp import Stage0Pipeline, datamodels
 from hispecdrp.simulations.simulate_level0 import make_rate_map
 from hispecdrp.simulations.simulate_ramp import simulate_ramp
+
 
 # Three BSPEC orders spread across the band, to keep the simulation fast.
 ORDERS = [114, 130, 146]
@@ -14,12 +15,12 @@ ORDERS = [114, 130, 146]
 
 def test_simulate_ramp(zemax_cals):
     """Checks that Stage 0 on a simulated ramp gives back the noiseless rate map it was made from, within its errors."""
-    cals = zemax_cals['BSPEC']
-    gain = datamodels.open(cals['gain'])
-    detflat = datamodels.open(cals['detflat'])
-    bias = datamodels.open(cals['bias'])
-    dark = datamodels.open(cals['dark'])
-    rn = datamodels.open(cals['rn'])
+    cals = zemax_cals["BSPEC"]
+    gain = datamodels.open(cals["gain"])
+    detflat = datamodels.open(cals["detflat"])
+    bias = datamodels.open(cals["bias"])
+    dark = datamodels.open(cals["dark"])
+    rn = datamodels.open(cals["rn"])
 
     template_wave = np.linspace(0.8, 1.5, 10_000) * u.micron
     template = np.ones_like(template_wave.value) * u.erg / u.s / u.cm**2 / u.AA
@@ -28,10 +29,10 @@ def test_simulate_ramp(zemax_cals):
     max_snr = 100
     readtime = 1.7
     ramp, _ = simulate_ramp(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         max_snr=max_snr,
         readtime=readtime,
@@ -45,10 +46,10 @@ def test_simulate_ramp(zemax_cals):
         seed=0,
     )
     rate, peak_rate_fib1, _ = make_rate_map(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,
-        filter_band='J',
+        filter_band="J",
         orders=ORDERS,
         wavesol=None,
     )
@@ -65,19 +66,19 @@ def test_simulate_ramp(zemax_cals):
     model_L0 = Stage0Pipeline.call(
         ramp,
         primitives={
-            'dq_init': {'dq': cals['dq']},
-            'saturation_check': {'saturation': cals['saturation']},
-            'bias_sub': {'bias': cals['bias']},
-            'nonlin_corr': {'nonlin': cals['nonlin']},
-            'jump_detec': {'gain': cals['gain'], 'rn': cals['rn']},
-            'ramp_fit': {'gain': cals['gain'], 'rn': cals['rn']},
-            'dark_sub': {'dark': cals['dark']},
-            'gain_corr': {'gain': cals['gain']},
-            'detflat_corr': {'detflat': cals['detflat']},
+            "dq_init": {"dq": cals["dq"]},
+            "saturation_check": {"saturation": cals["saturation"]},
+            "bias_sub": {"bias": cals["bias"]},
+            "nonlin_corr": {"nonlin": cals["nonlin"]},
+            "jump_detec": {"gain": cals["gain"], "rn": cals["rn"]},
+            "ramp_fit": {"gain": cals["gain"], "rn": cals["rn"]},
+            "dark_sub": {"dark": cals["dark"]},
+            "gain_corr": {"gain": cals["gain"]},
+            "detflat_corr": {"detflat": cals["detflat"]},
         },
         save_result=False,
     )
-    assert model_L0.meta.object_fiber1 == 'SCIENCE'
+    assert model_L0.meta.object_fiber1 == "SCIENCE"
 
     # In the bright pixels, the fitted rate scatters about the input rate by its own error.
     bright = (rate > 0.5 * rate.max()) & (model_L0.dq == 0)

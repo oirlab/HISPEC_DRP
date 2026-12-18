@@ -1,5 +1,5 @@
-"""Tests for ``TelluricCorrectionPrimitive``.
-"""
+"""Tests for ``TelluricCorrectionPrimitive``."""
+
 import astropy.units as u
 import numpy as np
 
@@ -14,30 +14,30 @@ def test_telluric_correction_primitive(zemax_cals):
 
     # The same noiseless flat spectrum without and with the tellurics, in every BSPEC order, with
     # no blaze or throughput and in e-/s/µm, rendered with the LFC wavesol and LSF of the Zemax cals.
-    cals = zemax_cals['BSPEC']
+    cals = zemax_cals["BSPEC"]
     wave = np.linspace(0.8, 3.0, 1000) * u.micron
     flux = np.ones(wave.size) * u.ph / u.s / u.cm**2 / u.micron
-    meta = {'airmass_start': 1.2, 'airmass_end': 1.2}
+    meta = {"airmass_start": 1.2, "airmass_end": 1.2}
     model_flat, _ = simulate_L1(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(wave, flux),
         mag_vega=8.0,
-        filter_band='J',
+        filter_band="J",
         meta=meta,
-        wavesol=cals['lfc_wavesol'],
-        lsf=cals['lsf'],
+        wavesol=cals["lfc_wavesol"],
+        lsf=cals["lsf"],
         blaze=False,
         flux_density=True,
         throughput=False,
     )
     model_tell, _ = simulate_L1(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(wave, flux),
         mag_vega=8.0,
-        filter_band='J',
+        filter_band="J",
         meta=meta,
-        wavesol=cals['lfc_wavesol'],
-        lsf=cals['lsf'],
+        wavesol=cals["lfc_wavesol"],
+        lsf=cals["lsf"],
         blaze=False,
         flux_density=True,
         tellurics=True,
@@ -46,7 +46,7 @@ def test_telluric_correction_primitive(zemax_cals):
 
     corrected = TelluricCorrectionPrimitive.call(
         model_tell,
-        lsf=cals['lsf'],
+        lsf=cals["lsf"],
         show_preview=False,
         save_preview=False,
         save_result=False,
@@ -54,7 +54,7 @@ def test_telluric_correction_primitive(zemax_cals):
 
     # The pixels where the telluric model is below 0.5 are flagged TELLURIC.
     tel = corrected.tel_fib1
-    flagged = (corrected.spec_dq_fib1 & DQ_FLAGS['TELLURIC']).astype(bool)
+    flagged = (corrected.spec_dq_fib1 & DQ_FLAGS["TELLURIC"]).astype(bool)
     np.testing.assert_array_equal(flagged, tel < 0.5)
 
     # Everywhere else the corrected fiber 1 is the flat spectrum alone. The tellurics remove up

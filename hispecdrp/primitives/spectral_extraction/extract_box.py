@@ -1,28 +1,30 @@
 from numba import njit
 import numpy as np
-from ..utils.array_utils import any_sc
+
 from ...datamodels.dqflags import DQ_FLAGS
-import matplotlib.pyplot as plt
 from .extraction_utils import get_extraction_window
-DO_NOT_USE = DQ_FLAGS['DO_NOT_USE']
+
+
+DO_NOT_USE = DQ_FLAGS["DO_NOT_USE"]
+
 
 def extract_spectrum_box(
-    input_data : np.ndarray,
-    input_err : np.ndarray,
-    input_dq : np.ndarray,
-    input_var_rnoise : np.ndarray,
-    input_var_poisson : np.ndarray,
-    input_mid_time : np.ndarray,
-    trace_positions : np.ndarray,
-    extraction_aperture : float,
-    pix_range : tuple | None = None,
-    spec_output : np.ndarray = None,
-    err_output : np.ndarray = None,
-    var_rnoise_output : np.ndarray = None,
-    var_poisson_output : np.ndarray = None,
-    dq_output : np.ndarray = None,
-    mid_time_output : np.ndarray = None,
-    orders_are_vertical : bool = True,
+    input_data: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    input_var_rnoise: np.ndarray,
+    input_var_poisson: np.ndarray,
+    input_mid_time: np.ndarray,
+    trace_positions: np.ndarray,
+    extraction_aperture: float,
+    pix_range: tuple | None = None,
+    spec_output: np.ndarray = None,
+    err_output: np.ndarray = None,
+    var_rnoise_output: np.ndarray = None,
+    var_poisson_output: np.ndarray = None,
+    dq_output: np.ndarray = None,
+    mid_time_output: np.ndarray = None,
+    orders_are_vertical: bool = True,
 ) -> dict:
     """
     Box spectral extraction.
@@ -131,34 +133,36 @@ def extract_spectrum_box(
         mid_time=mid_time_output,
     )
 
+
 @njit(nogil=True, parallel=False, cache=True)
 def _extract_box_numba(
-    input_data : np.ndarray,
-    input_err : np.ndarray,
-    input_dq : np.ndarray,
-    input_var_rnoise : np.ndarray,
-    input_var_poisson : np.ndarray,
-    input_mid_time : np.ndarray,
-    trace_positions : np.ndarray,
-    extraction_aperture : float,
-    pix_range : tuple,
-    spec_output : np.ndarray,
-    err_output : np.ndarray,
-    var_rnoise_output : np.ndarray,
-    var_poisson_output : np.ndarray,
-    dq_output : np.ndarray,
-    mid_time_output : np.ndarray,
-    orders_are_vertical : bool = True,
+    input_data: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    input_var_rnoise: np.ndarray,
+    input_var_poisson: np.ndarray,
+    input_mid_time: np.ndarray,
+    trace_positions: np.ndarray,
+    extraction_aperture: float,
+    pix_range: tuple,
+    spec_output: np.ndarray,
+    err_output: np.ndarray,
+    var_rnoise_output: np.ndarray,
+    var_poisson_output: np.ndarray,
+    dq_output: np.ndarray,
+    mid_time_output: np.ndarray,
+    orders_are_vertical: bool = True,
 ):
 
     n_cross = input_data.shape[1] if orders_are_vertical else input_data.shape[0]
 
     # Loop over spectral bins
     for x in range(pix_range[0], pix_range[1] + 1):
-
         # Get extraction window (clip to detector; non-finite trace → empty window)
         window_inds, W = get_extraction_window(
-            trace_positions[x], extraction_aperture, n_cross
+            trace_positions[x],
+            extraction_aperture,
+            n_cross,
         )
         if len(window_inds) == 0 or np.sum(W) <= 0.0:
             spec_output[x] = np.nan
@@ -171,13 +175,13 @@ def _extract_box_numba(
         # Slices for this spectral bin
         if orders_are_vertical:
             D = input_data[x, window_inds].copy()
-            D_var = input_err[x, window_inds]**2
+            D_var = input_err[x, window_inds] ** 2
             D_var_poisson = input_var_poisson[x, window_inds].copy()
             D_var_rnoise = input_var_rnoise[x, window_inds].copy()
             D_dq = input_dq[x, window_inds]
         else:
             D = input_data[window_inds, x].copy()
-            D_var = input_err[window_inds, x]**2
+            D_var = input_err[window_inds, x] ** 2
             D_var_poisson = input_var_poisson[window_inds, x].copy()
             D_var_rnoise = input_var_rnoise[window_inds, x].copy()
             D_dq = input_dq[window_inds, x]

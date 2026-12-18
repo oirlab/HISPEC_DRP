@@ -1,17 +1,18 @@
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime
 import logging
-import multiprocessing as mp
-import multiprocessing.queues
 from logging.handlers import (
     QueueHandler,
     QueueListener,
     RotatingFileHandler,
 )
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from datetime import datetime
+import multiprocessing as mp
+import multiprocessing.queues
 import os
 import sys
 
 from .config import get_config_dir, load_config_file
+
 
 _QUEUE: mp.queues.Queue | None = None
 _LISTENER: QueueListener | None = None
@@ -29,6 +30,7 @@ _MANAGED_LOGGERS = [ROOT_LOGGER] + LOG_CAPTURE_PACKAGES
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def _get_level(level):
     if isinstance(level, int):
@@ -119,6 +121,7 @@ def _install_handler_on_managed_loggers(handler: logging.Handler, level: int) ->
 
 # ── Filters ───────────────────────────────────────────────────────────────────
 
+
 class RunIdFilter(logging.Filter):
     def filter(self, record):
         record.run_id = RUN_ID
@@ -127,6 +130,7 @@ class RunIdFilter(logging.Filter):
 
 class PackageCaptureFilter(logging.Filter):
     """Only pass through records from hispecdrp or captured packages."""
+
     def filter(self, record):
         if record.name.startswith(ROOT_LOGGER):
             return True
@@ -135,11 +139,12 @@ class PackageCaptureFilter(logging.Filter):
 
 # ── LogConfig ─────────────────────────────────────────────────────────────────
 
+
 class LogConfig:
     # Class-level sentinel: set to the active LogConfig while a
     # logging_context is live, None otherwise. Inner logging_context
     # calls check this and become no-ops.
-    applied: "LogConfig | None" = None
+    applied: LogConfig | None = None
 
     def __init__(
         self,
@@ -158,13 +163,19 @@ class LogConfig:
 
         if enable_stdout is None:
             enable_stdout = os.getenv("HISPECDRP_LOG_ENABLE_STDOUT", "true").lower() in {
-                "1", "true", "yes", "on"
+                "1",
+                "true",
+                "yes",
+                "on",
             }
         self.enable_stdout = enable_stdout
 
         if enable_file is None:
             enable_file = os.getenv("HISPECDRP_LOG_ENABLE_FILE", "false").lower() in {
-                "1", "true", "yes", "on"
+                "1",
+                "true",
+                "yes",
+                "on",
             }
         self.enable_file = enable_file
 
@@ -183,14 +194,21 @@ class LogConfig:
         if self.enable_stdout:
             handlers.append(_make_stdout_handler(self.level))
         if self.enable_file and self.log_dir:
-            handlers.append(_make_file_handler(
-                self.level, self.log_dir, self.filename_prefix,
-                self.rotate, self.max_bytes, self.backup_count,
-            ))
+            handlers.append(
+                _make_file_handler(
+                    self.level,
+                    self.log_dir,
+                    self.filename_prefix,
+                    self.rotate,
+                    self.max_bytes,
+                    self.backup_count,
+                ),
+            )
         return handlers
 
 
 # ── Queue / Listener ─────────────────────────────────────────────────────────
+
 
 def _start_listener(queue: mp.queues.Queue, handlers: list[logging.Handler]) -> None:
     global _LISTENER
@@ -214,6 +232,7 @@ def _close_queue() -> None:
 
 
 # ── Main public API ───────────────────────────────────────────────────────────
+
 
 @contextmanager
 def logging_context(config_dict: dict, queue: mp.queues.Queue | None = None):
@@ -258,8 +277,8 @@ def logging_context(config_dict: dict, queue: mp.queues.Queue | None = None):
         yield
     finally:
         LogConfig.applied = None
-        _stop_listener()   # drain first
-        _close_queue()     # then kill feeder thread
+        _stop_listener()  # drain first
+        _close_queue()  # then kill feeder thread
         for h in real_handlers:
             h.flush()
             h.close()
@@ -304,7 +323,14 @@ def quiet_pipeline_logging():
     floods notebook cells even when the logger is quiet. Redirect stdout/stderr
     to ``os.devnull`` for the duration so recovery tables stay readable.
     """
-    with logging_context(QUIET_PIPELINE_LOG_CONFIG):
-        with open(os.devnull, "w", encoding="utf-8") as devnull:
-            with redirect_stdout(devnull), redirect_stderr(devnull):
-                yield
+    # with logging_context(QUIET_PIPELINE_LOG_CONFIG):
+    #     with open(os.devnull, "w", encoding="utf-8") as devnull:
+    #         with redirect_stdout(devnull), redirect_stderr(devnull):
+    #             yield
+    with (
+        logging_context(QUIET_PIPELINE_LOG_CONFIG),
+        open(os.devnull, "w", encoding="utf-8") as devnull,
+        redirect_stdout(devnull),
+        redirect_stderr(devnull),
+    ):
+        yield

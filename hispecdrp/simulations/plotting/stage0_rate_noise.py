@@ -10,6 +10,7 @@ from scipy.stats import norm
 
 from ...datamodels.dqflags import DQ_FLAGS
 
+
 # Default science / self-check exclusions for Stage-0 rate pulls.
 # REFERENCE_PIXEL alone was previously included (bit 31) and biased the histogram.
 DEFAULT_STAGE0_PULL_DQ_EXCLUDE = (
@@ -67,16 +68,11 @@ def stage0_truth_scaled_rate_err(
     vr = np.asarray(rate_var_rnoise, dtype=float)
     if not (rate.shape == rate_err.shape == truth_rate.shape == vp.shape == vr.shape):
         raise ValueError(
-            "shape mismatch among rate / rate_err / truth / var_poisson / var_rnoise"
+            "shape mismatch among rate / rate_err / truth / var_poisson / var_rnoise",
         )
 
     floor = float(rate_floor)
-    usable = (
-        np.isfinite(rate)
-        & np.isfinite(vp)
-        & (np.abs(rate) >= floor)
-        & (vp >= 0.0)
-    )
+    usable = np.isfinite(rate) & np.isfinite(vp) & (np.abs(rate) >= floor) & (vp >= 0.0)
     if not np.any(usable):
         return np.asarray(rate_err, dtype=float)
 
@@ -137,17 +133,21 @@ def stage0_rate_pulls(
     if rate.shape != rate_err.shape or rate.shape != truth_rate.shape:
         raise ValueError(
             f"shape mismatch: rate={rate.shape} rate_err={rate_err.shape} "
-            f"truth_rate={truth_rate.shape}"
+            f"truth_rate={truth_rate.shape}",
         )
 
     mode = str(error_mode).strip().lower()
     if mode == "truth":
         if rate_var_poisson is None or rate_var_rnoise is None:
             raise ValueError(
-                "error_mode='truth' requires rate_var_poisson and rate_var_rnoise"
+                "error_mode='truth' requires rate_var_poisson and rate_var_rnoise",
             )
         sigma = stage0_truth_scaled_rate_err(
-            rate, rate_err, truth_rate, rate_var_poisson, rate_var_rnoise
+            rate,
+            rate_err,
+            truth_rate,
+            rate_var_poisson,
+            rate_var_rnoise,
         )
     elif mode == "fit":
         sigma = rate_err
@@ -214,12 +214,7 @@ def stage0_rate_good_mask(
     rate = np.asarray(rate, dtype=float)
     rate_err = np.asarray(rate_err, dtype=float)
     truth_rate = np.asarray(truth_rate, dtype=float)
-    good = (
-        np.isfinite(rate)
-        & np.isfinite(rate_err)
-        & np.isfinite(truth_rate)
-        & (rate_err > 0.0)
-    )
+    good = np.isfinite(rate) & np.isfinite(rate_err) & np.isfinite(truth_rate) & (rate_err > 0.0)
     if min_truth_rate is not None and float(min_truth_rate) > 0.0:
         good &= truth_rate >= float(min_truth_rate)
     if dq is not None:
@@ -227,9 +222,7 @@ def stage0_rate_good_mask(
         if dq_arr.shape != rate.shape:
             raise ValueError(f"dq shape {dq_arr.shape} != rate shape {rate.shape}")
         exclude = (
-            DEFAULT_STAGE0_PULL_DQ_EXCLUDE
-            if dq_exclude_flags is None
-            else int(dq_exclude_flags)
+            DEFAULT_STAGE0_PULL_DQ_EXCLUDE if dq_exclude_flags is None else int(dq_exclude_flags)
         )
         if exclude != 0:
             good &= ~(dq_arr.astype(np.uint32) & np.uint32(exclude)).astype(bool)
@@ -266,10 +259,14 @@ def summarize_stage0_rate_residuals(
             raise ValueError(
                 "error_mode='truth' requires rate_var_poisson and rate_var_rnoise "
                 "(do not omit them — silent fit fallback was removed because it "
-                "reproduces a spurious pull mean ≈ -0.05)."
+                "reproduces a spurious pull mean ≈ -0.05).",
             )
         sigma = stage0_truth_scaled_rate_err(
-            rate, rate_err, truth_rate, rate_var_poisson, rate_var_rnoise
+            rate,
+            rate_err,
+            truth_rate,
+            rate_var_poisson,
+            rate_var_rnoise,
         )
     elif mode == "fit":
         sigma = rate_err
@@ -318,38 +315,38 @@ def summarize_stage0_rate_residuals(
     if print_stats:
         print(
             f"judgement mask: n_pix={n}  min_truth={summary['min_truth_rate']}  "
-            f"error_mode={mode}  1/sqrt(N)={sem_iid:.5f}"
+            f"error_mode={mode}  1/sqrt(N)={sem_iid:.5f}",
         )
         print(
             f"absolute residual [e-/s]: mean={mean_res:+.5f}±{se_mean_res:.5f} "
             f"(z={summary['mean_residual_z']:+.2f})  median={med_res:+.5f}  "
-            f"MAD={mad_res:.5f}  median(σ)={med_err:.5f}"
+            f"MAD={mad_res:.5f}  median(σ)={med_err:.5f}",
         )
         print(
             f"pull: mean={mean_pull:+.5f}  robust core mu={mu:+.5f} "
-            f"sigma={sigma_pull:.5f}  mean/(1/sqrtN)={summary['pull_mean_over_sem']:.1f}"
+            f"sigma={sigma_pull:.5f}  mean/(1/sqrtN)={summary['pull_mean_over_sem']:.1f}",
         )
         if abs(float(summary["mean_residual_z"])) > 3.0:
             print(
                 "note: |mean residual| exceeds 3σ of std/sqrt(N) → genuine "
-                "additive estimator bias (not a median-skew artifact)."
+                "additive estimator bias (not a median-skew artifact).",
             )
         elif abs(med_res) > 0.05 * max(med_err, 1e-6):
             print(
                 "note: |median residual| can look large while mean≈0 under "
-                "Poisson-skewed OLS; prefer mean±SE for bias validation."
+                "Poisson-skewed OLS; prefer mean±SE for bias validation.",
             )
         if mode == "fit" and abs(mean_pull) > 5.0 * sem_iid:
             print(
                 "note: pull mean differs from 0 by ≫1/sqrt(N). Check mean "
                 "residual (rate bias) vs rate_err scale; a negative pull mean "
                 "with mean residual≈0 can also come from rate_err using "
-                "var_poisson(|rate_fit|)."
+                "var_poisson(|rate_fit|).",
             )
         if abs(sigma_pull - 1.0) > 0.05:
             print(
                 "note: robust pull sigma differs from 1 by >5% → σ scale "
-                "mismatch (under/over-estimated variance) and/or non-Gaussian tails."
+                "mismatch (under/over-estimated variance) and/or non-Gaussian tails.",
             )
     return summary
 
@@ -386,7 +383,7 @@ def plot_stage0_rate_pull_histogram(
     mode = str(error_mode).strip().lower()
     if mode == "truth" and (rate_var_poisson is None or rate_var_rnoise is None):
         raise ValueError(
-            "error_mode='truth' requires rate_var_poisson and rate_var_rnoise"
+            "error_mode='truth' requires rate_var_poisson and rate_var_rnoise",
         )
 
     pulls = stage0_rate_pulls(
@@ -404,7 +401,8 @@ def plot_stage0_rate_pull_histogram(
         raise ValueError(f"too few good pull pixels: n={pulls.size}")
 
     mu, sigma, n_core = robust_gaussian_params(
-        pulls, n_sigma=float(robust_clip_sigma)
+        pulls,
+        n_sigma=float(robust_clip_sigma),
     )
     frac_1sig = float(np.mean(np.abs(pulls) < 1.0))
     mean_all = float(np.mean(pulls))
@@ -414,11 +412,7 @@ def plot_stage0_rate_pull_histogram(
     sigma_mad = 1.4826 * mad_all
 
     if title is None:
-        title = (
-            "Stage 0 rate (truth-scaled σ)"
-            if mode == "truth"
-            else "Stage 0 rate"
-        )
+        title = "Stage 0 rate (truth-scaled σ)" if mode == "truth" else "Stage 0 rate"
     xlabel = (
         r"$({\rm rate} - {\rm truth}) / \sigma_{\rm truth}$"
         if mode == "truth"
@@ -470,7 +464,8 @@ def plot_stage0_rate_pull_histogram(
         fig.savefig(out, format="png", dpi=150, bbox_inches="tight")
 
     if display:
-        from IPython.display import Image, display as ipy_display
+        from IPython.display import Image
+        from IPython.display import display as ipy_display
 
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
@@ -494,16 +489,14 @@ def plot_stage0_rate_pull_histogram(
     if print_stats:
         print(f"n_pix={summary['n_pix']}  n_core={summary['n_core']}  error_mode={mode}")
         print(
-            f"Gaussian fit: mu={mu:.4f}  sigma={sigma:.4f}  "
-            f"(MAD-clip {robust_clip_sigma:g}σ)"
+            f"Gaussian fit: mu={mu:.4f}  sigma={sigma:.4f}  (MAD-clip {robust_clip_sigma:g}σ)",
         )
         print(
             f"all-pixel moments: mean={mean_all:.4f}  std={std_all:.4f}  "
-            f"median={med_all:.4f}  sigma_MAD={sigma_mad:.4f}"
+            f"median={med_all:.4f}  sigma_MAD={sigma_mad:.4f}",
         )
         print(
-            f"fraction |z|<1: {frac_1sig:.3f}  "
-            f"(N(0,1) ≈ {2.0 * norm.cdf(1.0) - 1.0:.3f})"
+            f"fraction |z|<1: {frac_1sig:.3f}  (N(0,1) ≈ {2.0 * norm.cdf(1.0) - 1.0:.3f})",
         )
 
     return summary
@@ -520,7 +513,18 @@ def diagnose_stage0_rate_noise(
     empty_sky_truth_max: float = 0.05,
     alpha_rate_floor: float = _TRUTH_SCALE_RATE_FLOOR,
     truth_bin_edges: tuple[float, ...] = (
-        0.0, 0.05, 0.5, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, np.inf
+        0.0,
+        0.05,
+        0.5,
+        5.0,
+        10.0,
+        20.0,
+        50.0,
+        100.0,
+        200.0,
+        500.0,
+        1000.0,
+        np.inf,
     ),
     print_report: bool = True,
 ) -> dict[str, Any]:
@@ -617,13 +621,7 @@ def diagnose_stage0_rate_noise(
 
     # --- α from bright fitted rates (pipeline Poisson coefficient) ---
     floor = float(alpha_rate_floor)
-    alpha_ok = (
-        good
-        & np.isfinite(vp)
-        & np.isfinite(rate)
-        & (np.abs(rate) >= floor)
-        & (vp >= 0.0)
-    )
+    alpha_ok = good & np.isfinite(vp) & np.isfinite(rate) & (np.abs(rate) >= floor) & (vp >= 0.0)
     if np.any(alpha_ok):
         alpha = float(np.median(vp[alpha_ok] / np.abs(rate[alpha_ok])))
     else:
@@ -664,9 +662,7 @@ def diagnose_stage0_rate_noise(
             model = model + alpha * np.maximum(truth[in_bin], 0.0)
         mean_model = float(np.mean(model))
         med_model = float(np.median(model))
-        emp_over_mean_err2 = (
-            float(emp_var / mean_err2) if mean_err2 > 0.0 else float("nan")
-        )
+        emp_over_mean_err2 = float(emp_var / mean_err2) if mean_err2 > 0.0 else float("nan")
         bins.append(
             {
                 "truth_lo": float(lo),
@@ -688,12 +684,17 @@ def diagnose_stage0_rate_noise(
                 "var_ratio": emp_over_mean_err2,
                 "model_var": mean_model,
                 "mean_residual": float(np.mean(res_b)),
-            }
+            },
         )
 
     # --- pulls: fit-based and truth-conditioned (no product mutation) ---
     fit_pulls = stage0_rate_pulls(
-        rate, rate_err, truth, dq=dq, dq_exclude_flags=dq_exclude_flags, error_mode="fit"
+        rate,
+        rate_err,
+        truth,
+        dq=dq,
+        dq_exclude_flags=dq_exclude_flags,
+        error_mode="fit",
     )
     fit_mu, fit_sig, fit_ncore = robust_gaussian_params(fit_pulls)
 
@@ -748,28 +749,30 @@ def _print_stage0_rate_diagnosis(diag: dict[str, Any]) -> None:
     e = diag["empty_sky_rn"]
     fp = diag["fit_pull"]
     tp = diag["truth_pull"]
-    print(f"n_pix={diag['n_pix']}  poisson α={diag['poisson_alpha']:.6g}  "
-          f"(from {diag['n_alpha_pix']} bright pixels)")
+    print(
+        f"n_pix={diag['n_pix']}  poisson α={diag['poisson_alpha']:.6g}  "
+        f"(from {diag['n_alpha_pix']} bright pixels)",
+    )
     print(
         f"rate bias: mean={b['mean_residual']:+.5g}  med={b['median_residual']:+.5g}  "
         f"SE={b['mean_residual_se']:.5g}  z={b['mean_residual_z']:+.2f}  "
-        f"(z≠0 ⇒ rate bias in sim or Stage 0)"
+        f"(z≠0 ⇒ rate bias in sim or Stage 0)",
     )
     print(
         f"empty sky (truth≤{diag['empty_sky_truth_max']:g}): n={e['n_pix']}  "
         f"RN scale={e['rn_scale']:.4f}  "
         f"emp/mean(err²)={e.get('emp_over_mean_err2', float('nan')):.4f}  "
-        f"frac(var_poisson>0)={e['frac_var_poisson_gt0']:.4f}"
+        f"frac(var_poisson>0)={e['frac_var_poisson_gt0']:.4f}",
     )
     print(
         f"pulls: fit-based N({fp['mu_robust']:.4f}, {fp['sigma_robust']:.4f})  |  "
         f"truth-σ N({tp['mu_robust']:.4f}, {tp['sigma_robust']:.4f})  "
-        f"(truth-σ off 0/1 ⇒ variance model; fit-only off ⇒ Wald/plug-in)"
+        f"(truth-σ off 0/1 ⇒ variance model; fit-only off ⇒ Wald/plug-in)",
     )
     print(
         f"{'truth_lo':>10s} {'truth_hi':>10s} {'n':>9s} "
         f"{'emp_var':>11s} {'mean_err2':>11s} {'emp/mean':>9s} "
-        f"{'emp/med':>8s} {'mean_res':>10s}"
+        f"{'emp/med':>8s} {'mean_res':>10s}",
     )
     for row in diag["truth_bins"]:
         hi = row["truth_hi"]
@@ -779,9 +782,9 @@ def _print_stage0_rate_diagnosis(diag: dict[str, Any]) -> None:
             f"{row['emp_var']:11.5g} {row['mean_rate_err2']:11.5g} "
             f"{row['emp_over_mean_err2']:9.4f} "
             f"{row['emp_over_median_err2']:8.4f} "
-            f"{row['mean_residual']:+10.4g}"
+            f"{row['mean_residual']:+10.4g}",
         )
     print(
         "Note: primary metric is emp/mean(err²). emp/med(err²) can look ~1.2–1.3 "
-        "in wide flux bins even when rate_err is correct (mean vs median of σ²∝rate)."
+        "in wide flux bins even when rate_err is correct (mean vs median of σ²∝rate).",
     )

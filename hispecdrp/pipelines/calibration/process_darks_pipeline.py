@@ -1,17 +1,30 @@
+from collections.abc import Sequence
 import logging
 
 from hispecdrp import datamodels
+
+from ...primitives import (
+    BiasSubtractionPrimitive,
+    CheckSaturationPrimitive,
+    CoaddFramesPrimitive,
+    DarkSubtractionPrimitive,
+    DetectorFlatCorrectionPrimitive,
+    DQInitPrimitive,
+    FitRampPrimitive,
+    GainCorrectionPrimitive,
+    JumpDetectionPrimitive,
+    MakeBiasPrimitive,
+    MakeDarkPrimitive,
+    MakeReadnoisePrimitive,
+    NonlinearCorrectionPrimitive,
+    RegisterCalibrationPrimitive,
+)
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import (DQInitPrimitive, MakeBiasPrimitive, CheckSaturationPrimitive, NonlinearCorrectionPrimitive,
-                           JumpDetectionPrimitive, FitRampPrimitive, DarkSubtractionPrimitive,
-                           BiasSubtractionPrimitive, DetectorFlatCorrectionPrimitive, GainCorrectionPrimitive,
-                           MakeReadnoisePrimitive, MakeDarkPrimitive, RegisterCalibrationPrimitive,
-                           CoaddFramesPrimitive)
-from typing import Sequence
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['ProcessDarksPipeline']
+__all__ = ["ProcessDarksPipeline"]
 
 
 class ProcessDarksPipeline(CalibrationPipeline):
@@ -39,23 +52,24 @@ class ProcessDarksPipeline(CalibrationPipeline):
 
     Any primitive can be skipped by setting its ``run`` argument to ``False`` when initializing the pipeline.
     """
+
     PRIMITIVES = {
-        'dq_init': DQInitPrimitive,
-        'make_bias': MakeBiasPrimitive,
-        'register_bias_cal' : RegisterCalibrationPrimitive,
-        'saturation_check': CheckSaturationPrimitive,
-        'bias_sub': BiasSubtractionPrimitive,
-        'nonlin_corr': NonlinearCorrectionPrimitive,
-        'jump_detec': JumpDetectionPrimitive,
-        'make_rn': MakeReadnoisePrimitive,
-        'register_rn_cal' : RegisterCalibrationPrimitive,
-        'ramp_fit': FitRampPrimitive,
-        'coadd': CoaddFramesPrimitive,
-        'make_dark': MakeDarkPrimitive,
-        'register_dark_cal' : RegisterCalibrationPrimitive,
-        'dark_sub': DarkSubtractionPrimitive,
-        'gain_corr': GainCorrectionPrimitive,
-        'detflat_corr': DetectorFlatCorrectionPrimitive,
+        "dq_init": DQInitPrimitive,
+        "make_bias": MakeBiasPrimitive,
+        "register_bias_cal": RegisterCalibrationPrimitive,
+        "saturation_check": CheckSaturationPrimitive,
+        "bias_sub": BiasSubtractionPrimitive,
+        "nonlin_corr": NonlinearCorrectionPrimitive,
+        "jump_detec": JumpDetectionPrimitive,
+        "make_rn": MakeReadnoisePrimitive,
+        "register_rn_cal": RegisterCalibrationPrimitive,
+        "ramp_fit": FitRampPrimitive,
+        "coadd": CoaddFramesPrimitive,
+        "make_dark": MakeDarkPrimitive,
+        "register_dark_cal": RegisterCalibrationPrimitive,
+        "dark_sub": DarkSubtractionPrimitive,
+        "gain_corr": GainCorrectionPrimitive,
+        "detflat_corr": DetectorFlatCorrectionPrimitive,
     }
 
     def _perform(self):
@@ -63,14 +77,16 @@ class ProcessDarksPipeline(CalibrationPipeline):
         # Making sure that the input is a list of models for processing
         if isinstance(self.dataset, (datamodels.DataModel, str)):
             _input_list = [self.dataset]
-        if  isinstance(self.dataset, Sequence):
+        if isinstance(self.dataset, Sequence):
             _input_list = self.dataset
 
         # First, loop over all inputs to apply DQ init
         results = []
-        logger.info(f"Looping over a list of {len(_input_list)} inputs to apply dq_init, saturation, bias subtraction, nonlin_corr, and jump detection.")
+        logger.info(
+            f"Looping over a list of {len(_input_list)} inputs to apply dq_init, saturation, bias subtraction, nonlin_corr, and jump detection.",
+        )
         for k, _input in enumerate(_input_list):
-            logger.info(f"Processing input {k+1}/{len(_input_list)}: {_input}")
+            logger.info(f"Processing input {k + 1}/{len(_input_list)}: {_input}")
             model_to_process = datamodels.open(_input)
             _result = self.dq_init.apply(model_to_process)
             _result = self.saturation_check.apply(_result)
@@ -85,9 +101,9 @@ class ProcessDarksPipeline(CalibrationPipeline):
         # Register the detector gain calibration to the calibration database
         # self.register_rn_cal.apply(rn_result)
 
-        logger.info(f"Continue loop over inputs to apply ramp_fit.")
+        logger.info("Continue loop over inputs to apply ramp_fit.")
         for k, _result in enumerate(results):
-            logger.info(f"Processing input {k+1}/{len(results)}: {_result}")
+            logger.info(f"Processing input {k + 1}/{len(results)}: {_result}")
             _result = self.ramp_fit.apply(_result)
             results[k] = _result
 
@@ -99,9 +115,9 @@ class ProcessDarksPipeline(CalibrationPipeline):
         # Register the detector gain calibration to the calibration database
         # self.register_dark_cal.apply(dark_result)
 
-        logger.info(f"Continue loop over inputs to apply dark, gain, and flat fielding.")
+        logger.info("Continue loop over inputs to apply dark, gain, and flat fielding.")
         for k, _result in enumerate(results):
-            logger.info(f"Processing input {k+1}/{len(results)}: {_result}")
+            logger.info(f"Processing input {k + 1}/{len(results)}: {_result}")
             _result = self.dark_sub.apply(_result)
             _result = self.gain_corr.apply(_result)
             _result = self.detflat_corr.apply(_result)

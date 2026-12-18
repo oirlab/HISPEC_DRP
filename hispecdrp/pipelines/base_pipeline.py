@@ -1,18 +1,19 @@
-import os
-import logging
 from copy import deepcopy
+import logging
 from typing import Any
 
+from ..driver import ConfigFile, get_config_filepath
 from ..driver.logging import logging_context
-from ..driver import ConfigFile, ConfigStore, ConfigSelector, get_config_filepath
 from ..processing_component import ProcessingComponent
 
+
 logger = logging.getLogger(__name__)
+
 
 class BasePipeline(ProcessingComponent):
     """
     Base pipeline class for managing a sequence of primitives.
-    
+
     PARAMETERS
     ---------
     output_dir (str | None): Directory to save results.
@@ -20,7 +21,7 @@ class BasePipeline(ProcessingComponent):
     """
 
     PARAMETERS = {
-        'save_result': True,
+        "save_result": True,
     }
 
     PRIMITIVES = {}
@@ -31,12 +32,12 @@ class BasePipeline(ProcessingComponent):
 
     def __init__(
         self,
-        dataset : Any = None,
-        config : dict | ConfigFile | str | None = None,
-        context : dict | None = None,
-        log_config : dict | str | None = None,
-        primitives : dict | None = None,
-        **kwargs
+        dataset: Any = None,
+        config: dict | ConfigFile | str | None = None,
+        context: dict | None = None,
+        log_config: dict | str | None = None,
+        primitives: dict | None = None,
+        **kwargs,
     ):
         """
         Parameters
@@ -54,7 +55,7 @@ class BasePipeline(ProcessingComponent):
         """
 
         self.dataset = dataset
-        
+
         # Load the configuration file or Config object
         self.init_config(dataset, config, context)
 
@@ -74,8 +75,8 @@ class BasePipeline(ProcessingComponent):
 
     def init_primitives(
         self,
-        context : dict | None = None,
-        primitives : dict | None = None,
+        context: dict | None = None,
+        primitives: dict | None = None,
     ):
         """
         Initialize all primitives in the pipeline.
@@ -98,11 +99,12 @@ class BasePipeline(ProcessingComponent):
         valid_primitives = set(self.PRIMITIVES.keys())
         for key in primitives.keys():
             if key not in valid_primitives:
-                raise ValueError(f"Invalid primitive alias '{key}' in pipeline {self.__class__.__name__}. Valid primitive aliases are: {valid_primitives}")
+                raise ValueError(
+                    f"Invalid primitive alias '{key}' in pipeline {self.__class__.__name__}. Valid primitive aliases are: {valid_primitives}",
+                )
 
         # Loop over and instantiate all primitives in the pipeline
         for prim_alias, prim_class in self.PRIMITIVES.items():
-
             # TODO: Consider resolving step config file here to more robustly handle step parameters if needed. Currently, step config files are not resolved until the step is instantiated. If we want to override step parameters like output_dir, etc, we may want to refactor this loop.
 
             # Config for this step from pipeline config file (if any)
@@ -115,7 +117,8 @@ class BasePipeline(ProcessingComponent):
             # ignored (mirrors BasePrimitive/BasePipeline.init_config, where an explicit `config`
             # always wins over `context`).
             prim_config_file = prim_config_from_steps_dict.get(
-                'config', prim_config_from_pipe_config.get('config')
+                "config",
+                prim_config_from_pipe_config.get("config"),
             )
             if prim_config_file is not None:
                 prim_config = ConfigFile.from_file(get_config_filepath(prim_config_file))
@@ -123,27 +126,32 @@ class BasePipeline(ProcessingComponent):
                 prim_config = None
 
             # Context for this step
-            prim_context_from_pipe_config = prim_config_from_pipe_config.get('context', {})
-            prim_context_from_steps_dict = prim_config_from_steps_dict.get('context', {})
-            prim_context = pipe_context | context | prim_context_from_pipe_config | prim_context_from_steps_dict
+            prim_context_from_pipe_config = prim_config_from_pipe_config.get("context", {})
+            prim_context_from_steps_dict = prim_config_from_steps_dict.get("context", {})
+            prim_context = (
+                pipe_context
+                | context
+                | prim_context_from_pipe_config
+                | prim_context_from_steps_dict
+            )
 
             # Parameters for this step
-            if 'parameters' in prim_config_from_pipe_config:
-                prim_pars_from_pipe_config = prim_config_from_pipe_config['parameters']
+            if "parameters" in prim_config_from_pipe_config:
+                prim_pars_from_pipe_config = prim_config_from_pipe_config["parameters"]
             else:
                 prim_pars_from_pipe_config = prim_config_from_pipe_config
 
-            if 'parameters' in prim_config_from_steps_dict:
-                prim_pars_from_steps_dict = prim_config_from_steps_dict['parameters']
+            if "parameters" in prim_config_from_steps_dict:
+                prim_pars_from_steps_dict = prim_config_from_steps_dict["parameters"]
             else:
                 prim_pars_from_steps_dict = prim_config_from_steps_dict
 
-            #prim_pars_from_pipe_config = prim_config_from_pipe_config
-            #prim_pars_from_steps_dict = prim_config_from_steps_dict
+            # prim_pars_from_pipe_config = prim_config_from_pipe_config
+            # prim_pars_from_steps_dict = prim_config_from_steps_dict
 
             prim_pars = prim_pars_from_pipe_config | prim_pars_from_steps_dict
-            prim_pars.pop('context', None)
-            prim_pars.pop('config', None)
+            prim_pars.pop("context", None)
+            prim_pars.pop("config", None)
 
             # Initialize the step
             primitive = prim_class(
@@ -152,7 +160,7 @@ class BasePipeline(ProcessingComponent):
                 context=prim_context,
                 config=prim_config,
                 log_config=self.log_config,
-                **prim_pars
+                **prim_pars,
             )
 
             # Set as attribute of the pipeline
@@ -160,9 +168,9 @@ class BasePipeline(ProcessingComponent):
 
     def init_config(
         self,
-        dataset : Any = None,
-        config : dict | None = None,
-        context : dict | None = None
+        dataset: Any = None,
+        config: dict | None = None,
+        context: dict | None = None,
     ):
         if config is not None:
             if isinstance(config, str):
@@ -172,14 +180,17 @@ class BasePipeline(ProcessingComponent):
             elif isinstance(config, ConfigFile):
                 self.config = config
             else:
-                raise TypeError("config must be a str (filename or filepath), dict, or ConfigFile instance.")
+                raise TypeError(
+                    "config must be a str (filename or filepath), dict, or ConfigFile instance.",
+                )
         else:
             if dataset is None:
                 raise ValueError(
-                    "A dataset must be passed to the Pipeline constructor if no config file is provided."
+                    "A dataset must be passed to the Pipeline constructor if no config file is provided.",
                 )
             self.config = self.get_config(
-                dataset, context=context
+                dataset,
+                context=context,
             )
 
     def init_parameters(self, **kwargs):
@@ -206,10 +217,10 @@ class BasePipeline(ProcessingComponent):
     @classmethod
     def from_config_file(
         cls,
-        config : ConfigFile | str,
-        dataset : Any = None,
-        log_config : dict | str | None = None,
-        **kwargs
+        config: ConfigFile | str,
+        dataset: Any = None,
+        log_config: dict | str | None = None,
+        **kwargs,
     ):
         """
         Initialize a pipeline from a configuration file.
@@ -256,19 +267,26 @@ class BasePipeline(ProcessingComponent):
 
         # Check the class is a valid Step or Pipeline class
         if not issubclass(pipe_class, cls):
-            raise ValueError(f"Config file {config_file} specifies class {pipe_class}, which is not a subclass of {cls}")
+            raise ValueError(
+                f"Config file {config_file} specifies class {pipe_class}, which is not a subclass of {cls}",
+            )
         from ..primitives.base_primitive import BasePrimitive
+
         if pipe_class in (BasePrimitive, BasePipeline):
-            raise ValueError(f"Config file {config_file} does not specify a class, and the current context is {cls}, which is not a valid class to initialize.")
+            raise ValueError(
+                f"Config file {config_file} does not specify a class, and the current context is {cls}, which is not a valid class to initialize.",
+            )
 
         if issubclass(pipe_class, BasePrimitive):
-            raise ValueError(f"Config file {config_file} specifies class {pipe_class}, which is a Primitive. Use BasePrimitive.from_config_file to initialize a Primitive.")
+            raise ValueError(
+                f"Config file {config_file} specifies class {pipe_class}, which is a Primitive. Use BasePrimitive.from_config_file to initialize a Primitive.",
+            )
 
         return pipe_class(
             dataset=dataset,
             config=config_file,
             log_config=log_config,
-            **kwargs
+            **kwargs,
         )
 
     ##################
@@ -277,9 +295,9 @@ class BasePipeline(ProcessingComponent):
 
     def apply(
         self,
-        dataset : Any | None = None,
+        dataset: Any | None = None,
         primitives: dict | None = None,
-        **kwargs
+        **kwargs,
     ):
         """
         The main method a user calls to run a pipeline.
@@ -301,7 +319,6 @@ class BasePipeline(ProcessingComponent):
         self._output = None
         with logging_context(self.log_config):
             try:
-
                 if dataset is not None:
                     self.dataset = dataset
 
@@ -311,12 +328,14 @@ class BasePipeline(ProcessingComponent):
                 if primitives is not None:
                     for prim_alias, prim_config in primitives.items():
                         if prim_alias not in self.PRIMITIVES:
-                            raise ValueError(f"Invalid primitive alias '{prim_alias}' for pipeline {self.__class__.__name__}. Valid primitive aliases are: {list(self.PRIMITIVES.keys())}")
-                        if 'parameters' in prim_config:
-                            prim_pars = prim_config['parameters']
+                            raise ValueError(
+                                f"Invalid primitive alias '{prim_alias}' for pipeline {self.__class__.__name__}. Valid primitive aliases are: {list(self.PRIMITIVES.keys())}",
+                            )
+                        if "parameters" in prim_config:
+                            prim_pars = prim_config["parameters"]
                         else:
                             prim_pars = prim_config
-                        prim_pars.pop('context', None)
+                        prim_pars.pop("context", None)
                         prim_instance = getattr(self, prim_alias)
                         prim_instance.set_pars(**prim_pars)
 
@@ -324,9 +343,8 @@ class BasePipeline(ProcessingComponent):
                     prim_instance = getattr(self, prim_alias)
 
                     # Forward output_dir to primitives.
-                    if (
-                        prim_instance.output_dir is None
-                        and (prim_instance.save_result or prim_instance.output_file is not None)
+                    if prim_instance.output_dir is None and (
+                        prim_instance.save_result or prim_instance.output_file is not None
                     ):
                         prim_instance.output_dir = self.output_dir
 
@@ -334,11 +352,11 @@ class BasePipeline(ProcessingComponent):
                     if prim_instance.max_cores is None:
                         prim_instance.max_cores = self.max_cores
 
-                #input_dir = self.get_input_dir()
-                #if self.save_result in (None, False) and self.output_dir is not None:
-                #if self.save_result is None and self.output_dir is not None:
+                # input_dir = self.get_input_dir()
+                # if self.save_result in (None, False) and self.output_dir is not None:
+                # if self.save_result is None and self.output_dir is not None:
                 #    self.save_result = True
-                #if self.save_result and self.output_dir is None:
+                # if self.save_result and self.output_dir is None:
                 #    self.output_dir = input_dir
 
                 logger.info(f"Applying {self.__class__.__name__} with parameters:\n{self.pars_str}")
@@ -346,17 +364,17 @@ class BasePipeline(ProcessingComponent):
                 self._output = self._perform()
 
                 if self.save_result:
-                    self.save_output() # Already finalized in the primitive's perform.
-            except Exception as e:
+                    self.save_output()  # Already finalized in the primitive's perform.
+            except Exception:
                 self._output = dict(output=input)
                 self._status = "FAILED"
                 logger.exception(
-                    f"Failed executing pipeline {self.__class__.__name__}"
+                    f"Failed executing pipeline {self.__class__.__name__}",
                 )
                 raise
 
         # Get main output
-        output = self._output.get('output', None) if self._output is not None else None
+        output = self._output.get("output", None) if self._output is not None else None
 
         # Reset input
         self.dataset = None
@@ -367,12 +385,12 @@ class BasePipeline(ProcessingComponent):
     @classmethod
     def call(
         cls,
-        dataset : Any,
-        config : dict | str | ConfigFile | None = None,
-        context : dict | None = None,
-        primitives : dict | None = None,
-        return_instance : bool = False,
-        **kwargs
+        dataset: Any,
+        config: dict | str | ConfigFile | None = None,
+        context: dict | None = None,
+        primitives: dict | None = None,
+        return_instance: bool = False,
+        **kwargs,
     ):
         """
         Top level method to instantiate a Step or Pipeline and run it in one call.
@@ -403,7 +421,7 @@ class BasePipeline(ProcessingComponent):
             config=config,
             context=context,
             primitives=primitives,
-            **kwargs
+            **kwargs,
         )
         result = pipe.apply()
         if return_instance:
@@ -422,14 +440,14 @@ class BasePipeline(ProcessingComponent):
             prim = getattr(self, prim_alias)
             prim_config = prim.get_effective_config()
             config_file.primitives[prim_alias] = {
-                'class': prim_class.__name__,
-                'name' : prim_config.name,
-                'context': prim_config.context,
-                'parameters': prim_config.parameters,
-                'description': prim_config.description,
+                "class": prim_class.__name__,
+                "name": prim_config.name,
+                "context": prim_config.context,
+                "parameters": prim_config.parameters,
+                "description": prim_config.description,
             }
         return config_file
-    
+
     def __repr__(self):
         s = f"{self.__class__.__name__}:\n"
         s += "  Primitives:\n"

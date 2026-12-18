@@ -21,9 +21,9 @@ import logging
 from typing import Any
 
 import astropy.units as u
+from astropy.units import Quantity
 import numpy as np
 import scipy.constants
-from astropy.units import Quantity
 
 from .. import datamodels
 from ..datamodels import hispec_config
@@ -44,6 +44,7 @@ from .utils import (
     _load_template,
     _make_sim_meta,
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -278,7 +279,11 @@ def make_rate_map(
     if tellurics:
         raise NotImplementedError("Tellurics are not implemented yet.")
     if template is not None:
-        mag_ab, filter_band = resolve_twomass_mag_ab(mag_ab=mag_ab, mag_vega=mag_vega, filter_band=filter_band)
+        mag_ab, filter_band = resolve_twomass_mag_ab(
+            mag_ab=mag_ab,
+            mag_vega=mag_vega,
+            filter_band=filter_band,
+        )
         if mag_ab is None:
             raise ValueError("Give the star's magnitude with mag_ab or mag_vega, and filter_band.")
     used_sources = set()
@@ -290,13 +295,18 @@ def make_rate_map(
         orders = all_orders
     unknown_orders = sorted(set(orders) - set(all_orders))
     if unknown_orders:
-        raise ValueError(f"Orders {unknown_orders} are not {spectrograph} orders ({all_orders[0]} to {all_orders[-1]}).")
+        raise ValueError(
+            f"Orders {unknown_orders} are not {spectrograph} orders ({all_orders[0]} to {all_orders[-1]}).",
+        )
     wl_min, wl_max = _get_wavelength_range(spectrograph, orders)
 
     # ---------------- Wavelength solution ----------------
     wavesol_model = None
     if wavesol is not None:
-        wavesol_model = _get_wavesol(wavesol, datamodels.L0Model(meta=_make_sim_meta(spectrograph, meta)))
+        wavesol_model = _get_wavesol(
+            wavesol,
+            datamodels.L0Model(meta=_make_sim_meta(spectrograph, meta)),
+        )
 
     # ---------------- Input spectra ----------------
     # Each source's wavelengths, flux and whether it is a continuous spectrum (a flux density) or
@@ -323,7 +333,12 @@ def make_rate_map(
         spectra["etalon"] = (etalon_wave, etalon_flux, True)
     for source in ("lfc", "hcl"):
         if source in used_sources:
-            line_wave, line_flux = _get_line_list(source, spectrograph, wl_min.to_value(u.micron), wl_max.to_value(u.micron))
+            line_wave, line_flux = _get_line_list(
+                source,
+                spectrograph,
+                wl_min.to_value(u.micron),
+                wl_max.to_value(u.micron),
+            )
             spectra[source] = (line_wave, line_flux, False)
 
     # ---------------- Render each fiber's star and sky ----------------
@@ -335,7 +350,14 @@ def make_rate_map(
             if source in ("star", "sky"):
                 source_wave, source_flux, continuous = spectra[source]
                 fiber_rate = fiber_rate + _render_fiber(
-                    spectrograph, orders, fiber, source_wave, source_flux, continuous, blaze, wavesol_model
+                    spectrograph,
+                    orders,
+                    fiber,
+                    source_wave,
+                    source_flux,
+                    continuous,
+                    blaze,
+                    wavesol_model,
                 )
         if "star" in sources:
             peak_rate = max(peak_rate, float(np.max(fiber_rate)))
@@ -349,7 +371,14 @@ def make_rate_map(
             if source in ("etalon", "lfc", "hcl"):
                 source_wave, source_flux, continuous = spectra[source]
                 source_rate = _render_fiber(
-                    spectrograph, orders, fiber, source_wave, source_flux, continuous, blaze, wavesol_model
+                    spectrograph,
+                    orders,
+                    fiber,
+                    source_wave,
+                    source_flux,
+                    continuous,
+                    blaze,
+                    wavesol_model,
                 )
                 if len(star_fibers) > 0:
                     source_rate = source_rate * (peak_rate / source_rate.max())
@@ -369,17 +398,27 @@ def _get_wavelength_range(spectrograph: str, orders: list[int]) -> tuple[Quantit
     on each side.
     """
     wavesol = get_zemax_wavelength_solution(spectrograph)
-    waves = np.concatenate([wavesol[fiber][order]["wavelength"] for fiber in wavesol for order in orders])
+    waves = np.concatenate(
+        [wavesol[fiber][order]["wavelength"] for fiber in wavesol for order in orders],
+    )
     return 0.995 * waves.min() * u.micron, 1.005 * waves.max() * u.micron
 
 
 def _make_wavelength_grid(wl_min: Quantity, wl_max: Quantity, resolution: float) -> Quantity:
     """Returns a wavelength grid from wl_min to wl_max with a constant resolving power, in microns."""
-    log_wave = np.arange(np.log(wl_min.to_value(u.micron)), np.log(wl_max.to_value(u.micron)), 1.0 / resolution)
+    log_wave = np.arange(
+        np.log(wl_min.to_value(u.micron)),
+        np.log(wl_max.to_value(u.micron)),
+        1.0 / resolution,
+    )
     return np.exp(log_wave) * u.micron
 
 
-def _make_etalon_spectrum(spectrograph: str, wl_min: Quantity, wl_max: Quantity) -> tuple[Quantity, Quantity]:
+def _make_etalon_spectrum(
+    spectrograph: str,
+    wl_min: Quantity,
+    wl_max: Quantity,
+) -> tuple[Quantity, Quantity]:
     """
     Returns the spectrum of the spectrograph's etalon from wl_min to wl_max.
 
@@ -417,5 +456,3 @@ def _render_fiber(
     srm = SimulateRateMap(spectrograph)
     srm.set_fiber_spectrum(wave, flux, fiber=fiber, continuous=continuous)
     return srm.create_native_rate_map(apply_blaze=blaze, wavesol=wavesol, orders=orders)
-
-

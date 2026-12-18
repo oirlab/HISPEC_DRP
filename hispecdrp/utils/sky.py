@@ -8,11 +8,12 @@ Sky files are downloaded from Google Drive into the resource cache by
 import os
 
 import astropy.units as u
-import numpy as np
 from astropy.units import Quantity
+import numpy as np
 
 from ..primitives.utils.spectral_utils import resample_spectrum
 from .resources import get_resource_path
+
 
 __all__ = [
     "get_sky_spectrum",
@@ -71,27 +72,28 @@ def load_sky_spectrum(filepath: str, wl_min_um: float = 0.8, wl_max_um: float = 
     sky_wl *= u.nm
     sky_flux_ph *= u.ph / u.s / u.m**2 / u.arcsecond**2 / u.nm
 
-    tele_diameter = 10*u.m
-
     # calculation assuming fiber is size of diffraction limit
     # diffraction_limit = (sky_wl/tele_diameter.to(u.micron)*u.radian).to(u.arcsec)
     # solidangle = diffraction_limit**2 * 1.13
 
     # calculation based on HK fiber core size, telescope focal length
     fiber_core = 5.5 * u.um
-    focal_length = 17.5*u.m
-    solidangle = ((fiber_core/focal_length).to(u.dimensionless_unscaled) * u.radian)**2
+    focal_length = 17.5 * u.m
+    solidangle = ((fiber_core / focal_length).to(u.dimensionless_unscaled) * u.radian) ** 2
 
-    sky_flux_ph = (sky_flux_ph*solidangle).to(
-        u.photon / (u.s * u.nm * u.m**2)
+    sky_flux_ph = (sky_flux_ph * solidangle).to(
+        u.photon / (u.s * u.nm * u.m**2),
     )
 
     sky_flux = sky_flux_ph.to(
-        u.erg / (u.s * u.cm**2 * u.AA), equivalencies=u.spectral_density(sky_wl)
+        u.erg / (u.s * u.cm**2 * u.AA),
+        equivalencies=u.spectral_density(sky_wl),
     )
 
-    mask = np.isfinite(sky_wl.value) & (sky_wl >= wl_min_um * u.micron) & (
-        sky_wl <= wl_max_um * u.micron
+    mask = (
+        np.isfinite(sky_wl.value)
+        & (sky_wl >= wl_min_um * u.micron)
+        & (sky_wl <= wl_max_um * u.micron)
     )
     sky_wl = sky_wl[mask]
     sky_flux = sky_flux[mask]
@@ -102,7 +104,7 @@ def load_sky_spectrum(filepath: str, wl_min_um: float = 0.8, wl_max_um: float = 
 def get_sky_spectrum(
     wavelength: Quantity | None = None,
     resolution: float | None = None,
-    sky_filename: str = 'mk_skybg_zm_1.0_1.0_ph.dat',
+    sky_filename: str = "mk_skybg_zm_1.0_1.0_ph.dat",
 ) -> tuple[Quantity, Quantity]:
     """
     Loads the sky background spectrum and samples it on a wavelength grid.
@@ -131,13 +133,20 @@ def get_sky_spectrum(
     sky_wl, sky_flux = load_sky_spectrum(get_skybackground_path(sky_filename))
 
     if wavelength is not None:
-        sky_flux_interp = np.interp(wavelength.value, sky_wl.to_value(wavelength.unit), sky_flux.value) * sky_flux.unit
+        sky_flux_interp = (
+            np.interp(wavelength.value, sky_wl.to_value(wavelength.unit), sky_flux.value)
+            * sky_flux.unit
+        )
         return wavelength, sky_flux_interp
 
     if resolution is None:
         return sky_wl, sky_flux
 
     sky_wl_um = sky_wl.to_value(u.micron)
-    new_wl_um, new_flux = resample_spectrum(sky_wl_um, sky_flux.value, output_sampling_resolution=resolution)
+    new_wl_um, new_flux = resample_spectrum(
+        sky_wl_um,
+        sky_flux.value,
+        output_sampling_resolution=resolution,
+    )
     new_flux = np.maximum(new_flux, 0.0)
     return new_wl_um * u.micron, new_flux * sky_flux.unit

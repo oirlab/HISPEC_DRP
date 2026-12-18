@@ -1,5 +1,6 @@
-import numpy as np
 from numba import njit
+import numpy as np
+
 
 __all__ = [
     "cubic_spline_build",
@@ -18,7 +19,7 @@ __all__ = [
 
 
 @njit(cache=True)
-def _solve_slopes_not_a_knot(x : np.ndarray, y : np.ndarray):
+def _solve_slopes_not_a_knot(x: np.ndarray, y: np.ndarray):
     """
     Return the first derivatives (slopes) k[i] at each knot for a not-a-knot
     cubic spline.
@@ -45,7 +46,7 @@ def _solve_slopes_not_a_knot(x : np.ndarray, y : np.ndarray):
     """
     n = x.shape[0]
     h = np.empty(n - 1)
-    d = np.empty(n - 1)   # secant slopes
+    d = np.empty(n - 1)  # secant slopes
     for i in range(n - 1):
         h[i] = x[i + 1] - x[i]
         d[i] = (y[i + 1] - y[i]) / h[i]
@@ -70,29 +71,35 @@ def _solve_slopes_not_a_knot(x : np.ndarray, y : np.ndarray):
         # quadratic. Use end conditions k0 and k2 from the parabola through the
         # three points.
         # Parabola p(x); slopes at ends:
-        h0 = h[0]; h1 = h[1]
+        h0 = h[0]
+        h1 = h[1]
         # second derivative (constant) of the interpolating parabola:
         a2 = (d[1] - d[0]) / (h0 + h1)
         k0 = d[0] - a2 * h0
         k2 = d[1] + a2 * h1
-        di[0] = 1.0; rh[0] = k0
-        di[2] = 1.0; rh[2] = k2
+        di[0] = 1.0
+        rh[0] = k0
+        di[2] = 1.0
+        rh[2] = k2
     else:
         # Not-a-knot left: third derivative continuous across x[1].
-        # Closed form (de Boor): 
+        # Closed form (de Boor):
         #   k[0]*h[1]*(h[0]+h[1]) ... -> the standard reduced row is
         #   k0*h1 + k1*(h0+h1) = ((h0+2*(h0+h1))*h1*d0 + h0^2*d1)/(h0+h1)
-        h0 = h[0]; h1 = h[1]
+        h0 = h[0]
+        h1 = h[1]
         di[0] = h1
         up[0] = h0 + h1
         rh[0] = ((h0 + 2.0 * (h0 + h1)) * h1 * d[0] + h0 * h0 * d[1]) / (h0 + h1)
 
         # Not-a-knot right: symmetric across x[n-2].
-        hm1 = h[n - 2]; hm2 = h[n - 3]
+        hm1 = h[n - 2]
+        hm2 = h[n - 3]
         lo[n - 1] = hm2 + hm1
         di[n - 1] = hm2
-        rh[n - 1] = ((hm1 + 2.0 * (hm2 + hm1)) * hm2 * d[n - 2]
-                     + hm1 * hm1 * d[n - 3]) / (hm2 + hm1)
+        rh[n - 1] = ((hm1 + 2.0 * (hm2 + hm1)) * hm2 * d[n - 2] + hm1 * hm1 * d[n - 3]) / (
+            hm2 + hm1
+        )
 
     # Thomas algorithm
     cp = np.empty(n)
@@ -112,7 +119,7 @@ def _solve_slopes_not_a_knot(x : np.ndarray, y : np.ndarray):
 
 
 @njit(cache=True)
-def _coeffs_from_slopes(x : np.ndarray, y : np.ndarray, slopes : np.ndarray):
+def _coeffs_from_slopes(x: np.ndarray, y: np.ndarray, slopes: np.ndarray):
     """
     Convert knot slopes into per-segment (a,b,c,d) Horner coefficients
     about the left knot of each segment. n-1 segments.
@@ -148,7 +155,7 @@ def _coeffs_from_slopes(x : np.ndarray, y : np.ndarray, slopes : np.ndarray):
 
 
 @njit(cache=True)
-def cubic_spline_build(x : np.ndarray, y : np.ndarray):
+def cubic_spline_build(x: np.ndarray, y: np.ndarray):
     """
     Build & cache the not-a-knot cubic spline.
 
@@ -168,7 +175,7 @@ def cubic_spline_build(x : np.ndarray, y : np.ndarray):
 
 
 @njit(cache=True, inline="always")
-def _find_segment(xk : np.ndarray, xq : float):
+def _find_segment(xk: np.ndarray, xq: float):
     """Binary search: largest i with xk[i] <= xq, clamped to [0, n-2]."""
     n = xk.shape[0]
     if xq <= xk[0]:
@@ -226,11 +233,31 @@ def cubic_spline_integrate_scalar_arrays(
     i0 = _find_segment(xk, x0)
     i1 = _find_segment(xk, x1)
     if i0 == i1:
-        return _segment_antiderivative(a[i0], b[i0], c[i0], d[i0], x1 - xk[i0]) - _segment_antiderivative(
-            a[i0], b[i0], c[i0], d[i0], x0 - xk[i0]
+        return _segment_antiderivative(
+            a[i0],
+            b[i0],
+            c[i0],
+            d[i0],
+            x1 - xk[i0],
+        ) - _segment_antiderivative(
+            a[i0],
+            b[i0],
+            c[i0],
+            d[i0],
+            x0 - xk[i0],
         )
-    total = _segment_antiderivative(a[i0], b[i0], c[i0], d[i0], xk[i0 + 1] - xk[i0]) - _segment_antiderivative(
-        a[i0], b[i0], c[i0], d[i0], x0 - xk[i0]
+    total = _segment_antiderivative(
+        a[i0],
+        b[i0],
+        c[i0],
+        d[i0],
+        xk[i0 + 1] - xk[i0],
+    ) - _segment_antiderivative(
+        a[i0],
+        b[i0],
+        c[i0],
+        d[i0],
+        x0 - xk[i0],
     )
     for i in range(i0 + 1, i1):
         total += _segment_antiderivative(a[i], b[i], c[i], d[i], xk[i + 1] - xk[i])
@@ -239,7 +266,7 @@ def cubic_spline_integrate_scalar_arrays(
 
 
 @njit(cache=True)
-def cubic_spline_eval_scalar(cache : tuple, xq : float):
+def cubic_spline_eval_scalar(cache: tuple, xq: float):
     """
     Evaluate the cached spline at a single scalar point.
     Points outside the knot range are extrapolated with the end cubics.
@@ -263,7 +290,7 @@ def cubic_spline_eval_scalar(cache : tuple, xq : float):
 
 
 @njit(cache=True)
-def cubic_spline_eval(cache : tuple, xq : np.ndarray):
+def cubic_spline_eval(cache: tuple, xq: np.ndarray):
     """
     Evaluate the cached spline at an array of sorted query points.
     Points outside the knot range are extrapolated with the end cubics.
@@ -297,7 +324,7 @@ def cubic_spline_eval(cache : tuple, xq : np.ndarray):
 
 
 @njit(cache=True)
-def cubic_spline_eval_unsorted(cache : tuple, xq : np.ndarray):
+def cubic_spline_eval_unsorted(cache: tuple, xq: np.ndarray):
     """
     Evaluate the cached spline at an array of query points in any order.
     Points outside the knot range are extrapolated with the end cubics.
@@ -325,7 +352,7 @@ def cubic_spline_eval_unsorted(cache : tuple, xq : np.ndarray):
 
 
 @njit(cache=True)
-def cubic_spline2d_build(x : np.ndarray, y : np.ndarray, z : np.ndarray):
+def cubic_spline2d_build(x: np.ndarray, y: np.ndarray, z: np.ndarray):
     """
     Build & cache the tensor-product not-a-knot cubic spline of a 2D grid.
 
@@ -361,7 +388,7 @@ def cubic_spline2d_build(x : np.ndarray, y : np.ndarray, z : np.ndarray):
 
 
 @njit(cache=True, nogil=True, inline="always")
-def _cubic_from_ends(f0 : float, s0 : float, f1 : float, s1 : float, h : float, t : float):
+def _cubic_from_ends(f0: float, s0: float, f1: float, s1: float, h: float, t: float):
     """
     Cubic through (0, f0) and (h, f1) with end slopes s0 and s1, evaluated at offset t
     from the left end. Same Horner coefficients as `_coeffs_from_slopes`, so extrapolation
@@ -388,7 +415,16 @@ def cubic_spline2d_eval_scalar_arrays(
     i = _find_segment(xk, xq)
     j = _find_segment(yk, yq)
     return cubic_spline2d_eval_cell(
-        z, zx, zy, zxy, i, j, xk[i + 1] - xk[i], yk[j + 1] - yk[j], xq - xk[i], yq - yk[j]
+        z,
+        zx,
+        zy,
+        zxy,
+        i,
+        j,
+        xk[i + 1] - xk[i],
+        yk[j + 1] - yk[j],
+        xq - xk[i],
+        yq - yk[j],
     )
 
 
@@ -421,7 +457,7 @@ def cubic_spline2d_eval_cell(
 
 
 @njit(cache=True)
-def cubic_spline2d_eval_scalar(cache : tuple, xq : float, yq : float):
+def cubic_spline2d_eval_scalar(cache: tuple, xq: float, yq: float):
     """
     Evaluate the cached 2D spline at a single point.
     Points outside the knot range are extrapolated with the end cubics.
@@ -445,7 +481,7 @@ def cubic_spline2d_eval_scalar(cache : tuple, xq : float, yq : float):
 
 
 @njit(cache=True)
-def cubic_spline2d_eval(cache : tuple, xq : np.ndarray, yq : np.ndarray):
+def cubic_spline2d_eval(cache: tuple, xq: np.ndarray, yq: np.ndarray):
     """
     Evaluate the cached 2D spline at an array of points (xq[k], yq[k]), in any order.
     Points outside the knot range are extrapolated with the end cubics.
@@ -473,7 +509,7 @@ def cubic_spline2d_eval(cache : tuple, xq : np.ndarray, yq : np.ndarray):
 
 
 @njit(cache=True)
-def cubic_spline2d_eval_grid(cache : tuple, xq : np.ndarray, yq : np.ndarray):
+def cubic_spline2d_eval_grid(cache: tuple, xq: np.ndarray, yq: np.ndarray):
     """
     Evaluate the cached 2D spline on the grid of all (xq[i], yq[j]).
     Points outside the knot range are extrapolated with the end cubics.

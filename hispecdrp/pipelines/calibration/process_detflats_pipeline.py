@@ -1,17 +1,29 @@
+from collections.abc import Sequence
 import logging
 
 from hispecdrp import datamodels
+
+from ...primitives import (
+    BiasSubtractionPrimitive,
+    CheckSaturationPrimitive,
+    CoaddFramesPrimitive,
+    DarkSubtractionPrimitive,
+    DetectorFlatCorrectionPrimitive,
+    DQInitPrimitive,
+    FitRampPrimitive,
+    GainCorrectionPrimitive,
+    JumpDetectionPrimitive,
+    MakeDetectorFlatPrimitive,
+    MakeGainPrimitive,
+    NonlinearCorrectionPrimitive,
+    RegisterCalibrationPrimitive,
+)
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import (DQInitPrimitive, CheckSaturationPrimitive, NonlinearCorrectionPrimitive,
-                           JumpDetectionPrimitive, FitRampPrimitive, DarkSubtractionPrimitive,
-                           BiasSubtractionPrimitive, DetectorFlatCorrectionPrimitive, GainCorrectionPrimitive,
-                           MakeGainPrimitive, MakeDetectorFlatPrimitive, RegisterCalibrationPrimitive,
-                           CoaddFramesPrimitive)
-from typing import Sequence
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['ProcessDetFlatsPipeline']
+__all__ = ["ProcessDetFlatsPipeline"]
 
 
 class ProcessDetFlatsPipeline(CalibrationPipeline):
@@ -39,20 +51,20 @@ class ProcessDetFlatsPipeline(CalibrationPipeline):
     """
 
     PRIMITIVES = {
-        'dq_init': DQInitPrimitive,
-        'saturation_check': CheckSaturationPrimitive,
-        'bias_sub': BiasSubtractionPrimitive,
-        'nonlin_corr': NonlinearCorrectionPrimitive,
-        'jump_detec': JumpDetectionPrimitive,
-        'make_gain': MakeGainPrimitive,
-        'register_gain_cal' : RegisterCalibrationPrimitive,
-        'ramp_fit': FitRampPrimitive,
-        'dark_sub': DarkSubtractionPrimitive,
-        'gain_corr': GainCorrectionPrimitive,
-        'coadd': CoaddFramesPrimitive,
-        'make_detflat': MakeDetectorFlatPrimitive,
-        'register_det_flat_cal' : RegisterCalibrationPrimitive,
-        'detflat_corr': DetectorFlatCorrectionPrimitive,
+        "dq_init": DQInitPrimitive,
+        "saturation_check": CheckSaturationPrimitive,
+        "bias_sub": BiasSubtractionPrimitive,
+        "nonlin_corr": NonlinearCorrectionPrimitive,
+        "jump_detec": JumpDetectionPrimitive,
+        "make_gain": MakeGainPrimitive,
+        "register_gain_cal": RegisterCalibrationPrimitive,
+        "ramp_fit": FitRampPrimitive,
+        "dark_sub": DarkSubtractionPrimitive,
+        "gain_corr": GainCorrectionPrimitive,
+        "coadd": CoaddFramesPrimitive,
+        "make_detflat": MakeDetectorFlatPrimitive,
+        "register_det_flat_cal": RegisterCalibrationPrimitive,
+        "detflat_corr": DetectorFlatCorrectionPrimitive,
     }
 
     def _perform(self):
@@ -60,14 +72,16 @@ class ProcessDetFlatsPipeline(CalibrationPipeline):
         # Making sure that the input is a list of models for processing
         if isinstance(self.dataset, (datamodels.DataModel, str)):
             _input_list = [self.dataset]
-        if  isinstance(self.dataset, Sequence):
+        if isinstance(self.dataset, Sequence):
             _input_list = self.dataset
 
         # First, loop over all inputs to apply DQ init, saturation check, and bias subtraction
         results = []
-        logger.info(f"Looping over a list of {len(_input_list)} inputs to apply dq_init, saturation, bias subtraction, and nonlin_corr.")
+        logger.info(
+            f"Looping over a list of {len(_input_list)} inputs to apply dq_init, saturation, bias subtraction, and nonlin_corr.",
+        )
         for k, _input in enumerate(_input_list):
-            logger.info(f"Processing input {k+1}/{len(_input_list)}: {_input}")
+            logger.info(f"Processing input {k + 1}/{len(_input_list)}: {_input}")
             model_to_process = datamodels.open(_input)
             _result = self.dq_init.apply(model_to_process)
             _result = self.saturation_check.apply(_result)
@@ -82,9 +96,9 @@ class ProcessDetFlatsPipeline(CalibrationPipeline):
         # Register the detector gain calibration to the calibration database
         # self.register_gain_cal.apply(gain_result)
 
-        logger.info(f"Continue loop over inputs to apply ramp_fit, dark, and det_gain.")
+        logger.info("Continue loop over inputs to apply ramp_fit, dark, and det_gain.")
         for k, _result in enumerate(results):
-            logger.info(f"Processing input {k+1}/{len(results)}: {_result}")
+            logger.info(f"Processing input {k + 1}/{len(results)}: {_result}")
             _result = self.ramp_fit.apply(_result)
             _result = self.dark_sub.apply(_result)
             _result = self.gain_corr.apply(_result)
@@ -98,9 +112,9 @@ class ProcessDetFlatsPipeline(CalibrationPipeline):
         # Register the detector gain calibration to the calibration database
         # self.register_det_flat_cal.apply(detflat_result)
 
-        logger.info(f"Continue loop over inputs to apply flat fielding.")
+        logger.info("Continue loop over inputs to apply flat fielding.")
         for k, _result in enumerate(results):
-            logger.info(f"Processing input {k+1}/{len(results)}: {_result}")
+            logger.info(f"Processing input {k + 1}/{len(results)}: {_result}")
             _result = self.detflat_corr.apply(_result)
             results[k] = _result
 

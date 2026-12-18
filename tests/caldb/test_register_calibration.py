@@ -2,7 +2,11 @@
 
 import pytest
 
-pytest.skip("Obsolete: uses the E2E simulation code removed on 2026-12-11.", allow_module_level=True)
+
+pytest.skip(
+    "Obsolete: uses the E2E simulation code removed on 2026-12-11.",
+    allow_module_level=True,
+)
 
 import os
 
@@ -26,7 +30,9 @@ def caldb_cache(standalone_cal_cache):
 @pytest.fixture(scope="session")
 def bspec_geometric_wavesol():
     """Geometric BSPEC wavesol; session-cached under ``test_data/`` (HDF load is expensive)."""
-    cache_path = repo_root() / "test_data" / "caldb_wavesol_cache" / "bspec_geometric_lfc_wavesol.fits"
+    cache_path = (
+        repo_root() / "test_data" / "caldb_wavesol_cache" / "bspec_geometric_lfc_wavesol.fits"
+    )
     if cache_path.is_file():
         return datamodels.open(str(cache_path))
     model = create_wavelength_solution_model_from_sim(
@@ -45,7 +51,7 @@ def bspec_geometric_wavesol():
 def test_register_calibration_stores_non_null_filename(caldb_cache):
     """DB row must record the saved FITS basename (koa_middleware used to store None)."""
     dark = datamodels.DarkModel(
-        meta={"mjd_start": SAFE_TEST_MJD, "master_cal": True}
+        meta={"mjd_start": SAFE_TEST_MJD, "master_cal": True},
     )
     with HISPECCalibrationStore(connect_remote=False, sync_on_init=False) as store:
         path, rec = store.register_calibration(dark, origin="LOCAL", new_version=True)
@@ -87,7 +93,8 @@ def test_register_sim_lfc_wavesol_usable_by_select_and_get(caldb_cache):
     query_meta = datamodels.RampModel(meta=dict(meta)).meta
     with HISPECCalibrationStore(connect_remote=False, sync_on_init=False) as store:
         resolved_path, resolved_rec = store.select_and_get_calibration(
-            query_meta, WavelengthSolutionSelector()
+            query_meta,
+            WavelengthSolutionSelector(),
         )
     assert resolved_path is not None
     assert os.path.isfile(resolved_path)
@@ -102,10 +109,16 @@ def test_register_sim_lfc_wavesol_idempotent_version_family(caldb_cache):
         "mjd_start": SAFE_TEST_MJD,
     }
     path1, rec1 = register_sim_lfc_wavesol(
-        "BSPEC", meta=meta, origin="LOCAL", new_version=True
+        "BSPEC",
+        meta=meta,
+        origin="LOCAL",
+        new_version=True,
     )
     path2, rec2 = register_sim_lfc_wavesol(
-        "BSPEC", meta=meta, origin="LOCAL", new_version=False
+        "BSPEC",
+        meta=meta,
+        origin="LOCAL",
+        new_version=False,
     )
     assert path1 is not None and os.path.isfile(path1)
     assert path2 == path1
@@ -113,7 +126,8 @@ def test_register_sim_lfc_wavesol_idempotent_version_family(caldb_cache):
 
 
 def test_create_wavelength_solution_model_from_sim_has_expected_cal_type(
-    caldb_cache, bspec_geometric_wavesol
+    caldb_cache,
+    bspec_geometric_wavesol,
 ):
     model = bspec_geometric_wavesol
     assert model.meta.cal_type == "lfc_wavesol"
@@ -136,7 +150,8 @@ def test_filter_version_latest_handles_none_and_str(caldb_cache):
 
 
 def test_packaged_line_zp_preferred_over_geometric_lfc_wavesol(
-    caldb_cache, bspec_geometric_wavesol
+    caldb_cache,
+    bspec_geometric_wavesol,
 ):
     """Stage-1 selector must pick packaged line-ZP even if geometric is closer/first."""
     from hispecdrp.calibrations.selectors import WavelengthSolutionSelector
@@ -161,13 +176,17 @@ def test_packaged_line_zp_preferred_over_geometric_lfc_wavesol(
         setattr(geometric.meta, k, v)
     with HISPECCalibrationStore(connect_remote=False, sync_on_init=False) as store:
         geo_path, geo_rec = store.register_calibration(
-            geometric, origin="LOCAL", new_version=True
+            geometric,
+            origin="LOCAL",
+            new_version=True,
         )
     assert geo_path and geo_rec.get("filename")
     assert PACKAGED_SIM_HDF_LINE_ZP_NOTE not in str(geo_rec.get("note") or "")
 
     pack_path, pack_rec = register_sim_lfc_wavesol(
-        "BSPEC", meta=meta, origin="LOCAL"
+        "BSPEC",
+        meta=meta,
+        origin="LOCAL",
     )
     assert pack_path and pack_rec.get("filename")
     assert PACKAGED_SIM_HDF_LINE_ZP_NOTE in str(pack_rec.get("note") or "")
@@ -176,7 +195,8 @@ def test_packaged_line_zp_preferred_over_geometric_lfc_wavesol(
     query_meta = datamodels.RampModel(meta=dict(meta)).meta
     with HISPECCalibrationStore(connect_remote=False, sync_on_init=False) as store:
         resolved_path, resolved_rec = store.select_and_get_calibration(
-            query_meta, WavelengthSolutionSelector()
+            query_meta,
+            WavelengthSolutionSelector(),
         )
     assert resolved_path is not None and os.path.isfile(resolved_path)
     assert resolved_rec["filename"] == pack_rec["filename"]

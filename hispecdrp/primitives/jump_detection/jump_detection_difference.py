@@ -1,16 +1,18 @@
+from numba import njit, prange
+import numpy as np
+
 from ...datamodels.dqflags import DQ_FLAGS
 from ...utils.parallelization_utils import numba_thread_scope
 
-import numpy as np
-from numba import njit, prange
 
-__all__ = ['jump_detection_difference']
+__all__ = ["jump_detection_difference"]
 
 SATURATED_FLAG_uint8 = np.uint8(DQ_FLAGS["SATURATED"])
 DO_NOT_USE_FLAG_uint8 = np.uint8(DQ_FLAGS["DO_NOT_USE"])
 JUMP_DET_FLAG_uint8 = np.uint8(DQ_FLAGS["JUMP_DET"])
 
-@njit(nogil=True, cache=True, inline='always')
+
+@njit(nogil=True, cache=True, inline="always")
 def get_diffs(ramp_row):
     """Successive-read differences as float64 (avoid uint16 wraparound)."""
     n_reads, nx = ramp_row.shape
@@ -21,7 +23,7 @@ def get_diffs(ramp_row):
     return diffs
 
 
-@njit(nogil=True, cache=True, inline='always')
+@njit(nogil=True, cache=True, inline="always")
 def median_axis0_3d(ramp):
     """
     Median along axis=0 for a 3D array shaped (n_reads, ny, nx).
@@ -42,8 +44,9 @@ def median_axis0_3d(ramp):
                 out[y, x] = vec[mid]
     return out
 
+
 @njit(nogil=True, parallel=True, cache=True)
-def _jump_detection_difference_numba(ramp_data, dq_raw, dq, rdnoise, gain,rejection_threshold):
+def _jump_detection_difference_numba(ramp_data, dq_raw, dq, rdnoise, gain, rejection_threshold):
     n_reads, ny, nx = ramp_data.shape
 
     for i in prange(ny):
@@ -52,8 +55,10 @@ def _jump_detection_difference_numba(ramp_data, dq_raw, dq, rdnoise, gain,reject
             n_use = 1
             for k in range(n_reads):
                 # checking backward for saturation to speed up processing since saturation will be at the end of the ramp
-                if (dq_raw[n_reads-k-1,i,j] & (SATURATED_FLAG_uint8 | DO_NOT_USE_FLAG_uint8)) == 0:
-                    n_use = n_reads-k
+                if (
+                    dq_raw[n_reads - k - 1, i, j] & (SATURATED_FLAG_uint8 | DO_NOT_USE_FLAG_uint8)
+                ) == 0:
+                    n_use = n_reads - k
                     break
 
             # Calculate differences between successive reads (float64 DN)
@@ -74,11 +79,12 @@ def _jump_detection_difference_numba(ramp_data, dq_raw, dq, rdnoise, gain,reject
 
     return
 
+
 def jump_detection_difference(
     ramp_data: np.ndarray,
     dq_raw: np.ndarray,
     dq: np.ndarray,
-    rdnoise : np.ndarray | None = None,
+    rdnoise: np.ndarray | None = None,
     gain: np.ndarray | None = None,
     rejection_threshold: float = 4.0,
     max_cores: int = 1,

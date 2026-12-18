@@ -2,8 +2,7 @@
 
 import numpy as np
 
-from hispecdrp import FitRampPrimitive
-from hispecdrp import datamodels
+from hispecdrp import FitRampPrimitive, datamodels
 
 
 def test_ramp_first_read_mjd_readout_offset_is_sub_day():
@@ -12,11 +11,11 @@ def test_ramp_first_read_mjd_readout_offset_is_sub_day():
     # 180 kHz reads one 4096 x 65 channel (of the 64 default channels) in about 1.48 s.
     meta = {
         "mjd_start": mjd_start,
-        "clock_rate": 180_000
+        "clock_rate": 180_000,
     }
     model = datamodels.RampModel(
         data=np.zeros((Nreads, Nrows, Ncols), dtype=np.uint16),
-        meta=meta
+        meta=meta,
     )
     first_read_mjd = model.get_first_read_mjd()
 
@@ -33,7 +32,7 @@ def test_fit_ramp_mid_time_mjd():
     # 180 kHz reads one 4096 x 65 channel (of the 64 default channels) in about 1.48 s.
     meta = {
         "mjd_start": mjd_start,
-        "clock_rate": 180_000
+        "clock_rate": 180_000,
     }
     model = datamodels.RampModel(
         data=np.zeros((Nreads, Nrows, Ncols), dtype=np.uint16),

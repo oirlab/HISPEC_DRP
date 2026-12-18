@@ -5,12 +5,19 @@ order at a time (the gas cell fit and the LFC, etalon and HCL line fits).
 The figure has a wavelength axis (``xaxis``) with a pixel axis (``xaxis3``) above it, an order
 slider in increasing wavelength, a fiber dropdown and Order / Full bandpass buttons.
 """
-from ...utils.plotly_utils import FONT_FAMILY, MATHJAX_URL, show_figure
 
 import numpy as np
 import plotly.graph_objects as go
 
-__all__ = ['add_order_controls', 'get_order_wavelength_decimals', 'get_pixel_axis_ticks', 'write_order_preview']
+from ...utils.plotly_utils import FONT_FAMILY, MATHJAX_URL, show_figure
+
+
+__all__ = [
+    "add_order_controls",
+    "get_order_wavelength_decimals",
+    "get_pixel_axis_ticks",
+    "write_order_preview",
+]
 
 # Runs in the preview HTML after the plot is drawn, and again after every redraw:
 # - Plotly can only label slider ticks below the rail, one label per tick. Draw the order number
@@ -224,32 +231,32 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
         panels share their wavelength axis).
     """
     # Plotly only draws an axis that has a trace, so the pixel axis gets an empty one (last)
-    fig.add_trace(go.Scatter(x=[], y=[], xaxis='x3', yaxis='y', showlegend=False, hoverinfo='skip'))
+    fig.add_trace(go.Scatter(x=[], y=[], xaxis="x3", yaxis="y", showlegend=False, hoverinfo="skip"))
     n_traces = len(fig.data)
     order_legend = [trace.showlegend is not False for trace in fig.data]
 
     def make_visibility(f_idx, o_idx):
         vis = [False] * n_traces
-        for i in fiber_meta[f_idx]['visible'][o_idx]:
+        for i in fiber_meta[f_idx]["visible"][o_idx]:
             vis[i] = True
         vis[-1] = True  # pixel axis placeholder
         return vis
 
     # Layout settings that return to the single-order view (from full bandpass or a zoom)
     VIEW_MENU = 0  # index of the Order / Full bandpass buttons in layout.updatemenus
-    ORDER_AXES = {'xaxis3.visible': True, **reset_axes}
+    ORDER_AXES = {"xaxis3.visible": True, **reset_axes}
     # The fiber buttons leave the toggle alone, so the script can keep full bandpass on
-    ORDER_VIEW = {f'updatemenus[{VIEW_MENU}].active': 0, **ORDER_AXES}
+    ORDER_VIEW = {f"updatemenus[{VIEW_MENU}].active": 0, **ORDER_AXES}
 
     def make_order_layout(meta, o_idx):
         return {
-            'title.text': meta['title'],
-            'title.subtitle.text': meta['subtitles'][o_idx],
-            'annotations[0].text': meta['summary'],
-            'annotations[1].text': meta['notes'][o_idx],
-            'xaxis3.tickvals': meta['pixel_ticks'][o_idx][0],
-            'xaxis3.ticktext': meta['pixel_ticks'][o_idx][1],
-            **meta['layouts'][o_idx],
+            "title.text": meta["title"],
+            "title.subtitle.text": meta["subtitles"][o_idx],
+            "annotations[0].text": meta["summary"],
+            "annotations[1].text": meta["notes"][o_idx],
+            "xaxis3.tickvals": meta["pixel_ticks"][o_idx][0],
+            "xaxis3.ticktext": meta["pixel_ticks"][o_idx][1],
+            **meta["layouts"][o_idx],
         }
 
     # Order slider steps for one fiber, labeled "<order> (<mean wavelength> µm)". The script in
@@ -258,14 +265,14 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
         meta = fiber_meta[f_idx]
         return [
             dict(
-                method='update',
+                method="update",
                 label=f"{order} ({meta['mean_waves'][o_idx]:.{wave_decimals}f} µm)",
                 args=[
-                    {'visible': make_visibility(f_idx, o_idx), 'showlegend': order_legend},
+                    {"visible": make_visibility(f_idx, o_idx), "showlegend": order_legend},
                     {**make_order_layout(meta, o_idx), **ORDER_VIEW},
                 ],
             )
-            for o_idx, order in enumerate(meta['orders'])
+            for o_idx, order in enumerate(meta["orders"])
         ]
 
     SLIDER_PAD_TOP_PX = 60  # space between the x-axis title and the slider
@@ -276,14 +283,15 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
     # rebuilds the order slider for that fiber
     fiber_buttons = [
         dict(
-            label=f"Fiber {meta['fiber']}", method='update',
+            label=f"Fiber {meta['fiber']}",
+            method="update",
             args=[
-                {'visible': make_visibility(f_idx, 0), 'showlegend': order_legend},
+                {"visible": make_visibility(f_idx, 0), "showlegend": order_legend},
                 {
                     **make_order_layout(meta, 0),
                     **ORDER_AXES,
-                    'sliders[0].steps': build_order_slider_steps(f_idx),
-                    'sliders[0].active': 0,
+                    "sliders[0].steps": build_order_slider_steps(f_idx),
+                    "sliders[0].active": 0,
                 },
             ],
         )
@@ -295,18 +303,43 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
     # the slider row is the same for any number of fibers.
     MENU_PAD_TOP_PX = SLIDER_PAD_TOP_PX + 38  # puts the toggle level with the slider rail
     view_menu_width = 194
-    fiber_menu = [dict(
-        name='fiber', buttons=fiber_buttons, direction='down', showactive=True,
-        x=1, xanchor='right', y=1, yanchor='bottom', pad=dict(b=PIXEL_AXIS_PX + SUBTITLE_PX),
-        bgcolor='#f0f0f0', bordercolor='#cccccc',
-    )] if len(fiber_meta) > 1 else []
+    fiber_menu = (
+        [
+            dict(
+                name="fiber",
+                buttons=fiber_buttons,
+                direction="down",
+                showactive=True,
+                x=1,
+                xanchor="right",
+                y=1,
+                yanchor="bottom",
+                pad=dict(b=PIXEL_AXIS_PX + SUBTITLE_PX),
+                bgcolor="#f0f0f0",
+                bordercolor="#cccccc",
+            ),
+        ]
+        if len(fiber_meta) > 1
+        else []
+    )
     # method='skip': the preview script does the switching (see ORDER_PREVIEW_SCRIPT)
     view_menu = dict(
-        name='view', type='buttons', direction='right', showactive=True, active=0,
-        buttons=[dict(label='Order', method='skip', args=[None]),
-                 dict(label='Full bandpass', method='skip', args=[None])],
-        x=0, xanchor='left', y=0, yanchor='top', pad=dict(t=MENU_PAD_TOP_PX),
-        bgcolor='#f0f0f0', bordercolor='#cccccc',
+        name="view",
+        type="buttons",
+        direction="right",
+        showactive=True,
+        active=0,
+        buttons=[
+            dict(label="Order", method="skip", args=[None]),
+            dict(label="Full bandpass", method="skip", args=[None]),
+        ],
+        x=0,
+        xanchor="left",
+        y=0,
+        yanchor="top",
+        pad=dict(t=MENU_PAD_TOP_PX),
+        bgcolor="#f0f0f0",
+        bordercolor="#cccccc",
     )
     updatemenus = [view_menu] + fiber_menu  # view_menu at index VIEW_MENU
 
@@ -316,9 +349,16 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
         # margin is fixed: with title.automargin, Plotly draws the traces before the margin grows,
         # so they end up offset from their axes.
         title=dict(
-            text=meta0['title'], subtitle=dict(text=meta0['subtitles'][0], font=dict(size=14)),
-            xref='paper', x=0, xanchor='left',
-            yref='paper', y=1, yanchor='bottom', pad=dict(b=PIXEL_AXIS_PX + SUBTITLE_PX), automargin=False,
+            text=meta0["title"],
+            subtitle=dict(text=meta0["subtitles"][0], font=dict(size=14)),
+            xref="paper",
+            x=0,
+            xanchor="left",
+            yref="paper",
+            y=1,
+            yanchor="bottom",
+            pad=dict(b=PIXEL_AXIS_PX + SUBTITLE_PX),
+            automargin=False,
         ),
         # The right margin holds the legend. It is fixed, so the plot and the slider have the same
         # width in every preview, whatever the legend entries are.
@@ -327,48 +367,75 @@ def add_order_controls(fig, fiber_meta, wave_decimals, reset_axes, pixel_axis_ma
         # starts at the plot's left edge and is ~170 px wide in the bold font.
         annotations=[
             dict(
-                text=text, xref='paper', yref='paper', x=0, xanchor='left', xshift=200,
-                y=1, yanchor='bottom', yshift=yshift, showarrow=False, font=dict(size=16),
+                text=text,
+                xref="paper",
+                yref="paper",
+                x=0,
+                xanchor="left",
+                xshift=200,
+                y=1,
+                yanchor="bottom",
+                yshift=yshift,
+                showarrow=False,
+                font=dict(size=16),
             )
             for text, yshift in [
-                (meta0['summary'], PIXEL_AXIS_PX + SUBTITLE_PX),
-                (meta0['notes'][0], PIXEL_AXIS_PX),
+                (meta0["summary"], PIXEL_AXIS_PX + SUBTITLE_PX),
+                (meta0["notes"][0], PIXEL_AXIS_PX),
             ]
         ],
         # Pixel axis (0-indexed) on top of the top panel. It shares the wavelength axis's range,
         # and its ticks sit at the wavelengths of round pixel numbers of the shown order.
         xaxis3=dict(
-            matches=pixel_axis_matches, overlaying='x', anchor='y', side='top', showgrid=False,
-            tickmode='array', tickvals=meta0['pixel_ticks'][0][0],
-            ticktext=meta0['pixel_ticks'][0][1], title=dict(text='Pixel', standoff=4),
+            matches=pixel_axis_matches,
+            overlaying="x",
+            anchor="y",
+            side="top",
+            showgrid=False,
+            tickmode="array",
+            tickvals=meta0["pixel_ticks"][0][0],
+            ticktext=meta0["pixel_ticks"][0][1],
+            title=dict(text="Pixel", standoff=4),
         ),
         updatemenus=updatemenus,
         # What the full bandpass view in ORDER_PREVIEW_SCRIPT shows
         meta=dict(
             reset_axes=reset_axes,
             fibers=[
-                dict(title=meta['title'], summary=meta['summary'], full_subtitle=meta['full_subtitle'],
-                     full_visible=meta['full_visible'], full_legend=meta['full_legend'],
-                     full_layout=meta['full_layout'])
+                dict(
+                    title=meta["title"],
+                    summary=meta["summary"],
+                    full_subtitle=meta["full_subtitle"],
+                    full_visible=meta["full_visible"],
+                    full_legend=meta["full_legend"],
+                    full_layout=meta["full_layout"],
+                )
                 for meta in fiber_meta
             ],
         ),
-        sliders=[dict(
-            active=0,
-            # The offset leaves room for the order numbers drawn above the rail
-            currentvalue=dict(prefix='Order: ', offset=26, font=dict(size=14, color='#000000', weight='bold')),
-            # Plotly's own tick labels are hidden; ORDER_PREVIEW_SCRIPT draws the order and wavelength
-            font=dict(color='rgba(0,0,0,0)'),
-            # Same length for every tick (Plotly shortens ticks it doesn't label)
-            ticklen=7, minorticklen=7,
-            pad=dict(t=SLIDER_PAD_TOP_PX, b=25, l=view_menu_width),
-            steps=build_order_slider_steps(0),
-        )],
-        plot_bgcolor='#ffffff',
-        paper_bgcolor='#ffffff',
+        sliders=[
+            dict(
+                active=0,
+                # The offset leaves room for the order numbers drawn above the rail
+                currentvalue=dict(
+                    prefix="Order: ",
+                    offset=26,
+                    font=dict(size=14, color="#000000", weight="bold"),
+                ),
+                # Plotly's own tick labels are hidden; ORDER_PREVIEW_SCRIPT draws the order and wavelength
+                font=dict(color="rgba(0,0,0,0)"),
+                # Same length for every tick (Plotly shortens ticks it doesn't label)
+                ticklen=7,
+                minorticklen=7,
+                pad=dict(t=SLIDER_PAD_TOP_PX, b=25, l=view_menu_width),
+                steps=build_order_slider_steps(0),
+            ),
+        ],
+        plot_bgcolor="#ffffff",
+        paper_bgcolor="#ffffff",
         # Bold for all Plotly text (title, legend, axis titles, tick labels, slider, dropdown)
-        font=dict(family=FONT_FAMILY, color='#000000', weight='bold'),
-        legend=dict(bgcolor='#ffffff'),
+        font=dict(family=FONT_FAMILY, color="#000000", weight="bold"),
+        legend=dict(bgcolor="#ffffff"),
         height=750,
     )
 
@@ -388,17 +455,22 @@ def write_order_preview(primitive, fig, base_path):
         The path of the primitive's output FITS file; the preview ends in ``_preview.html`` in
         place of ``.fits``.
     """
-    output_path_html = base_path.replace('.fits', '_preview.html')
+    output_path_html = base_path.replace(".fits", "_preview.html")
 
     if primitive.save_preview:
-        fig.write_html(output_path_html, include_plotlyjs='cdn', include_mathjax=MATHJAX_URL, post_script=ORDER_PREVIEW_SCRIPT)
+        fig.write_html(
+            output_path_html,
+            include_plotlyjs="cdn",
+            include_mathjax=MATHJAX_URL,
+            post_script=ORDER_PREVIEW_SCRIPT,
+        )
 
     if primitive.show_preview:
         show_figure(fig, post_script=ORDER_PREVIEW_SCRIPT)
 
-    primitive._output['preview'] = {
-        'html': output_path_html,
-        'fig': fig,
+    primitive._output["preview"] = {
+        "html": output_path_html,
+        "fig": fig,
     }
 
 

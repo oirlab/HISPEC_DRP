@@ -1,5 +1,5 @@
-"""Tests for ``SkySubtractionPrimitive``.
-"""
+"""Tests for ``SkySubtractionPrimitive``."""
+
 import astropy.units as u
 import numpy as np
 
@@ -16,30 +16,30 @@ def test_sky_subtraction_primitive(zemax_cals):
     wave = np.linspace(0.8, 3.0, 1000) * u.micron
     flux = np.ones(wave.size) * u.erg / u.s / u.cm**2 / u.AA
     model_flat, _ = simulate_L1(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(wave, flux),
         mag_vega=8.0,
-        filter_band='J',
-        wavesol=zemax_cals['BSPEC']['zemax_wavesol'],
-        lsf=zemax_cals['BSPEC']['lsf'],
+        filter_band="J",
+        wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
+        lsf=zemax_cals["BSPEC"]["lsf"],
         blaze=False,
         flux_density=True,
     )
     model_sky, cals = simulate_L1(
-        spectrograph='BSPEC',
+        spectrograph="BSPEC",
         template=(wave, flux),
         mag_vega=8.0,
-        filter_band='J',
-        wavesol=zemax_cals['BSPEC']['zemax_wavesol'],
-        lsf=zemax_cals['BSPEC']['lsf'],
+        filter_band="J",
+        wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
+        lsf=zemax_cals["BSPEC"]["lsf"],
         blaze=False,
         flux_density=True,
-        fibers={1: ['star', 'sky'], 2: 'sky'},
+        fibers={1: ["star", "sky"], 2: "sky"},
     )
 
     sky_subtracted = SkySubtractionPrimitive.call(
         model_sky,
-        fiberflat=cals['fiberflat'],
+        fiberflat=cals["fiberflat"],
         show_preview=False,
         save_preview=False,
         save_result=False,
@@ -48,8 +48,10 @@ def test_sky_subtraction_primitive(zemax_cals):
     # The pixels of fiber 1 outside the wavelengths of fiber 2 are flagged DO_NOT_USE.
     wave1 = model_sky.wave_fib1
     wave2 = model_sky.wave_fib2
-    outside = (wave1 < wave2.min(axis=1, keepdims=True)) | (wave1 > wave2.max(axis=1, keepdims=True))
-    flagged = (sky_subtracted.spec_dq_fib1 & DQ_FLAGS['DO_NOT_USE']).astype(bool)
+    outside = (wave1 < wave2.min(axis=1, keepdims=True)) | (
+        wave1 > wave2.max(axis=1, keepdims=True)
+    )
+    flagged = (sky_subtracted.spec_dq_fib1 & DQ_FLAGS["DO_NOT_USE"]).astype(bool)
     np.testing.assert_array_equal(flagged, outside)
 
     # Everywhere else the sky-subtracted fiber 1 is the flat spectrum alone, to within 1% of the

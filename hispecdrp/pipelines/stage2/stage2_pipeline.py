@@ -1,13 +1,15 @@
 import logging
 
 from hispecdrp import datamodels
-from ..base_pipeline import BasePipeline
+
 from ...primitives import (
     BarycenterCorrectionPrimitive,
     BlazeCorrectionPrimitive,
     SkySubtractionPrimitive,
     StellarRVCCFPrimitive,
 )
+from ..base_pipeline import BasePipeline
+
 
 logger = logging.getLogger(__name__)
 

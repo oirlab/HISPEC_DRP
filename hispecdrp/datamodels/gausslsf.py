@@ -1,11 +1,19 @@
-import numpy as np
 from numba import njit
+import numpy as np
 
 from .base_model import CalibrationModel
+from .extensions import (
+    IMAGE_HDU,
+    create_chebyshev_extensions,
+    create_dataspec_extensions,
+    create_lfcfitparam_extensions,
+    create_specdq_extensions,
+    create_wave_extensions,
+)
 from .mixins import FiberAttributeProxyMixin
-from .extensions import IMAGE_HDU, create_dataspec_extensions, create_specdq_extensions, create_wave_extensions, create_chebyshev_extensions, create_lfcfitparam_extensions
 
-__all__ = ['GaussianLSFModel']
+
+__all__ = ["GaussianLSFModel"]
 
 
 def _interp_pixel_from_wave(wave_query: np.ndarray, wave_ord: np.ndarray) -> np.ndarray:
@@ -17,7 +25,11 @@ def _interp_pixel_from_wave(wave_query: np.ndarray, wave_ord: np.ndarray) -> np.
         return np.full(wave_query.shape, 0.0 if wave_ord.size else np.nan)
     if wave_ord[0] > wave_ord[-1]:
         return np.interp(
-            wave_query, wave_ord[::-1], pixarr[::-1], left=pixarr[-1], right=pixarr[0]
+            wave_query,
+            wave_ord[::-1],
+            pixarr[::-1],
+            left=pixarr[-1],
+            right=pixarr[0],
         )
     return np.interp(wave_query, wave_ord, pixarr, left=pixarr[0], right=pixarr[-1])
 
@@ -28,35 +40,36 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
     """
 
     EXTENSIONS = {
-        **create_dataspec_extensions(title='LFC spectrum.', units='e-/s'),
-        **create_specdq_extensions(title='LFC spectrum data quality.'),
-        **create_wave_extensions(title='LFC spectrum wavelength grid.'),
+        **create_dataspec_extensions(title="LFC spectrum.", units="e-/s"),
+        **create_specdq_extensions(title="LFC spectrum data quality."),
+        **create_wave_extensions(title="LFC spectrum wavelength grid."),
         # Evaluated FWHM (micron) on the instrument grid (2-D); Chebyshev
         # coeffs are the source of truth for :meth:`make_kernels`.
-        'LSF_PARAMS': IMAGE_HDU(
+        "LSF_PARAMS": IMAGE_HDU(
             dtype=np.float32,
-            shape=('N_ORDERS', 'DETECTOR_SIZE_Y', 3), enumerate='FIB',
-            title='LFC spectrum Gaussian LSF parameters (mu, sigma, offset).'
+            shape=("N_ORDERS", "DETECTOR_SIZE_Y", 3),
+            enumerate="FIB",
+            title="LFC spectrum Gaussian LSF parameters (mu, sigma, offset).",
         ),
         **create_chebyshev_extensions(),
         **create_lfcfitparam_extensions(),
     }
 
-    CAL_TYPE = 'lsf'
+    CAL_TYPE = "lsf"
 
     def on_init(self):
         super().on_init()
-        self.meta.set_default('exposure_type', 'SPEC')
+        self.meta.set_default("exposure_type", "SPEC")
         if self.meta.target_name is None:
             spectrograph = self.meta.spectrograph
             if spectrograph is not None:
-                self.meta.target_name = f'LFC-{str(spectrograph)[0].upper()}'
+                self.meta.target_name = f"LFC-{str(spectrograph)[0].upper()}"
 
     @property
     def primary_extension_name(self):
         for fiber in range(1, self.config.num_fibers + 1):
-            if self.has_extension_value(f'spec_fib{fiber}'):
-                return f'spec_fib{fiber}'
+            if self.has_extension_value(f"spec_fib{fiber}"):
+                return f"spec_fib{fiber}"
         return None
 
     def make_kernels(
@@ -99,7 +112,7 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
         if coeffs is None:
             raise ValueError(
                 f"GaussianLSFModel has no cheb_coeffs_fib{fiber}; "
-                "run CalculateGaussianLSFPrimitive or load an LFC LSF cal."
+                "run CalculateGaussianLSFPrimitive or load an LFC LSF cal.",
             )
         idx_ord = self.order_index(order)
         w_ord = np.asarray(self.wave[fiber][idx_ord], dtype=np.float64)
@@ -108,7 +121,11 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
         orders = np.full(wave.shape, int(order), dtype=np.float64)
         fwhms = np.asarray(
             _build_lsf_poly2d_unstructured(
-                coeffs, pixels, orders, pixel_bounds, order_bounds
+                coeffs,
+                pixels,
+                orders,
+                pixel_bounds,
+                order_bounds,
             ),
             dtype=np.float64,
         )
@@ -116,7 +133,9 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
         if not np.isfinite(dw) or dw <= 0.0:
             raise ValueError("wave must be a uniform grid with nonzero spacing")
         kernel_grid = _make_kernel_grid(
-            dw=dw, fwhms=fwhms, kernel_size_sigma=float(kernel_size_sigma)
+            dw=dw,
+            fwhms=fwhms,
+            kernel_size_sigma=float(kernel_size_sigma),
         )
         kernels = _make_gaussians_chromatic(kernel_grid, fwhms)
         return kernel_grid, kernels

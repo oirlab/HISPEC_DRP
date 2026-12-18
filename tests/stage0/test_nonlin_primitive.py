@@ -2,8 +2,7 @@
 
 import numpy as np
 
-from hispecdrp import NonlinearCorrectionPrimitive
-from hispecdrp import datamodels
+from hispecdrp import NonlinearCorrectionPrimitive, datamodels
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 
 
@@ -23,9 +22,17 @@ def test_nonlin_primitive():
     coeffs[2] = 1e-5
     nonlin_max = np.full((Nrows, Ncols), 3500, dtype=np.uint16)
     nonlin_dq = np.array([[0, 1], [0, 0]], dtype=np.uint32)
-    nonlin_model = datamodels.NonlinearCorrectionModel(coeffs=coeffs, nonlin_max=nonlin_max, dq=nonlin_dq)
+    nonlin_model = datamodels.NonlinearCorrectionModel(
+        coeffs=coeffs,
+        nonlin_max=nonlin_max,
+        dq=nonlin_dq,
+    )
 
-    model_result = NonlinearCorrectionPrimitive.call(ramp_model, nonlin=nonlin_model, save_result=False)
+    model_result = NonlinearCorrectionPrimitive.call(
+        ramp_model,
+        nonlin=nonlin_model,
+        save_result=False,
+    )
 
     # The polynomial acts on the signal above the first read, and the first read is added back.
     ramp_float = ramp_data.astype(np.float32)

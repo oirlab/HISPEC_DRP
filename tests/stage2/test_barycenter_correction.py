@@ -9,6 +9,7 @@ from hispecdrp.primitives.barycenter_correction.barycenter_corr import (
 )
 from hispecdrp.primitives.utils import get_stellar_data_gaia_from_source_id
 
+
 # Gaia DR3 source ID of GJ 699 (Barnard's star)
 GJ699_GAIA_ID = "4472832130942575872"
 
@@ -30,7 +31,7 @@ def _test_barycorr_star():
             "target_gaia_decpm": gaia["pmdec"],
             "target_gaia_px": gaia["parallax"],
             "target_gaia_rvsys": gaia["radial_velocity"],
-        }
+        },
     )
 
     output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
@@ -58,7 +59,9 @@ def _test_barycorr_star():
 def test_barycorr_solar():
     """Checks that a target named Sun gets barycorrpy's solar BERV at the exposure mid-point."""
     mjd_mid = 60577.0
-    model = datamodels.L1Model(meta={"target_name": "Sun", "mjd_mid": mjd_mid, "object_fiber1": "SCIENCE"})
+    model = datamodels.L1Model(
+        meta={"target_name": "Sun", "mjd_mid": mjd_mid, "object_fiber1": "SCIENCE"},
+    )
 
     output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
 
@@ -77,7 +80,7 @@ def test_barycorr_preset_berv():
             "mjd_mid": mjd_mid,
             "target_barycentric_velocity": 1244.0,
             "object_fiber1": "SCIENCE",
-        }
+        },
     )
 
     output_model = BarycenterCorrectionPrimitive.call(model, save_result=False)
@@ -90,7 +93,9 @@ def test_stellar_rv_reads_vel_bc_and_gaia_rv_from_meta():
     """The stellar RV primitive falls back to the metadata for vel_bc and ccf_input_velocity when they are unset."""
     from hispecdrp.primitives import StellarRVCCFPrimitive
 
-    model = datamodels.L2Model(meta={"target_gaia_rvsys": -2.5, "target_barycentric_velocity": 1244.0})
+    model = datamodels.L2Model(
+        meta={"target_gaia_rvsys": -2.5, "target_barycentric_velocity": 1244.0},
+    )
     empty_model = datamodels.L2Model()
 
     prim = StellarRVCCFPrimitive(model, do_fibers=["1"])

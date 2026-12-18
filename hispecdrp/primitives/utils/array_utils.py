@@ -4,9 +4,10 @@ Polynomial evaluation, Chebyshev OLS fits, short-circuit any/all, median filters
 and related array utilities formerly housed in ``math.py``.
 """
 
-import numpy as np
 from numba import njit
+import numpy as np
 from numpy.polynomial.chebyshev import chebvander2d
+
 
 __all__ = [
     "auto_deg_inter_order",
@@ -20,8 +21,9 @@ __all__ = [
     "solve_chebyshev2d_ols",
 ]
 
+
 @njit(nogil=True)
-def polyval1d(coeffs : np.ndarray, x : np.ndarray) -> np.ndarray:
+def polyval1d(coeffs: np.ndarray, x: np.ndarray) -> np.ndarray:
     """
     Evaluate a polynomial with given coefficients at specified points using the Horner method.
 
@@ -33,6 +35,7 @@ def polyval1d(coeffs : np.ndarray, x : np.ndarray) -> np.ndarray:
     for coeff in coeffs[::-1]:
         v = v * x + coeff
     return v
+
 
 # 'auto' degree in order for 1-5 orders; the log rule takes over from 6 orders
 _AUTO_DEG_INTER_ORDER_FEW = {1: 0, 2: 1, 3: 2, 4: 3, 5: 3}
@@ -61,9 +64,12 @@ def auto_deg_inter_order(
 
 
 def solve_chebyshev2d_ols(
-    x : np.ndarray, y : np.ndarray, z : np.ndarray,
-    deg_x : int, deg_y : int,
-    weights : np.ndarray | None = None,
+    x: np.ndarray,
+    y: np.ndarray,
+    z: np.ndarray,
+    deg_x: int,
+    deg_y: int,
+    weights: np.ndarray | None = None,
 ) -> np.ndarray:
     """
     Fit a 2D Chebyshev polynomial using ordinary (uncorrelated) weighted least squares.
@@ -94,8 +100,9 @@ def solve_chebyshev2d_ols(
     coeffs = coeffs_flat.reshape((deg_x + 1, deg_y + 1))
     return coeffs
 
+
 @njit(nogil=True)
-def all_sc(arr : np.ndarray) -> bool:
+def all_sc(arr: np.ndarray) -> bool:
     """
     Optimized version of np.all which short circuits, unlike numpy.all.
     """
@@ -106,8 +113,9 @@ def all_sc(arr : np.ndarray) -> bool:
             return False
     return True
 
+
 @njit(nogil=True)
-def any_sc(arr : np.ndarray) -> bool:
+def any_sc(arr: np.ndarray) -> bool:
     """
     Optimized version of np.any which short circuits, unlike numpy.any.
     """
@@ -116,12 +124,14 @@ def any_sc(arr : np.ndarray) -> bool:
             return True
     return False
 
+
 @njit(nogil=True, cache=True, parallel=False)
 def bitwise_or_reduce_uint32(arr: np.ndarray) -> np.uint32:
     result = np.uint32(0)
     for k in range(arr.shape[0]):
         result |= arr[k]
     return result
+
 
 @njit(nogil=True)
 def _calc_median_insertion_sort(vals, m):
@@ -142,8 +152,9 @@ def _calc_median_insertion_sort(vals, m):
         b = vals[m // 2]
         return 0.5 * (a + b)
 
+
 @njit(nogil=True)
-def median_filter_1d(data : np.ndarray, dq : np.ndarray, window_size : int):
+def median_filter_1d(data: np.ndarray, dq: np.ndarray, window_size: int):
     n = data.shape[0]
     out = np.empty(n, dtype=data.dtype)
     half = window_size // 2
@@ -163,8 +174,9 @@ def median_filter_1d(data : np.ndarray, dq : np.ndarray, window_size : int):
             out[i] = _calc_median_insertion_sort(temp, m)
     return out
 
+
 @njit(nogil=True)
-def median_filter_2d(data, dq, window_size : tuple[int, int]):
+def median_filter_2d(data, dq, window_size: tuple[int, int]):
     ny, nx = data.shape
     out = np.empty((ny, nx), dtype=data.dtype)
     hy = window_size[0] // 2
@@ -189,6 +201,7 @@ def median_filter_2d(data, dq, window_size : tuple[int, int]):
                 out[iy, ix] = _calc_median_insertion_sort(temp, m)
     return out
 
+
 def nanmedian_axis0_ignore_empty_columns(arr: np.ndarray) -> np.ndarray:
     """
     Column-wise median of finite values (axis 0). Columns with no finite entries are NaN.
@@ -212,4 +225,3 @@ def nanmedian_axis0_ignore_empty_columns(arr: np.ndarray) -> np.ndarray:
         if cnt[j] > 0:
             out[j] = float(np.median(a[fin[:, j], j]))
     return out
-

@@ -1,15 +1,16 @@
-from ... import datamodels
+import multiprocessing as mp
 
 import numpy as np
-
 from stcal.jump.jump import detect_jumps_data
 from stcal.jump.jump_class import JumpData
 
-import multiprocessing as mp
+from ... import datamodels
 
-__all__ = ['jump_detection_jwst']
 
-def _jump_detection_jwst_row(indata : tuple) -> tuple[int, np.ndarray]:
+__all__ = ["jump_detection_jwst"]
+
+
+def _jump_detection_jwst_row(indata: tuple) -> tuple[int, np.ndarray]:
     """
     Finds jumps for row of a ramp using stcal.jump.jump.detect_jumps_data
 
@@ -36,7 +37,7 @@ def _jump_detection_jwst_row(indata : tuple) -> tuple[int, np.ndarray]:
     jump_data = JumpData()
 
     # Set data arrays and parameters
-    jump_data.nframes = 1 # This is not the same as number of reads but number of frames per read
+    jump_data.nframes = 1  # This is not the same as number of reads but number of frames per read
     # No read pattern: unit group spacing reproduces the plain read differences (stcal's no-read-pattern default)
     jump_data.dt_group = np.ones(1)
     jump_data.n_reads_groupdiff = np.ones(1) * 2 * jump_data.nframes
@@ -121,12 +122,12 @@ def _jump_detection_jwst_row(indata : tuple) -> tuple[int, np.ndarray]:
     jump_data.max_cores = "1"
 
     # Explicitly set flags required by JWST pipeline
-    jump_data.fl_good = datamodels.DQ_FLAGS['GOOD']
-    jump_data.fl_sat = datamodels.DQ_FLAGS['SATURATED']
-    jump_data.fl_jump = datamodels.DQ_FLAGS['JUMP_DET']
-    jump_data.fl_ngv = datamodels.DQ_FLAGS['UNRELIABLE_FLAT'] # Check if this is best/optimal flag
-    jump_data.fl_dnu = datamodels.DQ_FLAGS['DO_NOT_USE']
-    jump_data.fl_ref = datamodels.DQ_FLAGS['REFERENCE_PIXEL']
+    jump_data.fl_good = datamodels.DQ_FLAGS["GOOD"]
+    jump_data.fl_sat = datamodels.DQ_FLAGS["SATURATED"]
+    jump_data.fl_jump = datamodels.DQ_FLAGS["JUMP_DET"]
+    jump_data.fl_ngv = datamodels.DQ_FLAGS["UNRELIABLE_FLAT"]  # Check if this is best/optimal flag
+    jump_data.fl_dnu = datamodels.DQ_FLAGS["DO_NOT_USE"]
+    jump_data.fl_ref = datamodels.DQ_FLAGS["REFERENCE_PIXEL"]
 
     gdq, pdq, total_primary_crs, number_extended_events = detect_jumps_data(jump_data)
 
@@ -135,14 +136,15 @@ def _jump_detection_jwst_row(indata : tuple) -> tuple[int, np.ndarray]:
 
     return (i, gdq)
 
+
 def jump_detection_jwst(
     ramp_data: np.ndarray,
     dq_raw: np.ndarray,
     dq: np.ndarray,
-    gain : np.ndarray | None = None,
-    rdnoise : np.ndarray | None = None,
+    gain: np.ndarray | None = None,
+    rdnoise: np.ndarray | None = None,
     max_cores: int = 1,
-    rejection_threshold: float = 4.0
+    rejection_threshold: float = 4.0,
 ):
     """
     Top-level function for running jump detection with stcal.jump.jump.detect_jumps_data
@@ -184,16 +186,18 @@ def jump_detection_jwst(
             ramps_3d = ramps_3d[np.newaxis, :]
             dq_raw_3d = dq_raw_3d[np.newaxis, :]
 
-            data.append((
-                row,
-                rejection_threshold,
-                ramps_3d,
-                # Make sure to add a new axis to each array to maintain number of dimensions
-                rdnoise[[row], :],
-                gain[[row], :],
-                dq_raw_3d,
-                dq[[row], :]
-            ))
+            data.append(
+                (
+                    row,
+                    rejection_threshold,
+                    ramps_3d,
+                    # Make sure to add a new axis to each array to maintain number of dimensions
+                    rdnoise[[row], :],
+                    gain[[row], :],
+                    dq_raw_3d,
+                    dq[[row], :],
+                ),
+            )
 
         results = pool.map(_jump_detection_jwst_row, data)
 

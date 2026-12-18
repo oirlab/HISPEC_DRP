@@ -39,4 +39,4 @@ def test_fetch_svo_2mass_filter():
     assert np.all(np.isfinite(wl_um))
     assert np.all(np.isfinite(trans))
     # The 2MASS J curve spans 1.062 to 1.45 microns
-    assert 1.0 < wl_um.min() and wl_um.max() < 1.5
+    assert wl_um.min() > 1.0 and wl_um.max() < 1.5

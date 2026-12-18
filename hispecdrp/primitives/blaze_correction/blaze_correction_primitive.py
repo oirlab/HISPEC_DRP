@@ -1,88 +1,88 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-DQ_FLAGS = datamodels.DQ_FLAGS
-import numpy as np
-from typing import Sequence
-
-from scipy.interpolate import LSQUnivariateSpline, CubicSpline
-from scipy.ndimage import median_filter, gaussian_filter
-from astropy.stats import mad_std
-
-from ...calibrations import FiberFlatSelector
-from ..utils.stats import get_noiseless_errors
 import logging
+
+import numpy as np
+from scipy.interpolate import CubicSpline, LSQUnivariateSpline
+from scipy.ndimage import median_filter
+
+from ... import datamodels
+from ...calibrations import FiberFlatSelector
+from ..base_primitive import BasePrimitive
+from ..utils.stats import get_noiseless_errors
+
+
+DQ_FLAGS = datamodels.DQ_FLAGS
+
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    'BlazeCorrectionPrimitive',
-    'lamp_spectrum_shape',
-    'divide_out_lamp_spectrum',
+    "BlazeCorrectionPrimitive",
+    "lamp_spectrum_shape",
+    "divide_out_lamp_spectrum",
 ]
 
 
 class BlazeCorrectionPrimitive(BasePrimitive):
-    
     PARAMETERS = {
-        'suffix' : 'blaze_correct',
-        'do_fibers' : None,
-        'do_orders' : None,
+        "suffix": "blaze_correct",
+        "do_fibers": None,
+        "do_orders": None,
         # Divide fiberflat by analytic lamp SED before blaze-correcting science.
         # Default shape matches simulated flats (1000 K blackbody); see lamp_temperature_k.
-        'remove_lamp_spectrum' : False,
-        'lamp_temperature_k' : 1000.0,
+        "remove_lamp_spectrum": False,
+        "lamp_temperature_k": 1000.0,
         # Deprecated alias for remove_lamp_spectrum (kept for older configs).
-        'remove_lamp_blackbody' : False,
-        'normalize_for_stitching' : False,
-        'smooth_blaze' : False,
-        'pixels_per_spline_knot' : 16,
-        'output_model' : 'L2Model',
+        "remove_lamp_blackbody": False,
+        "normalize_for_stitching": False,
+        "smooth_blaze": False,
+        "pixels_per_spline_knot": 16,
+        "output_model": "L2Model",
     }
 
     CALIBRATIONS = {
-        'fiberflat': {
-            'selector': FiberFlatSelector,
-            'selector_kwargs': {}
-        }
+        "fiberflat": {
+            "selector": FiberFlatSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
-        
+
         # Open the input model
         input_model = datamodels.open(self.dataset)
 
         # Get calibrations
-        fiberflat, _ = self.get_calibration(input_model, 'fiberflat')
+        fiberflat, _ = self.get_calibration(input_model, "fiberflat")
         fiberflat_model = datamodels.open(fiberflat)
 
         # Init output model
         output_model = self.get_output_model(input_model)
 
-        # Which version of the spectrum to blaze-correct
-        spec_key = 'spec_uncal' if isinstance(input_model, datamodels.L1Model) else 'spec_'
-        
         # Which fibers and orders to process
         do_fibers, do_orders = self.get_do_traces(input_model, self.do_fibers, self.do_orders)
         order_vec = input_model.make_order_vec()
 
         # Check that requested fibers have valid fiberflat data.
-        missing_fibers = [fiber for fiber in do_fibers if not fiberflat_model.has_extension_value(f'SPEC_FIB{fiber}')]
+        missing_fibers = [
+            fiber
+            for fiber in do_fibers
+            if not fiberflat_model.has_extension_value(f"SPEC_FIB{fiber}")
+        ]
         if missing_fibers:
             raise ValueError(
-                f"Blaze correction requested fibers {do_fibers} but fiberflat has no SPEC data for fibers {missing_fibers}."
+                f"Blaze correction requested fibers {do_fibers} but fiberflat has no SPEC data for fibers {missing_fibers}.",
             )
 
         # Loop over fibers
         for fiber in do_fibers:
-
             # Skip if fiberflat has no data for this fiber
-            if fiberflat_model.has_extension_value(f'SPEC_FIB{fiber}'):
+            if fiberflat_model.has_extension_value(f"SPEC_FIB{fiber}"):
                 ff_spec = fiberflat_model[fiber].spec
                 ff_spec_err = fiberflat_model[fiber].spec_err
             else:
                 logger.warning(
                     f"Skipping blaze for fiber {fiber}: fiberflat has no SPEC_FIB{fiber} "
-                    "(restrict do_fibers or use a fiberflat covering this fiber)."
+                    "(restrict do_fibers or use a fiberflat covering this fiber).",
                 )
                 continue
 
@@ -93,19 +93,19 @@ class BlazeCorrectionPrimitive(BasePrimitive):
 
             # Remove the lamp BB spectrum or not
             remove_lamp = bool(self.remove_lamp_spectrum) or bool(
-                self.remove_lamp_blackbody
+                self.remove_lamp_blackbody,
             )
             if self.remove_lamp_blackbody and not self.remove_lamp_spectrum:
                 logger.warning(
-                    "remove_lamp_blackbody is deprecated; use remove_lamp_spectrum=True"
+                    "remove_lamp_blackbody is deprecated; use remove_lamp_spectrum=True",
                 )
             if remove_lamp:
-                if fiberflat_model.has_extension(f'WAVE_FIB{fiber}'):
+                if fiberflat_model.has_extension(f"WAVE_FIB{fiber}"):
                     wave_ff = fiberflat_model[fiber].wave
                 else:
                     raise ValueError(
                         "remove_lamp_spectrum=True requires fiberflat WAVE "
-                        f"(missing wave for fiber {fiber})"
+                        f"(missing wave for fiber {fiber})",
                     )
                 blaze_array, blaze_err_array = divide_out_lamp_spectrum(
                     blaze_array,
@@ -134,7 +134,8 @@ class BlazeCorrectionPrimitive(BasePrimitive):
                     blaze_array,
                     blaze_err_array,
                     fiberflat_model[fiber].wave,
-                    order_vec, do_orders
+                    order_vec,
+                    do_orders,
                 )
             else:
                 blaze_norm = np.nanmax(blaze_array, axis=1)[:, None]
@@ -144,30 +145,35 @@ class BlazeCorrectionPrimitive(BasePrimitive):
             # Apply blaze correction to science spectrum using blaze array, and propagate errors
             apply_blaze_array(
                 output_model,
-                blaze_array, blaze_err_array, blaze_dq_array,
-                fiber, do_orders,
+                blaze_array,
+                blaze_err_array,
+                blaze_dq_array,
+                fiber,
+                do_orders,
             )
 
             # Do not use pixels at edge of the orders where smoothing is unreliable.
             if self.smooth_blaze:
                 n_edge = int(self.pixels_per_spline_knot * 10)
-                output_model[fiber].spec_dq[:, :n_edge] |= DQ_FLAGS['DO_NOT_USE']
-                output_model[fiber].spec_dq[:, -n_edge:] |= DQ_FLAGS['DO_NOT_USE']
+                output_model[fiber].spec_dq[:, :n_edge] |= DQ_FLAGS["DO_NOT_USE"]
+                output_model[fiber].spec_dq[:, -n_edge:] |= DQ_FLAGS["DO_NOT_USE"]
 
         return dict(output=output_model)
-    
+
     def get_output_model(self, input_model, **kwargs):
         if isinstance(input_model, datamodels.L1Model):
-            output_model = 'L2Model'
+            output_model = "L2Model"
         elif isinstance(input_model, datamodels.L2Model):
-            output_model = 'input'
+            output_model = "input"
         else:
-            raise TypeError(f"Unsupported input model type: {type(input_model)}. Expected L1Model or L2Model.")
+            raise TypeError(
+                f"Unsupported input model type: {type(input_model)}. Expected L1Model or L2Model.",
+            )
         output_model = super().get_output_model(
             input_model,
             output_model=output_model,
             include_data=True,
-            **kwargs
+            **kwargs,
         )
         return output_model
 
@@ -183,8 +189,8 @@ def lamp_spectrum_shape(
     with this shape. It is the ``BlackBody`` radiance per Å, then ×1e4 to per-µm energy
     density. Only the relative shape is used when dividing the fiberflat.
     """
-    import astropy.units as u
     from astropy.modeling.models import BlackBody
+    import astropy.units as u
 
     wave_um = np.asarray(wave_um, dtype=np.float64)
     out = np.full(wave_um.shape, np.nan, dtype=np.float64)
@@ -222,7 +228,7 @@ def divide_out_lamp_spectrum(
     wave = np.asarray(wavelengths, dtype=np.float64)
     if wave.shape != blaze.shape:
         raise ValueError(
-            f"fiberflat WAVE shape {wave.shape} != blaze shape {blaze.shape}"
+            f"fiberflat WAVE shape {wave.shape} != blaze shape {blaze.shape}",
         )
 
     for o, order in enumerate(order_vec):
@@ -256,7 +262,14 @@ def _longest_contiguous_true_segment(mask: np.ndarray) -> slice:
     return slice(int(starts[i]), int(ends[i]))
 
 
-def get_smooth_blaze(fiberflat_flux, fiberflat_err, fiberflat_dq, order_vec, do_orders, pixels_per_spline_knot=16):
+def get_smooth_blaze(
+    fiberflat_flux,
+    fiberflat_err,
+    fiberflat_dq,
+    order_vec,
+    do_orders,
+    pixels_per_spline_knot=16,
+):
     """
     Collect smoothed blaze function (not normalized) for each order and return in 2D array
 
@@ -271,7 +284,7 @@ def get_smooth_blaze(fiberflat_flux, fiberflat_err, fiberflat_dq, order_vec, do_
     order_vec : list
         Contains all orders
     do_orders: List
-        Which orders to get blaze function 
+        Which orders to get blaze function
     pixels_per_spline_knot : int
         Number of pixels between spline nodes, used to adjust smoothing
 
@@ -290,11 +303,16 @@ def get_smooth_blaze(fiberflat_flux, fiberflat_err, fiberflat_dq, order_vec, do_
         flat_err = fiberflat_err[o]
         dq_flags = fiberflat_dq[o]
 
-        smooth_blaze = estimate_blaze_spline(flat_flux, flat_err, dq_flags, pixels_per_spline_knot=pixels_per_spline_knot)
-        blaze_array[o] = smooth_blaze 
+        smooth_blaze = estimate_blaze_spline(
+            flat_flux,
+            flat_err,
+            dq_flags,
+            pixels_per_spline_knot=pixels_per_spline_knot,
+        )
+        blaze_array[o] = smooth_blaze
 
     return blaze_array
-    
+
 
 def estimate_blaze_spline(
     flat_flux,
@@ -394,13 +412,15 @@ def estimate_blaze_spline(
 
 
 def normalize_blaze_array(
-    blaze_array : np.ndarray, blaze_err : np.ndarray,
-    wavelengths : np.ndarray,
-    order_vec : list, do_orders : list
+    blaze_array: np.ndarray,
+    blaze_err: np.ndarray,
+    wavelengths: np.ndarray,
+    order_vec: list,
+    do_orders: list,
 ):
     """Normalize blaze array across orders using a CubicSpline fit to wavelength/blaze peak.
     Necessary for stitching order by order spectra.
-    
+
     Parameters
     ----------
     blaze_array : ndarray
@@ -421,17 +441,17 @@ def normalize_blaze_array(
     blaze_err_normalized : ndarray
         Normalized fiber flat err per order to be used when correcting science spectra
     """
-    #TODO fix to perform the normalization in flux density (per wavelength) space instead of pixel rate
+    # TODO fix to perform the normalization in flux density (per wavelength) space instead of pixel rate
     do_orders_idx = [i for i, x in enumerate(order_vec) if x in do_orders]
 
     # calculate blaze function max and corresponding wavelength
     px_max = np.argmax(blaze_array[do_orders_idx], axis=1)
     blaze_max = np.max(blaze_array[do_orders_idx], axis=1)
-    wave_max = wavelengths[do_orders_idx,px_max]
+    wave_max = wavelengths[do_orders_idx, px_max]
 
     # sort and interpolate
     wv_sort_idx = np.argsort(wave_max)
-    spline = CubicSpline(wave_max[wv_sort_idx], blaze_max[wv_sort_idx], bc_type='natural')
+    spline = CubicSpline(wave_max[wv_sort_idx], blaze_max[wv_sort_idx], bc_type="natural")
 
     # normalize blaze functions
     normalized_blaze = blaze_array / spline(wavelengths)
@@ -440,16 +460,16 @@ def normalize_blaze_array(
 
 
 def apply_blaze_array(
-    output_model : datamodels.L2Model,
-    blaze_array : np.ndarray,
-    blaze_err_array : np.ndarray,
-    blaze_dq_array : np.ndarray,
-    fiber : int,
-    do_orders : list,
+    output_model: datamodels.L2Model,
+    blaze_array: np.ndarray,
+    blaze_err_array: np.ndarray,
+    blaze_dq_array: np.ndarray,
+    fiber: int,
+    do_orders: list,
 ):
     """
     Apply blaze correction to science spectrum and propagate errors for all orders, then add to output model. Correction is performed to the "_spec" attribute and corresponding error attributes.
-    
+
     Parameters
     ----------
     output_model : datamodels.L2Model
@@ -476,23 +496,23 @@ def apply_blaze_array(
                 output_model[fiber].spec_dq[o],
                 blaze_array[o],
                 blaze_err_array[o],
-                blaze_dq_array[o]
+                blaze_dq_array[o],
             )
 
-    
+
 def apply_blaze(
-    science_flux : np.ndarray,
-    science_err : np.ndarray | None = None,
-    science_var_rnoise : np.ndarray | None = None,
-    science_var_poisson : np.ndarray | None = None,
-    science_dq : np.ndarray | None = None,
-    blaze : np.ndarray | None = None,
-    blaze_err : np.ndarray | None = None,
-    blaze_dq : np.ndarray | None = None,
+    science_flux: np.ndarray,
+    science_err: np.ndarray | None = None,
+    science_var_rnoise: np.ndarray | None = None,
+    science_var_poisson: np.ndarray | None = None,
+    science_dq: np.ndarray | None = None,
+    blaze: np.ndarray | None = None,
+    blaze_err: np.ndarray | None = None,
+    blaze_dq: np.ndarray | None = None,
 ):
     """
     Apply blaze correction to science spectrum and propagate errors for a single order. Corrections are performed in place.
-    
+
     Parameters
     ----------
     science_flux : ndarray
@@ -517,7 +537,7 @@ def apply_blaze(
     # the division. Unlike the fractional form, this stays finite where F is zero.
     if science_err is not None and blaze_err is not None:
         science_err[:] = np.sqrt(
-            (science_err / blaze)**2 + (science_flux * blaze_err / blaze**2)**2
+            (science_err / blaze) ** 2 + (science_flux * blaze_err / blaze**2) ** 2,
         )
 
     # Correct the science flux

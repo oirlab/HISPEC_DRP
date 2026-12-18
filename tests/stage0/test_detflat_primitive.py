@@ -1,9 +1,8 @@
-"""Tests for ``DetectorFlatCorrectionPrimitive``.
-"""
+"""Tests for ``DetectorFlatCorrectionPrimitive``."""
+
 import numpy as np
 
-from hispecdrp import DetectorFlatCorrectionPrimitive
-from hispecdrp import datamodels
+from hispecdrp import DetectorFlatCorrectionPrimitive, datamodels
 
 
 def test_detflat_primitive():
@@ -20,9 +19,17 @@ def test_detflat_primitive():
     flat_dq = np.array([[0, 1], [2, 4]], dtype=np.uint32)
     detflat_model = datamodels.DetectorFlatModel(flat=flat, flat_err=flat_err, dq=flat_dq)
 
-    model_result = DetectorFlatCorrectionPrimitive.call(input_model, detflat=detflat_model, save_result=False)
+    model_result = DetectorFlatCorrectionPrimitive.call(
+        input_model,
+        detflat=detflat_model,
+        save_result=False,
+    )
 
     expected_rate = rate / flat
     np.testing.assert_array_equal(model_result.rate, expected_rate)
-    np.testing.assert_allclose(model_result.rate_err, expected_rate * np.sqrt((rate_err / rate)**2 + (flat_err / flat)**2), rtol=1e-6)
+    np.testing.assert_allclose(
+        model_result.rate_err,
+        expected_rate * np.sqrt((rate_err / rate) ** 2 + (flat_err / flat) ** 2),
+        rtol=1e-6,
+    )
     np.testing.assert_array_equal(model_result.dq, flat_dq)

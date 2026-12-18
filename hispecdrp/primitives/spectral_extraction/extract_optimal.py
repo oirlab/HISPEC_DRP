@@ -7,6 +7,7 @@ from ...datamodels.dqflags import DQ_FLAGS
 from ..utils.stats import get_noiseless_errors
 from .extraction_utils import get_extraction_window
 
+
 DO_NOT_USE = DQ_FLAGS["DO_NOT_USE"]
 
 
@@ -41,7 +42,7 @@ def extract_spectrum_optimal(
             pix_range = (0, nx - 1)
             npix = nx
     else:
-        npix = (ny if orders_are_vertical else nx)
+        npix = ny if orders_are_vertical else nx
 
     data_dtype = np.asarray(input_data).dtype
     if input_err is None:
@@ -235,7 +236,9 @@ def _extract_optimal_numba(
 
     for x in range(pix_range[0], pix_range[1] + 1):
         window_inds, W = get_extraction_window(
-            trace_positions[x], extraction_aperture, n_cross
+            trace_positions[x],
+            extraction_aperture,
+            n_cross,
         )
         if len(window_inds) == 0 or np.sum(W) <= 0.0:
             spec_output[x] = np.nan
@@ -265,7 +268,15 @@ def _extract_optimal_numba(
 
         M_in = np.ones(D.size, dtype=np.bool_)
         spec, err, var_rn, var_p, dq, mid = _horne_accumulate(
-            D, D_var, D_var_poisson, D_var_rnoise, D_dq, P, T, W, M_in
+            D,
+            D_var,
+            D_var_poisson,
+            D_var_rnoise,
+            D_dq,
+            P,
+            T,
+            W,
+            M_in,
         )
         spec_output[x] = spec
         err_output[x] = err

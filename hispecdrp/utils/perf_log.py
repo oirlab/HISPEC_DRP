@@ -8,6 +8,7 @@ their modules; monotonic clocks live here only.
 import logging
 from time import perf_counter
 
+
 __all__ = ["log_wall_s", "perf_clock", "wall_seconds"]
 
 

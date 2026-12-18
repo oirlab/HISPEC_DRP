@@ -9,11 +9,12 @@
 ``simulate_rate_map`` summed over all their rows, applied in detector pixels.
 """
 
-import numpy as np
 from numba import njit
+import numpy as np
 
 from ..primitives.utils.cubic_spline import cubic_spline_build, cubic_spline_eval
 from .simulate_rate_map import _BAD_ZEMAX_PSFS, _crop_psfs_to_odd, create_zemax_epsfs
+
 
 _SIGMA_TO_FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
@@ -35,12 +36,12 @@ def sigma_pix_from_gaussian_lsf_model(
     fiber = int(fiber)
     wave_2d = np.asarray(wave_2d, dtype=np.float64)
     fwhm_wave = _fwhm_wave_from_lsf_params(
-        getattr(lsf_model, f"lsf_params_fib{fiber}")
+        getattr(lsf_model, f"lsf_params_fib{fiber}"),
     )
     if fwhm_wave.shape != wave_2d.shape:
         raise ValueError(
             f"lsf_params_fib{fiber} shape {fwhm_wave.shape} does not match "
-            f"wave_2d shape {wave_2d.shape}"
+            f"wave_2d shape {wave_2d.shape}",
         )
     # Floor dispersion with a fraction of the per-order median |dλ/dpix| so
     # flat / NaN WAVE edge pixels do not explode σ into terabyte kernels.
@@ -61,7 +62,11 @@ def sigma_pix_from_gaussian_lsf_model(
     return sigma_pix
 
 
-def make_zemax_epsf_lsfs(zemax_data: dict, fiber: int, order: int) -> tuple[np.ndarray, np.ndarray, int]:
+def make_zemax_epsf_lsfs(
+    zemax_data: dict,
+    fiber: int,
+    order: int,
+) -> tuple[np.ndarray, np.ndarray, int]:
     """
     Returns the 1D effective LSFs of one fiber and order: the Zemax effective PSFs summed over all
     their rows, one for each Zemax PSF wavelength.
@@ -106,7 +111,11 @@ def make_zemax_epsf_lsfs(zemax_data: dict, fiber: int, order: int) -> tuple[np.n
     return psf_wavelengths[keep], lsfs, oversample
 
 
-def make_epsf_fine_grid(wave_pix: np.ndarray, oversample: int, Nlsf: int) -> tuple[np.ndarray, np.ndarray]:
+def make_epsf_fine_grid(
+    wave_pix: np.ndarray,
+    oversample: int,
+    Nlsf: int,
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Returns a grid of oversample samples per detector pixel over one order, aligned with the
     pixel centres, and its wavelengths.
@@ -133,7 +142,10 @@ def make_epsf_fine_grid(wave_pix: np.ndarray, oversample: int, Nlsf: int) -> tup
     """
     Npad = (Nlsf // 2) // oversample + 1
     x_fine = np.arange(-Npad * oversample, (wave_pix.size - 1 + Npad) * oversample + 1) / oversample
-    wave_fine = cubic_spline_eval(cubic_spline_build(np.arange(wave_pix.size, dtype=np.float64), wave_pix), x_fine)
+    wave_fine = cubic_spline_eval(
+        cubic_spline_build(np.arange(wave_pix.size, dtype=np.float64), wave_pix),
+        x_fine,
+    )
     return x_fine, wave_fine
 
 
@@ -180,7 +192,9 @@ def convolve_epsf_lsf(
     """
     photons = density * np.abs(np.gradient(wave_fine, x_fine)) / oversample
     segment = np.clip(np.searchsorted(psf_wavelengths, wave_fine) - 1, 0, psf_wavelengths.size - 2)
-    t = (wave_fine - psf_wavelengths[segment]) / (psf_wavelengths[segment + 1] - psf_wavelengths[segment])
+    t = (wave_fine - psf_wavelengths[segment]) / (
+        psf_wavelengths[segment + 1] - psf_wavelengths[segment]
+    )
     x_fine_index = np.round(x_fine * oversample).astype(np.int64)
     rate = np.zeros(Npix)
     _deposit_epsf_lsf_numba(rate, x_fine_index, photons, segment, t, lsfs, oversample)

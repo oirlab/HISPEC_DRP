@@ -1,35 +1,37 @@
 import subprocess
 import sys
 
-import pytest
 from astropy.table import Table
+import pytest
 
+from hispecdrp import datamodels
 from hispecdrp.primitives.utils import (
+    gaia_query,
+    get_2mass_from_gaia,
     get_stellar_data_gaia_by_coordinates,
     get_stellar_data_gaia_from_source_id,
-    get_2mass_from_gaia,
 )
-from hispecdrp.primitives.utils import gaia_query
-from hispecdrp import datamodels
+
 
 # HD 189733
 source_params = {
-    "source_id": '1827242816201846144',
+    "source_id": "1827242816201846144",
     "ra": 300.18213726402,  # degrees
     "dec": 22.71085364818,  # degrees
     "pm_ra": -3.208,  # mas/yr
     "pm_dec": -250.323,  # mas/yr
     "epoch": 2000.0,
-    "radial_velocity" : -2.317,  # km/s
-    "px" : 50.5668, # mas
-    "source_id_2mass" : "20004370+2242391",
+    "radial_velocity": -2.317,  # km/s
+    "px": 50.5668,  # mas
+    "source_id_2mass": "20004370+2242391",
 }
+
 
 @pytest.mark.slow
 def test_gaia_query_auto():
     """Live Gaia TAP (VizieR fallback) lookup via RampModel meta population."""
     meta = {
-        'target_gaia_id': source_params["source_id"]
+        "target_gaia_id": source_params["source_id"],
     }
     model = datamodels.RampModel(meta=meta)
 
@@ -47,6 +49,7 @@ def test_gaia_query_auto():
     # Check 2mass cross match
     assert model.meta.target_2mass_id == source_params["source_id_2mass"]
 
+
 @pytest.mark.slow
 def test_gaia_query_by_coordinates():
     """Live coordinate cone search (TAP default, VizieR fallback)."""
@@ -54,12 +57,13 @@ def test_gaia_query_by_coordinates():
     epoch = source_params["epoch"]
     radial_velocity = source_params["radial_velocity"]
     result = get_stellar_data_gaia_by_coordinates(
-        ra, dec,
+        ra,
+        dec,
         pmra=source_params["pm_ra"],
         pmdec=source_params["pm_dec"],
         epoch=epoch,
         radius_arcsec=1.0,
-        rvsys=radial_velocity
+        rvsys=radial_velocity,
     )
 
     assert result is not None
@@ -77,7 +81,7 @@ def test_gaia_query_by_coordinates():
 @pytest.mark.slow
 def test_gaia_query_by_source_id():
     """Live Gaia DR3 source_id query (TAP default, VizieR fallback)."""
-    _id, ra, dec = source_params["source_id"], source_params["ra"], source_params["dec"]
+    _id, _, _ = source_params["source_id"], source_params["ra"], source_params["dec"]
     result = get_stellar_data_gaia_from_source_id(_id)
 
     assert result is not None
@@ -123,6 +127,7 @@ def test_gaia_to_2mass_fallback_path():
 
 # --- Gaia backend selection + TAP→VizieR fallback (offline; no network) -----------
 
+
 def test_gaia_backend_env_override(monkeypatch):
     monkeypatch.delenv("HISPECDRP_GAIA_BACKEND", raising=False)
     assert gaia_query.gaia_backend() == "auto"
@@ -150,7 +155,7 @@ def test_query_gaia_dr3_falls_back_to_vizier_when_tap_fails(monkeypatch):
             "RA_ICRS": [300.182],
             "DE_ICRS": [22.711],
             "Plx": [50.57],
-        }
+        },
     )
 
     def fake_vizier(**kwargs):
@@ -173,12 +178,14 @@ def test_query_gaia_dr3_uses_tap_when_available(monkeypatch):
             "dec": [22.711],
             "parallax": [50.57],
             "ref_epoch": [2016.0],
-        }
+        },
     )
     called = {"vizier": False}
 
     monkeypatch.setattr(
-        gaia_query, "_query_gaia_dr3_tap", lambda **kwargs: tap_row
+        gaia_query,
+        "_query_gaia_dr3_tap",
+        lambda **kwargs: tap_row,
     )
 
     def boom(**kwargs):
@@ -203,7 +210,7 @@ def test_query_gaia_dr3_vizier_only_skips_tap(monkeypatch):
             "RA_ICRS": [10.0],
             "DE_ICRS": [20.0],
             "Plx": [1.0],
-        }
+        },
     )
 
     def boom_tap(**kwargs):
@@ -212,7 +219,9 @@ def test_query_gaia_dr3_vizier_only_skips_tap(monkeypatch):
 
     monkeypatch.setattr(gaia_query, "_query_gaia_dr3_tap", boom_tap)
     monkeypatch.setattr(
-        gaia_query, "_query_gaia_dr3_vizier", lambda **kwargs: vizier_row
+        gaia_query,
+        "_query_gaia_dr3_vizier",
+        lambda **kwargs: vizier_row,
     )
 
     result = gaia_query._query_gaia_dr3(source_id=1, row_limit=1)
@@ -223,6 +232,7 @@ def test_query_gaia_dr3_vizier_only_skips_tap(monkeypatch):
 
 # --- VizieR mirror-fallback layer (offline; no network) ----------------------------
 
+
 def _fake_vizier_class(attempts, ok_servers, table=None):
     """Build a stand-in ``Vizier`` class recording each server it is constructed for.
 
@@ -232,20 +242,31 @@ def _fake_vizier_class(attempts, ok_servers, table=None):
     result_table = Table({"Source": [1]}) if table is None else table
 
     class FakeVizier:
-        def __init__(self, columns=None, column_filters=None, vizier_server=None,
-                     timeout=None):
+        def __init__(self, columns=None, column_filters=None, vizier_server=None, timeout=None):
             self.server = vizier_server
             self.columns = columns
             self.column_filters = column_filters
             self.timeout = timeout
             self.ROW_LIMIT = None
-            attempts.append({"server": vizier_server, "timeout": timeout,
-                             "columns": columns, "column_filters": column_filters})
+            attempts.append(
+                {
+                    "server": vizier_server,
+                    "timeout": timeout,
+                    "columns": columns,
+                    "column_filters": column_filters,
+                },
+            )
 
         @staticmethod
         def clear_cache():
-            attempts.append({"server": "<clear_cache>", "timeout": None,
-                             "columns": None, "column_filters": None})
+            attempts.append(
+                {
+                    "server": "<clear_cache>",
+                    "timeout": None,
+                    "columns": None,
+                    "column_filters": None,
+                },
+            )
 
         def _respond(self):
             if self.server not in ok_servers:
@@ -271,12 +292,14 @@ def test_query_vizier_falls_through_failing_mirrors(monkeypatch):
     monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
     attempts = []
     monkeypatch.setattr(
-        gaia_query, "_vizier_class",
+        gaia_query,
+        "_vizier_class",
         lambda: _fake_vizier_class(attempts, {"good.example"}),
     )
 
     table = gaia_query.query_vizier(
-        catalog="I/355/gaiadr3", constraints={"Source": "==1"}
+        catalog="I/355/gaiadr3",
+        constraints={"Source": "==1"},
     )
 
     assert table is not None
@@ -289,11 +312,15 @@ def test_query_vizier_retries_full_mirror_list(monkeypatch):
     monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
     attempts = []
     monkeypatch.setattr(
-        gaia_query, "_vizier_class", lambda: _fake_vizier_class(attempts, set())
+        gaia_query,
+        "_vizier_class",
+        lambda: _fake_vizier_class(attempts, set()),
     )
 
     table = gaia_query.query_vizier(
-        catalog="II/246", constraints={"2MASS": "==x"}, max_rounds=3
+        catalog="II/246",
+        constraints={"2MASS": "==x"},
+        max_rounds=3,
     )
 
     assert table is None
@@ -305,7 +332,8 @@ def test_query_vizier_clears_cache_before_querying(monkeypatch):
     monkeypatch.delenv("HISPECDRP_VIZIER_MIRRORS", raising=False)
     attempts = []
     monkeypatch.setattr(
-        gaia_query, "_vizier_class",
+        gaia_query,
+        "_vizier_class",
         lambda: _fake_vizier_class(attempts, {"a.example"}),
     )
 
@@ -320,7 +348,8 @@ def test_query_vizier_applies_timeout(monkeypatch):
     monkeypatch.setenv("HISPECDRP_VIZIER_TIMEOUT", "7.5")
     attempts = []
     monkeypatch.setattr(
-        gaia_query, "_vizier_class",
+        gaia_query,
+        "_vizier_class",
         lambda: _fake_vizier_class(attempts, {"a.example"}),
     )
 
@@ -355,7 +384,9 @@ def test_query_vizier_rejects_ambiguous_arguments():
         gaia_query.query_vizier(catalog="II/246")
     with pytest.raises(ValueError):
         gaia_query.query_vizier(
-            catalog="II/246", center=object(), radius_deg=1.0,
+            catalog="II/246",
+            center=object(),
+            radius_deg=1.0,
             constraints={"2MASS": "==x"},
         )
     with pytest.raises(ValueError):
@@ -372,9 +403,13 @@ def test_importing_hispecdrp_does_not_import_astroquery_catalogs():
         ")"
     )
     out = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert out.stdout.strip().endswith("False False")
+
 
 def test_linear_pm_epoch_shift_offline():
     """First-order PM shift is pure arithmetic (no network / ERFA)."""

@@ -1,9 +1,8 @@
-"""Tests for ``DarkSubtractionPrimitive``.
-"""
+"""Tests for ``DarkSubtractionPrimitive``."""
+
 import numpy as np
 
-from hispecdrp import DarkSubtractionPrimitive
-from hispecdrp import datamodels
+from hispecdrp import DarkSubtractionPrimitive, datamodels
 
 
 def test_dark_subtraction_primitive():

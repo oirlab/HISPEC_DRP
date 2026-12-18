@@ -1,15 +1,13 @@
-"""Tests for primitive config loading and ``Primitive.call``.
-"""
-from hispecdrp.primitives import FitRampPrimitive
-from hispecdrp.primitives import BasePrimitive
-from hispecdrp import datamodels
+"""Tests for primitive config loading and ``Primitive.call``."""
 
-from hispecdrp.driver import ConfigFile
-
-from tests.test_utils import save_config_yaml, make_ramp_model
+import os
 
 import numpy as np
-import os
+
+from hispecdrp import datamodels
+from hispecdrp.driver import ConfigFile
+from hispecdrp.primitives import BasePrimitive, FitRampPrimitive
+from tests.test_utils import make_ramp_model, save_config_yaml
 
 
 def test_primitive_auto_config(tmp_path):
@@ -17,33 +15,33 @@ def test_primitive_auto_config(tmp_path):
 
     # Auto select config file based on dataset and context
     prim = FitRampPrimitive(dataset=input_model)
-    assert prim.method =='cython_likely'
+    assert prim.method == "cython_likely"
     assert isinstance(prim.config, ConfigFile)
-    assert prim.config.context.get('quicklook') in (None, False)
+    assert prim.config.context.get("quicklook") in (None, False)
 
     # Change quicklook context to True
     prim = FitRampPrimitive(dataset=input_model, context=dict(quicklook=True))
-    assert prim.method =='ols'
+    assert prim.method == "ols"
     assert isinstance(prim.config, ConfigFile)
-    assert prim.config.context['quicklook'] is True
+    assert prim.config.context["quicklook"] is True
 
 
 def test_primitive_custom_config_file(tmp_path):
 
     # Override these params
-    method = 'mcds'
+    method = "mcds"
     mcds_num_coadd = 5
 
     # Make config file
     config = {
-        'class' : 'FitRampPrimitive',
-        'context' : {},
-        'parameters' : {
-            'method': method,
-            'mcds_num_coadd': mcds_num_coadd,
-        }
+        "class": "FitRampPrimitive",
+        "context": {},
+        "parameters": {
+            "method": method,
+            "mcds_num_coadd": mcds_num_coadd,
+        },
     }
-    config_path = os.path.join(tmp_path, 'RampFitConfig-Custom.yaml')
+    config_path = os.path.join(tmp_path, "RampFitConfig-Custom.yaml")
     save_config_yaml(config, config_path)
 
     # Test passing directly to constructor
@@ -69,7 +67,7 @@ def test_primitive_custom_config_file(tmp_path):
 def test_primitive_kwargs(tmp_path):
 
     # Override these params
-    method = 'mcds'
+    method = "mcds"
     mcds_num_coadd = 5
 
     input_model = make_ramp_model(source=np.ones((10, 10)))
@@ -102,7 +100,7 @@ def test_primitive_cals(tmp_path):
 
 def test_primitive_call_interface(tmp_path):
     input_model = make_ramp_model(source=np.ones((10, 10)))
-    method = 'mcds'
+    method = "mcds"
     mcds_num_coadd = 5
 
     model_L0, prim = FitRampPrimitive.call(
@@ -112,7 +110,7 @@ def test_primitive_call_interface(tmp_path):
         method=method,
         mcds_num_coadd=mcds_num_coadd,
         save_result=False,
-        return_instance=True
+        return_instance=True,
     )
     assert isinstance(model_L0, datamodels.L0Model)
     assert isinstance(prim, FitRampPrimitive)
@@ -126,5 +124,5 @@ def test_effective_primitive_config(tmp_path):
     # Auto select config file based on dataset and context
     prim = FitRampPrimitive(dataset=input_model)
     effective_config = prim.get_effective_config()
-    assert effective_config.parameters['method'] == prim.method
-    assert effective_config.parameters['mcds_num_coadd'] == prim.mcds_num_coadd
+    assert effective_config.parameters["method"] == prim.method
+    assert effective_config.parameters["mcds_num_coadd"] == prim.mcds_num_coadd

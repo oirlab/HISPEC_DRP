@@ -1,12 +1,13 @@
 """Generic utilities for the HISPEC simulations."""
 
 import astropy.units as u
+from astropy.units import Quantity
 import numpy as np
 import scipy.constants
-from astropy.units import Quantity
 
 from ..datamodels import hispec_config
 from ..primitives.utils.phoenix import get_phoenix_spectrum
+
 
 # Template flux density unit.
 _FLUX_UNIT = u.erg / u.s / u.cm**2 / u.AA
@@ -24,7 +25,9 @@ def _get_telescope_primary_diameter() -> Quantity:
     """Returns the telescope primary diameter from the HISPEC config."""
     return hispec_config.HISPECConfig.telescope_primary_diameter
 
+
 DEFAULT_MJD_START = 60577.0
+
 
 def _resolve_simulation_mjd_start(mjd_start: float | None) -> float:
     """Return the MJD of the first ramp read (fixed default when ``mjd_start`` is unset)."""
@@ -73,7 +76,10 @@ def _get_sim_berv(meta: dict, mjd_mid: float) -> float:
     ``mjd_mid`` from the telescope in ``meta['telescope']`` (Keck-II by default), computed the same
     way as the barycenter correction primitive does. Otherwise it is 0.
     """
-    from ..primitives.barycenter_correction.barycenter_corr import BarycorrpyStarData, calc_barycenter_corrections
+    from ..primitives.barycenter_correction.barycenter_corr import (
+        BarycorrpyStarData,
+        calc_barycenter_corrections,
+    )
 
     if meta.get("target_barycentric_velocity") is not None:
         return float(meta["target_barycentric_velocity"])
@@ -89,7 +95,11 @@ def _get_sim_berv(meta: dict, mjd_mid: float) -> float:
         px=meta.get("target_gaia_px") or 0.0,
         rvsys=(meta.get("target_gaia_rvsys") or 0.0) * 1000,
     )
-    _, berv = calc_barycenter_corrections(mjd_mid, star, observatory=meta.get("telescope", "Keck-II"))
+    _, berv = calc_barycenter_corrections(
+        mjd_mid,
+        star,
+        observatory=meta.get("telescope", "Keck-II"),
+    )
     return float(np.ravel(berv)[0])
 
 
@@ -108,7 +118,7 @@ def _load_template(template) -> tuple[Quantity, Quantity]:
             raise TypeError("A (wave, flux) template must be two astropy Quantities.")
     else:
         raise TypeError(
-            f"Unsupported template {type(template).__name__}; expected a PHOENIX dict or (wave, flux)."
+            f"Unsupported template {type(template).__name__}; expected a PHOENIX dict or (wave, flux).",
         )
     wave = wave.to(u.micron)
     flux = flux.to(_FLUX_UNIT, equivalencies=u.spectral_density(wave))
@@ -132,17 +142,24 @@ def _get_fiber_sources(fibers: dict | None) -> dict[int, list[str]]:
     fiber_sources = {}
     for fiber, sources in fibers.items():
         if fiber not in range(1, hispec_config.HISPECConfig.num_fibers + 1):
-            raise ValueError(f"Fiber {fiber} is not a HISPEC fiber (1 to {hispec_config.HISPECConfig.num_fibers}).")
+            raise ValueError(
+                f"Fiber {fiber} is not a HISPEC fiber (1 to {hispec_config.HISPECConfig.num_fibers}).",
+            )
         if isinstance(sources, str):
             sources = [sources]
         unknown = sorted(set(sources) - set(FIBER_SOURCES))
         if unknown:
-            raise ValueError(f"Unknown sources {unknown} for fiber {fiber}; the sources are {list(FIBER_SOURCES)}.")
+            raise ValueError(
+                f"Unknown sources {unknown} for fiber {fiber}; the sources are {list(FIBER_SOURCES)}.",
+            )
         fiber_sources[fiber] = list(sources)
     return fiber_sources
 
 
-def _get_object_fiber_labels(fiber_sources: dict[int, list[str]], spectrograph: str) -> dict[int, str]:
+def _get_object_fiber_labels(
+    fiber_sources: dict[int, list[str]],
+    spectrograph: str,
+) -> dict[int, str]:
     """
     Returns the ``object_fiber`` label of every HISPEC fiber, keyed by fiber number.
 
@@ -168,7 +185,12 @@ def _get_object_fiber_labels(fiber_sources: dict[int, list[str]], spectrograph: 
     return object_fibers
 
 
-def _get_line_list(source: str, spectrograph: str, wave_min: float, wave_max: float) -> tuple[Quantity, Quantity]:
+def _get_line_list(
+    source: str,
+    spectrograph: str,
+    wave_min: float,
+    wave_max: float,
+) -> tuple[Quantity, Quantity]:
     """
     Returns the line wavelengths in microns and the rate of each line of the LFC or the HCL,
     from ``wave_min`` to ``wave_max`` in microns.
@@ -179,7 +201,10 @@ def _get_line_list(source: str, spectrograph: str, wave_min: float, wave_max: fl
     are the lines and rates of :func:`~hispecdrp.simulations.simulate_cals.make_lfc_L0` and
     :func:`~hispecdrp.simulations.simulate_cals.make_hcl_L0`.
     """
-    from ..primitives.line_fitting.fit_hcl_lines_primitive import HCL_LINELIST_FILENAME, _read_linelist
+    from ..primitives.line_fitting.fit_hcl_lines_primitive import (
+        HCL_LINELIST_FILENAME,
+        _read_linelist,
+    )
     from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
     from ..utils.resources import get_resource_path
 

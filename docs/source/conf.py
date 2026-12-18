@@ -5,15 +5,21 @@
 
 import hashlib
 import json
-import re
-import sys, os
+import os
 from pathlib import Path
+import re
+import sys
+
+
 sys.path.insert(0, os.path.abspath("../.."))
 
 import runpy
 
+from sphinxawesome_theme.postprocess import Icons
+
 import hispecdrp
 from hispecdrp import datamodels
+
 
 # Make the schematic figures of the stellar line mask and stellar RV CCF pages on every build
 runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "make_stellar_rv_figures.py"))
@@ -22,79 +28,79 @@ runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "make_stell
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
-project = 'HISPEC DRP'
-copyright = '2025, HISPEC DRP Team'
-author = 'HISPEC DRP Team'
+project = "HISPEC DRP"
+copyright = "2025, HISPEC DRP Team"
+author = "HISPEC DRP Team"
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
 
 extensions = [
-    'sphinx.ext.doctest',
-    'sphinx.ext.autodoc',
-    'sphinx.ext.intersphinx',
-    'sphinx.ext.todo',
-    'sphinx.ext.coverage',
-    'sphinx.ext.mathjax',
-    'sphinx.ext.viewcode',
-    'sphinx.ext.githubpages',
-    'sphinx.ext.autosummary',
-    'sphinx.ext.napoleon',
-    'nbsphinx',
+    "sphinx.ext.doctest",
+    "sphinx.ext.autodoc",
+    "sphinx.ext.intersphinx",
+    "sphinx.ext.todo",
+    "sphinx.ext.coverage",
+    "sphinx.ext.mathjax",
+    "sphinx.ext.viewcode",
+    "sphinx.ext.githubpages",
+    "sphinx.ext.autosummary",
+    "sphinx.ext.napoleon",
+    "nbsphinx",
 ]
 
 # Render example notebooks as static docs (do not execute during the build).
-nbsphinx_execute = 'never'
+nbsphinx_execute = "never"
 nbsphinx_allow_errors = True
 
 napoleon_custom_sections = [
-    ('Calibrations', 'params_style'),
-    ('Returns', 'params_style')
+    ("Calibrations", "params_style"),
+    ("Returns", "params_style"),
 ]
 
 # Resolves :ref:/:doc: targets embedded in third-party (astropy/scipy/numpy)
 # docstrings pulled in via autodoc -- without these, those refs have no
 # inventory to resolve against and Sphinx reports them as undefined labels.
 intersphinx_mapping = {
-    'python': ('https://docs.python.org/3', None),
-    'numpy': ('https://numpy.org/doc/stable/', None),
-    'scipy': ('https://docs.scipy.org/doc/scipy/', None),
-    'astropy': ('https://docs.astropy.org/en/stable/', None),
+    "python": ("https://docs.python.org/3", None),
+    "numpy": ("https://numpy.org/doc/stable/", None),
+    "scipy": ("https://docs.scipy.org/doc/scipy/", None),
+    "astropy": ("https://docs.astropy.org/en/stable/", None),
 }
 
 autosummary_generate = True  # Generate autosummary stubs automatically
 autodoc_default_options = {
-    'members': True,          # Include all class members
-    'private-members': True, # Include private members
-    'show-inheritance': True, # Show class inheritance
+    "members": True,  # Include all class members
+    "private-members": True,  # Include private members
+    "show-inheritance": True,  # Show class inheritance
     # 'undoc-members' and 'imported-members' are left out so that undocumented
     # members and ``from x import y`` names are not documented. Autodoc turns a
     # flag option on for any value given here, even False.
 }
 # Avoid pulling third-party / typing objects into the inventory via annotations.
-autodoc_typehints = 'none'
+autodoc_typehints = "none"
 autodoc_inherit_docstrings = False
 
 
-templates_path = ['_templates']
+templates_path = ["_templates"]
 exclude_patterns = []
 
 # Add the custom CSS file
 html_css_files = [
-    'custom.css'
+    "custom.css",
 ]
 
 # -- Options for HTML output -------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 # https://sphinxawesome.xyz/how-to/configure/
-html_theme = 'sphinxawesome_theme'
-#html_theme = 'sphinx_rtd_theme'
-from sphinxawesome_theme.postprocess import Icons
-from pygments.styles import get_all_styles
+html_theme = "sphinxawesome_theme"
+# html_theme = 'sphinx_rtd_theme'
+
+
 pygments_style = "friendly"
 pygments_style_dark = "friendly"
 html_permalinks_icon = Icons.permalinks_icon
-html_static_path = ['_static']
+html_static_path = ["_static"]
 html_css_files = ["custom.css"]
 
 # Embed downloadable notebooks as JS so the download button can force a real
@@ -109,7 +115,7 @@ if _nb_dir.is_dir():
     for _nb_path in sorted(_nb_dir.glob("*.ipynb")):
         _embed_lines.append(
             f"window.HISPEC_DRP_NOTEBOOKS[{json.dumps(_nb_path.name)}] = "
-            f"{json.dumps(_nb_path.read_text(encoding='utf-8'))};\n"
+            f"{json.dumps(_nb_path.read_text(encoding='utf-8'))};\n",
         )
 _embed_body = "".join(_embed_lines)
 _notebook_embeds.write_text(_embed_body, encoding="utf-8")
@@ -131,12 +137,13 @@ add_module_names = False
 # Version
 version = hispecdrp.__version__
 # The full version, including alpha/beta/rc tags.
-#release = hispecdrp.__version__
+# release = hispecdrp.__version__
 
 # URL
-html_baseurl = 'https://oirlab.github.io/HISPEC_DRP/'
+html_baseurl = "https://oirlab.github.io/HISPEC_DRP/"
 
 #### Sphinx custom formatting ####
+
 
 def autodoc_skip_member(app, what, name, obj, skip, options):
     """Skip ARGUMENTS/CALIBRATIONS, class attributes, and cross-module re-exports."""
@@ -173,12 +180,12 @@ def parse_literal_table(lines):
     for line in lines:
         if re.match(r"HDU Name\s+HDU Type\s+Data Type", line):
             table_started = True
-            header = re.split(r'\s{2,}', line.strip())
+            header = re.split(r"\s{2,}", line.strip())
             continue
         if table_started:
             if not line.strip() or re.match(r"-{2,}", line):
                 continue
-            row = re.split(r'\s{2,}', line.strip())
+            row = re.split(r"\s{2,}", line.strip())
             rows.append(row)
     return (header, rows) if header and rows else (None, None)
 
@@ -187,9 +194,7 @@ def convert_table_to_csv_directive(header, rows):
     """
     Build a .. csv-table:: directive from header + rows
     """
-    lines = ['.. csv-table::',
-             '    :header: ' + ', '.join(f'"{h}"' for h in header),
-             '']
+    lines = [".. csv-table::", "    :header: " + ", ".join(f'"{h}"' for h in header), ""]
     for row in rows:
         lines.append("    " + ", ".join(f'"{c}"' for c in row))
     return lines

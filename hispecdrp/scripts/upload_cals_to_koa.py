@@ -20,7 +20,8 @@ import logging
 import os
 
 from hispecdrp.calibrations import HISPECCalibrationStore
-from hispecdrp.driver.logging import LogConfig, ROOT_LOGGER
+from hispecdrp.driver.logging import ROOT_LOGGER, LogConfig
+
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,9 @@ def run(
             except Exception as e:
                 logger.exception("Upload to KOA failed: %s", e)
         elif upload and store.remote_db is None:
-            logger.warning("Remote DB not available; skipping upload. Set connect_remote=True and check auth.")
+            logger.warning(
+                "Remote DB not available; skipping upload. Set connect_remote=True and check auth.",
+            )
 
 
 def main() -> None:

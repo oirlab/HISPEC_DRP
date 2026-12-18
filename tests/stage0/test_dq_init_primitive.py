@@ -1,9 +1,8 @@
-"""Tests for ``DQInitPrimitive``.
-"""
+"""Tests for ``DQInitPrimitive``."""
+
 import numpy as np
 
-from hispecdrp import DQInitPrimitive
-from hispecdrp import datamodels
+from hispecdrp import DQInitPrimitive, datamodels
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
 
 
@@ -43,7 +42,10 @@ def test_dq_init_primitive():
     expected_dq = np.array(
         [
             [DQ_FLAGS["GOOD"], DQ_FLAGS["HOT"]],
-            [DQ_FLAGS["DEAD"] | DQ_FLAGS["DO_NOT_USE"], DQ_FLAGS["TELEGRAPH"] | DQ_FLAGS["NON_SCIENCE"]],
+            [
+                DQ_FLAGS["DEAD"] | DQ_FLAGS["DO_NOT_USE"],
+                DQ_FLAGS["TELEGRAPH"] | DQ_FLAGS["NON_SCIENCE"],
+            ],
         ],
         dtype=np.uint32,
     )

@@ -2,10 +2,14 @@ import numpy as np
 
 from ...utils.resources import get_resource_path
 
-__all__ = ['get_telluric_transmission']
+
+__all__ = ["get_telluric_transmission"]
 
 
-def get_telluric_transmission(airmass: float, filename: str = 'mktrans_zm_10_10.dat') -> tuple[np.ndarray, np.ndarray]:
+def get_telluric_transmission(
+    airmass: float,
+    filename: str = "mktrans_zm_10_10.dat",
+) -> tuple[np.ndarray, np.ndarray]:
     """
     Returns the telluric transmission of Maunakea at the given airmass.
 

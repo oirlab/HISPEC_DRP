@@ -1,9 +1,11 @@
 """Deposit-inverse WAVE geometry validation plots."""
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import matplotlib
+
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -38,13 +40,17 @@ def write_comb_wavesol_order_residual_png(
     ax.plot(pix, vel, ".", ms=2.5, alpha=0.5, color="C0", label="features")
     ax.axhline(0, color="C3", lw=1.5, label="WAVE = deposit inverse")
     ax.axhline(
-        target_cm_s, color="k", ls="--", lw=0.8, label=f"±{target_cm_s:g} cm/s target"
+        target_cm_s,
+        color="k",
+        ls="--",
+        lw=0.8,
+        label=f"±{target_cm_s:g} cm/s target",
     )
     ax.axhline(-target_cm_s, color="k", ls="--", lw=0.8)
     ax.set_ylabel(f"Δv (cm/s) at ⟨λ⟩={lam_mid_um:.4f} µm")
     ax.set_title(
         f"Fiber {fiber} order {order}: geometry inject/recover  |  "
-        f"MAD={mad_cm_s:.3f} cm/s  RMS={rms_cm_s:.3f} cm/s  N={pix.size}"
+        f"MAD={mad_cm_s:.3f} cm/s  RMS={rms_cm_s:.3f} cm/s  N={pix.size}",
     )
     ax.legend(fontsize=8)
     ax.grid(True, alpha=0.3)
@@ -83,8 +89,7 @@ def write_comb_wavesol_per_order_summary_png(
     ax.set_xlabel("echelle order")
     ax.set_ylabel("geometry residual (cm/s)")
     ax.set_title(
-        f"Fiber {fiber} deposit-inverse WAVE  |  "
-        f"median MAD={float(np.median(mads_cm_s)):.3f} cm/s"
+        f"Fiber {fiber} deposit-inverse WAVE  |  median MAD={float(np.median(mads_cm_s)):.3f} cm/s",
     )
     ax.legend()
     ax.grid(True, alpha=0.3)

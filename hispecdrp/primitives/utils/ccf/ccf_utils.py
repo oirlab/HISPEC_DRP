@@ -7,22 +7,22 @@ The canonical overview of the CCF algorithms and conventions lives in the docume
 import logging
 import math
 
+from astropy.table import Table
 import numpy as np
 
-from astropy.table import Table
-
 from hispecdrp.utils.physical_constants import C_M_S
-from ..lanczos import get_lanczos_integral_weights, get_lanczos_weights
-from .line_masks import ORDER_EDGE_PIXELS, LineMask, drop_order_edge_lines
+
 from ....utils.parallelization_utils import (
     njit,
     numba_thread_scope,
     prange,
 )
-from ..spectral_utils import doppler_shift_wave
 from ..cubic_spline import cubic_spline_build
-from .ccf_spline import _interp_var_linear, compute_ccf_spline
+from ..lanczos import get_lanczos_integral_weights, get_lanczos_weights
+from ..spectral_utils import doppler_shift_wave
 from .ccf_fitting import calc_ccf_metrics
+from .ccf_spline import _interp_var_linear, compute_ccf_spline
+from .line_masks import ORDER_EDGE_PIXELS, LineMask, drop_order_edge_lines
 
 
 logger = logging.getLogger(__name__)
@@ -124,7 +124,14 @@ def _calc_mask_ccf_chunks_numba(
                     right = min(right, chunk_hi)
                     if right <= left:
                         continue
-                    s, k = get_lanczos_integral_weights(left, right, wave, n_pix, interp_order, tophat_weights)
+                    s, k = get_lanczos_integral_weights(
+                        left,
+                        right,
+                        wave,
+                        n_pix,
+                        interp_order,
+                        tophat_weights,
+                    )
                     weights = tophat_weights
                 else:
                     # A delta line, read at its shifted center
@@ -247,7 +254,20 @@ def rv_per_chunks_line_mask(
 
     def _empty():
         z = np.array([], dtype=np.float64)
-        return z, z, z, z, np.empty((0, len(vel_grid))), z, z, np.array([], dtype=np.int32), z, z, z, z
+        return (
+            z,
+            z,
+            z,
+            z,
+            np.empty((0, len(vel_grid))),
+            z,
+            z,
+            np.array([], dtype=np.int32),
+            z,
+            z,
+            z,
+            z,
+        )
 
     good_pix = ~dq_bad_mask & np.isfinite(w) & np.isfinite(s) & np.isfinite(e)
 
@@ -262,7 +282,15 @@ def rv_per_chunks_line_mask(
     if not np.any(usable):
         return _empty()
     w_good_min, w_good_max = np.min(w[usable]), np.max(w[usable])
-    mask_lines = drop_order_edge_lines(mask_lines, w_good_min, w_good_max, vel_lo, vel_hi, vel_bc, line_width_m_s)
+    mask_lines = drop_order_edge_lines(
+        mask_lines,
+        w_good_min,
+        w_good_max,
+        vel_lo,
+        vel_hi,
+        vel_bc,
+        line_width_m_s,
+    )
     if len(mask_lines) == 0:
         return _empty()
 
@@ -274,7 +302,10 @@ def rv_per_chunks_line_mask(
     window_lo = doppler_shift_wave(mask_lines.centers * (1.0 - half_width), vel_lo, vel_bc)
     window_hi = doppler_shift_wave(mask_lines.centers * (1.0 + half_width), vel_hi, vel_bc)
     w_bad = w[~good_pix]
-    has_bad = np.array([np.any((w_bad >= lo) & (w_bad <= hi)) for lo, hi in zip(window_lo, window_hi)], dtype=bool)
+    has_bad = np.array(
+        [np.any((w_bad >= lo) & (w_bad <= hi)) for lo, hi in zip(window_lo, window_hi)],
+        dtype=bool,
+    )
     mask_lines = mask_lines[~has_bad]
     window_lo = window_lo[~has_bad]
     window_hi = window_hi[~has_bad]
@@ -299,12 +330,23 @@ def rv_per_chunks_line_mask(
         for k in np.argsort(lam_obs)[::-1]:
             first = np.searchsorted(w_good, window_lo[k], side="left")
             last = np.searchsorted(w_good, window_hi[k], side="right")
-            in_chunk = good_idx[max(first - reach, 0):last + reach]
-            chunks.append((w[in_chunk], s[in_chunk], e[in_chunk], mask_lines[k:k + 1], lam_obs[k], len(in_chunk)))
+            in_chunk = good_idx[max(first - reach, 0) : last + reach]
+            chunks.append(
+                (
+                    w[in_chunk],
+                    s[in_chunk],
+                    e[in_chunk],
+                    mask_lines[k : k + 1],
+                    lam_obs[k],
+                    len(in_chunk),
+                ),
+            )
     else:
         # The whole order is one chunk with all of its kept lines
         wl_center = 0.5 * (np.nanmin(w) + np.nanmax(w))
-        chunks.append((w[good_pix], s[good_pix], e[good_pix], mask_lines, wl_center, np.sum(good_pix)))
+        chunks.append(
+            (w[good_pix], s[good_pix], e[good_pix], mask_lines, wl_center, np.sum(good_pix)),
+        )
 
     n_chunk_valid = len(chunks)
     if interp == "spline":
@@ -348,14 +390,14 @@ def rv_per_chunks_line_mask(
         n_line_arr = np.zeros(n_chunk_valid, dtype=np.int64)
         for i, (w_c, s_c, e_c, mask_c, _, _) in enumerate(chunks):
             n_pix_arr[i] = len(w_c)
-            wave_2d[i, :len(w_c)] = w_c
-            spec_2d[i, :len(w_c)] = s_c
-            err_2d[i, :len(w_c)] = e_c
+            wave_2d[i, : len(w_c)] = w_c
+            spec_2d[i, : len(w_c)] = s_c
+            err_2d[i, : len(w_c)] = e_c
             n_line_arr[i] = len(mask_c)
-            line_center_2d[i, :len(mask_c)] = mask_c.centers
-            line_left_2d[i, :len(mask_c)] = mask_c.centers * (1.0 - half_width)
-            line_right_2d[i, :len(mask_c)] = mask_c.centers * (1.0 + half_width)
-            line_weight_2d[i, :len(mask_c)] = mask_c.weights
+            line_center_2d[i, : len(mask_c)] = mask_c.centers
+            line_left_2d[i, : len(mask_c)] = mask_c.centers * (1.0 - half_width)
+            line_right_2d[i, : len(mask_c)] = mask_c.centers * (1.0 + half_width)
+            line_weight_2d[i, : len(mask_c)] = mask_c.weights
 
         with numba_thread_scope(max_cores):
             ccf_rows, ccf_err_rows = _calc_mask_ccf_chunks_numba(
@@ -387,7 +429,13 @@ def rv_per_chunks_line_mask(
     for i in range(n_chunk_valid):
         pix_size = median_pixel_dv_m_s(chunks[i][0])
         metrics = calc_ccf_metrics(
-            vel_grid, y_fit[i], vel_center, ccf_err_rows[i], pix_size=pix_size, absorption=False, calc_bis=True,
+            vel_grid,
+            y_fit[i],
+            vel_center,
+            ccf_err_rows[i],
+            pix_size=pix_size,
+            absorption=False,
+            calc_bis=True,
         )
         rvs[i] = metrics.rv
         rv_errs[i] = metrics.rv_err
@@ -502,7 +550,6 @@ def run_ccf_line_mask_for_fiber(
     n_good = []
     ccfs = []
     for order, s in spectrum.items():
-
         # The lines and good pixels of this order
         lines = lines_by_order[order]
         bad = s["dq"] != 0
@@ -522,8 +569,18 @@ def run_ccf_line_mask_for_fiber(
             max_cores=max_cores,
         )
         (
-            order_rvs, order_errs, order_weights, centers, ccf_2d, wl_lo, wl_hi, order_n_good,
-            order_fwhms, order_fwhm_errs, order_bis, order_bis_err,
+            order_rvs,
+            order_errs,
+            order_weights,
+            centers,
+            ccf_2d,
+            wl_lo,
+            wl_hi,
+            order_n_good,
+            order_fwhms,
+            order_fwhm_errs,
+            order_bis,
+            order_bis_err,
         ) = out
 
         rvs.extend(order_rvs)
@@ -567,23 +624,25 @@ def run_ccf_line_mask_for_fiber(
 
     logger.info("CCF line_mask: %d chunks in %d orders", Nchunks, len(spectrum))
 
-    return Table({
-        "RV": rvs,
-        "RV_ERR": rv_errs,
-        "WEIGHT": weights,
-        "ORDER": orders,
-        "WAVEMIN": wavelengths_lo,
-        "WAVECENTER": wavelengths,
-        "WAVEMAX": wavelengths_hi,
-        "FWHM": fwhms,
-        "FWHM_ERR": fwhm_errs,
-        "BIS": bis,
-        "BIS_ERR": bis_errs,
-        "INLIER": inlier,
-        "CHUNK_ID": chunk_id,
-        "N_GOOD": n_good,
-        "VEL_MIN": vel_min,
-        "VEL_MAX": vel_max,
-        "VEL_STEP": vel_steps,
-        "CCF": ccf_col,
-    })
+    return Table(
+        {
+            "RV": rvs,
+            "RV_ERR": rv_errs,
+            "WEIGHT": weights,
+            "ORDER": orders,
+            "WAVEMIN": wavelengths_lo,
+            "WAVECENTER": wavelengths,
+            "WAVEMAX": wavelengths_hi,
+            "FWHM": fwhms,
+            "FWHM_ERR": fwhm_errs,
+            "BIS": bis,
+            "BIS_ERR": bis_errs,
+            "INLIER": inlier,
+            "CHUNK_ID": chunk_id,
+            "N_GOOD": n_good,
+            "VEL_MIN": vel_min,
+            "VEL_MAX": vel_max,
+            "VEL_STEP": vel_steps,
+            "CCF": ccf_col,
+        },
+    )

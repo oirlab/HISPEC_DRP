@@ -1,10 +1,11 @@
-from .base_model import CalibrationModel
-from .mixins import FiberAttributeProxyMixin
-from .extensions import IMAGE_HDU
-
 import numpy as np
 
-__all__ = ['TracePosModel']
+from .base_model import CalibrationModel
+from .extensions import IMAGE_HDU
+from .mixins import FiberAttributeProxyMixin
+
+
+__all__ = ["TracePosModel"]
 
 
 class TracePosModel(FiberAttributeProxyMixin, CalibrationModel):
@@ -18,15 +19,38 @@ class TracePosModel(FiberAttributeProxyMixin, CalibrationModel):
     """
 
     EXTENSIONS = {
-        'COEFF_POS': IMAGE_HDU(np.float64, shape=('N_ORDERS', 'ANY'), enumerate='FIB', title='Polynomial coefficients for the trace positions of fiber #.'),
-        'POS': IMAGE_HDU(np.float32, shape=('N_ORDERS', 'ANY'), enumerate='FIB', title='Trace positions of fiber # from the polynomial.', units='Pixels'),
-        'POS_MEAS': IMAGE_HDU(np.float32, shape=('N_ORDERS', 'ANY'), enumerate='FIB', title='Measured trace positions of fiber # (Gaussian centers, NaN where not measured).', units='Pixels'),
-        'FWHM': IMAGE_HDU(np.float32, shape=('N_ORDERS', 'ANY'), enumerate='FIB', title='Measured trace FWHM of fiber # (Gaussian FWHM, NaN where not measured).', units='Pixels'),
+        "COEFF_POS": IMAGE_HDU(
+            np.float64,
+            shape=("N_ORDERS", "ANY"),
+            enumerate="FIB",
+            title="Polynomial coefficients for the trace positions of fiber #.",
+        ),
+        "POS": IMAGE_HDU(
+            np.float32,
+            shape=("N_ORDERS", "ANY"),
+            enumerate="FIB",
+            title="Trace positions of fiber # from the polynomial.",
+            units="Pixels",
+        ),
+        "POS_MEAS": IMAGE_HDU(
+            np.float32,
+            shape=("N_ORDERS", "ANY"),
+            enumerate="FIB",
+            title="Measured trace positions of fiber # (Gaussian centers, NaN where not measured).",
+            units="Pixels",
+        ),
+        "FWHM": IMAGE_HDU(
+            np.float32,
+            shape=("N_ORDERS", "ANY"),
+            enumerate="FIB",
+            title="Measured trace FWHM of fiber # (Gaussian FWHM, NaN where not measured).",
+            units="Pixels",
+        ),
     }
 
-    CAL_TYPE = 'tracepos'
+    CAL_TYPE = "tracepos"
 
     def on_init(self):
         super().on_init()
-        self.meta.set_default('exposure_type', 'SPEC')
-        self.meta.set_default('target_name', 'WHITELIGHT')
+        self.meta.set_default("exposure_type", "SPEC")
+        self.meta.set_default("target_name", "WHITELIGHT")

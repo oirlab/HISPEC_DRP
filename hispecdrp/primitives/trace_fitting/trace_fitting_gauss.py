@@ -4,6 +4,7 @@ import numpy as np
 
 from ..line_fitting.fit_lines import fit_line_gauss
 
+
 __all__ = ["fit_trace_profile_gauss", "walk_trace_gauss"]
 
 
@@ -119,14 +120,26 @@ def walk_trace_gauss(
     fwhms = np.full(Nrows, np.nan)
     fluxes = np.full(Nrows, np.nan)
 
-    mu, fwhm, flux = fit_trace_profile_gauss(pixels, data[row0], dq[row0], center0, window_size_half)
+    mu, fwhm, flux = fit_trace_profile_gauss(
+        pixels,
+        data[row0],
+        dq[row0],
+        center0,
+        window_size_half,
+    )
     centers[row0], fwhms[row0], fluxes[row0] = mu, fwhm, flux
     start = mu if np.isfinite(mu) else center0
 
     for rows in (range(row0 - 1, disp_range[0] - 1, -1), range(row0 + 1, disp_range[1] + 1)):
         seed = start
         for row in rows:
-            mu, fwhm, flux = fit_trace_profile_gauss(pixels, data[row], dq[row], seed, window_size_half)
+            mu, fwhm, flux = fit_trace_profile_gauss(
+                pixels,
+                data[row],
+                dq[row],
+                seed,
+                window_size_half,
+            )
             fluxes[row] = flux
             if np.isfinite(mu) and abs(mu - seed) <= max_step:
                 centers[row], fwhms[row] = mu, fwhm

@@ -1,23 +1,28 @@
+from collections.abc import Sequence
 import glob
-from koa_middleware import CalibrationStore, CalibrationSelector
+import logging
 import os
+from typing import TYPE_CHECKING
+
+from koa_middleware import CalibrationSelector, CalibrationStore
+from koa_middleware.utils import generate_koa_filehandle, get_env_var_bool, is_valid_uuid
+
 from .. import datamodels
 from ..utils.cache import get_calibration_cache_dir
-from koa_middleware.utils import generate_koa_filehandle, is_valid_uuid, get_env_var_bool
-
-from typing import TYPE_CHECKING, Sequence
-if TYPE_CHECKING:
-    from datamodels.base_model import CalibrationModel
-
-import logging
-logger = logging.getLogger(__name__)
-
 from .download_verify import (
     ensure_calibration_on_disk,
     normalize_downloaded_calibration_path,
 )
 
-__all__ = ['HISPECCalibrationStore']
+
+if TYPE_CHECKING:
+    from datamodels.base_model import CalibrationModel
+
+
+logger = logging.getLogger(__name__)
+
+
+__all__ = ["HISPECCalibrationStore"]
 
 
 def _default_connect_remote() -> bool:
@@ -46,12 +51,12 @@ def _is_recoverable_remote_init_error(exc: BaseException) -> bool:
 
 
 class HISPECCalibrationStore(CalibrationStore):
-
     def __init__(
-        self, *args,
-        connect_remote : bool | None = None,
-        cache_dir : str | None = None,
-        **kwargs
+        self,
+        *args,
+        connect_remote: bool | None = None,
+        cache_dir: str | None = None,
+        **kwargs,
     ):
         if connect_remote is None:
             connect_remote = _default_connect_remote()
@@ -62,10 +67,10 @@ class HISPECCalibrationStore(CalibrationStore):
             try:
                 super().__init__(
                     *args,
-                    instrument_name='HISPEC',
+                    instrument_name="HISPEC",
                     connect_remote=True,
                     cache_dir=cache_dir,
-                    **kwargs
+                    **kwargs,
                 )
                 return
             except (ValueError, RuntimeError, OSError) as exc:
@@ -79,17 +84,17 @@ class HISPECCalibrationStore(CalibrationStore):
 
         super().__init__(
             *args,
-            instrument_name='HISPEC',
+            instrument_name="HISPEC",
             connect_remote=False,
             cache_dir=cache_dir,
-            **kwargs
+            **kwargs,
         )
 
     def register_calibration(
         self,
-        cal : CalibrationModel,
-        origin : str | None = None,
-        new_version : bool = False,
+        cal: CalibrationModel,
+        origin: str | None = None,
+        new_version: bool = False,
     ) -> tuple[str, dict]:
         """
         Registers a calibration to the local cache and metadata database.
@@ -119,12 +124,13 @@ class HISPECCalibrationStore(CalibrationStore):
         assigns those fields on the model and record before insert, and returns any
         existing version-family match instead of ``(None, None)``.
         """
-        #from koa_middleware.utils import generate_md5_file
+        # from koa_middleware.utils import generate_md5_file
         cal = datamodels.open(cal)
         return super().register_calibration(cal, origin=origin, new_version=new_version)
 
     def _existing_calibration_path_and_record(
-        self, existing: dict | list | None
+        self,
+        existing: dict | list | None,
     ) -> tuple[str | None, dict | None]:
         """Return ``(path, record)`` for a pre-existing cache row, or ``(None, None)``.
 
@@ -167,7 +173,7 @@ class HISPECCalibrationStore(CalibrationStore):
     def select_and_get_calibration(
         self,
         input,
-        selector : CalibrationSelector,
+        selector: CalibrationSelector,
     ) -> tuple[str, dict]:
         """
         Selects the best calibration based on input data and a selection rule, then retrieves it.
@@ -217,7 +223,7 @@ class HISPECCalibrationStore(CalibrationStore):
                 f"No matching calibration found for selector {type(selector).__name__} "
                 f"(instrument_era={input.get('instrument_era')!r}, "
                 f"spectrograph={input.get('spectrograph')!r}, "
-                f"mjd_start={input.get('mjd_start')!r})."
+                f"mjd_start={input.get('mjd_start')!r}).",
             )
         logger.info(
             "Selected calibration filename=%s ID=%s",
@@ -238,7 +244,7 @@ class HISPECCalibrationStore(CalibrationStore):
         non-trivial before returning.
         """
 
-        # Initialize the remote DB if file is 
+        # Initialize the remote DB if file is
         if self.remote_db is None:
             self._init_remote_db()
 
@@ -246,7 +252,7 @@ class HISPECCalibrationStore(CalibrationStore):
             cal_record = calibration
         elif isinstance(calibration, str):
             cal_record = self.calibration_record_in_cache(calibration, mode="id") or {
-                "id": calibration
+                "id": calibration,
             }
         else:
             raise TypeError("Calibration must be a dict or str.")
@@ -300,7 +306,7 @@ class HISPECCalibrationStore(CalibrationStore):
             )
             return path, record
 
-    def save_calibration_file(self, cal: CalibrationModel, cal_record : dict | None = None) -> str:
+    def save_calibration_file(self, cal: CalibrationModel, cal_record: dict | None = None) -> str:
         """
         Saves a calibration file to the local cache directory.
 
@@ -319,14 +325,14 @@ class HISPECCalibrationStore(CalibrationStore):
 
         # Add cal_version and origin to cal file
         if cal_record is not None:
-            cal.meta.cal_version = cal_record.get('cal_version')
-            cal.meta.origin = cal_record.get('origin')
-        
+            cal.meta.cal_version = cal_record.get("cal_version")
+            cal.meta.origin = cal_record.get("origin")
+
         # Generate filename
         cal.generate_filename()
 
         # Set the KOA metadtata fields in the model
-        cal.meta.koa_id = cal_record.get('koa_id', None)
+        cal.meta.koa_id = cal_record.get("koa_id", None)
         cal.meta.koa_filepath = generate_koa_filehandle(
             cal.meta.instrument_name,
             cal.meta.datetime_obs,
@@ -338,7 +344,7 @@ class HISPECCalibrationStore(CalibrationStore):
 
     def sync_records_from_cached_files(
         self,
-        cals : str | CalibrationModel | Sequence[str | CalibrationModel] | None = None,
+        cals: str | CalibrationModel | Sequence[str | CalibrationModel] | None = None,
     ) -> None:
         """
         Populates the local database from existing cached calibration files.
@@ -355,7 +361,8 @@ class HISPECCalibrationStore(CalibrationStore):
         """
         if cals is None:
             cals = [
-                f for f in glob.glob(os.path.join(self.data_dir, "*"))
+                f
+                for f in glob.glob(os.path.join(self.data_dir, "*"))
                 if os.path.isfile(f) and not os.path.basename(f).startswith(".")
             ]
         if isinstance(cals, (str, datamodels.CalibrationModel)):
@@ -368,7 +375,7 @@ class HISPECCalibrationStore(CalibrationStore):
             else:
                 cal_model = cal
 
-            cal_record = self._prepare_cal_record(cal_model, origin='LOCAL')
+            cal_record = self._prepare_cal_record(cal_model, origin="LOCAL")
             cal_record_added = self.local_db.add(cal_record)
             cal_records_added.append(cal_record_added)
 
@@ -407,7 +414,7 @@ class HISPECCalibrationStore(CalibrationStore):
                 ]
             else:
                 raise ValueError(
-                    f"Invalid mode {mode!r} for sync_records_from_remote()."
+                    f"Invalid mode {mode!r} for sync_records_from_remote().",
                 )
             if missing:
                 logger.info(
@@ -438,8 +445,8 @@ class HISPECCalibrationStore(CalibrationStore):
 
     def calibration_record_in_cache(
         self,
-        cal: dict | str | 'CalibrationModel',
-        mode: str = 'id'
+        cal: dict | str | CalibrationModel,
+        mode: str = "id",
     ) -> dict | None:
         """
         Checks if a calibration is already present in the local cache.
@@ -466,9 +473,9 @@ class HISPECCalibrationStore(CalibrationStore):
         if isinstance(cal, str) and os.path.isfile(cal):
             model = datamodels.open(cal, meta_only=True)
             return super().calibration_record_in_cache(model, mode=mode)
-        
+
         return super().calibration_record_in_cache(cal, mode=mode)
-    
+
     def generate_calibration_version(
         self,
         calibration,
@@ -503,7 +510,7 @@ class HISPECCalibrationStore(CalibrationStore):
                 model.meta.origin = calibration["origin"]
         return version
 
-    def get_version_family_column_names(self, cal_type : str):
+    def get_version_family_column_names(self, cal_type: str):
         """
         Retrieves the column names for the version family attributes.
         This takes in cal_type in case we want to have different version
@@ -514,9 +521,9 @@ class HISPECCalibrationStore(CalibrationStore):
         cal_type : str
             The type of calibration (e.g. 'dark', 'flat', etc.) to get the version family fields for.
         """
-        return ['cal_type', 'datetime_obs', 'master_cal', 'spectrograph']
+        return ["cal_type", "datetime_obs", "master_cal", "spectrograph"]
 
-    def _convert_origin(self, cal : str | 'CalibrationModel', origin : str) -> str:
+    def _convert_origin(self, cal: str | CalibrationModel, origin: str) -> str:
         """
         Convert an existing calibration file's origin (record and file) to a new origin.
         This creates a new file and record.

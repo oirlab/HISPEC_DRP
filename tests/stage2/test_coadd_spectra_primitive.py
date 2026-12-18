@@ -13,7 +13,7 @@ def test_coadd_spectra_primitive():
     # times the error squared, and mid-times of 1, 2 and 3.
     models = []
     for value, err, mid_time in ((1.0, 1.0, 1.0), (2.0, 2.0, 2.0), (4.0, 2.0, 3.0)):
-        model = datamodels.L2Model(meta={'spectrograph': 'BSPEC'})
+        model = datamodels.L2Model(meta={"spectrograph": "BSPEC"})
         shape = (len(model.orders), 64)
         model[1].spec = np.full(shape, value, dtype=np.float32)
         model[1].spec_err = np.full(shape, err, dtype=np.float32)

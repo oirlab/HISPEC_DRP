@@ -1,56 +1,56 @@
+from collections.abc import Sequence
+from copy import deepcopy
 import importlib
 import inspect
 import os
 import re
-from astropy.table import Table, Column
+from typing import TYPE_CHECKING, Any, ClassVar, Self
+from uuid import uuid4 as make_uuid4
+import warnings
+
 from astropy.io import fits
-from copy import deepcopy
+from astropy.io.fits.verify import VerifyWarning
+from astropy.table import Column, Table
+import numpy as np
 
 from hispecdrp import __version__
-import numpy as np
-import warnings
-from astropy.io.fits.verify import VerifyWarning
-from uuid import uuid4 as make_uuid4
-from typing import Any, Sequence, Self, ClassVar, TYPE_CHECKING
+
 
 if TYPE_CHECKING:
     from ..primitives.base_primitive import BasePrimitive
 
-from hispecdrp.calibrations.hispec_store import HISPECCalibrationStore
-
-from .utils import (
-    open as datamodel_open,
-    append_ancestors as _append_ancestors,
-    append_receipts as _append_receipts,
-    append_calibrations as _append_calibrations,
-    migrate_receipt_table,
-)
-
-from .meta_data import MetaModel, merge_meta, get_meta_schema
-from ..utils import convert_endianness
-from ..utils.cache import get_calibration_cache_dir
-from .extensions import RECEIPT, CALIBRATIONS, DATA_ANCESTORS
-
-from .utils import _set_datetime_meta, _set_koa_meta, _set_target_meta
+import logging
 
 from koa_middleware import CalibrationStore
-from koa_middleware.utils import get_koa_id_timestamp_from_datetime, get_env_var_bool
+from koa_middleware.utils import get_env_var_bool, get_koa_id_timestamp_from_datetime
 
-import logging
+from hispecdrp.calibrations.hispec_store import HISPECCalibrationStore
+
+from ..utils import convert_endianness
+from ..utils.cache import get_calibration_cache_dir
+from .extensions import CALIBRATIONS, DATA_ANCESTORS, RECEIPT
+from .meta_data import MetaModel, get_meta_schema, merge_meta
+from .utils import _set_datetime_meta, _set_koa_meta, _set_target_meta, migrate_receipt_table
+from .utils import append_ancestors as _append_ancestors
+from .utils import append_calibrations as _append_calibrations
+from .utils import append_receipts as _append_receipts
+from .utils import open as datamodel_open
+
+
 logger = logging.getLogger(__name__)
 
 _VALID_HDU = fits.ImageHDU | fits.BinTableHDU | fits.PrimaryHDU
 
 # Extensions every model inherits from DataModel itself (see DataModel.EXTENSIONS)
 # -- never model-specific, so left out of a generated extensions table.
-_DOC_TABLE_SPECIAL_EXTENSIONS = ('PRIMARY', 'RECEIPT', 'DATA_ANCESTORS', 'CALIBRATIONS')
+_DOC_TABLE_SPECIAL_EXTENSIONS = ("PRIMARY", "RECEIPT", "DATA_ANCESTORS", "CALIBRATIONS")
 
 # What '#' means for each recognized `enumerate=<tag>` (see .extensions),
 # spelled out under a generated extensions table wherever it's actually used.
 # An unrecognized tag still gets a (less polished) generic fallback -- see
 # DataModel.extensions_table -- so this only needs entries worth wordsmithing.
 _DOC_TABLE_ENUMERATE_MEANING = {
-    'FIB': 'the fiber number (1..model.num_fibers)',
+    "FIB": "the fiber number (1..model.num_fibers)",
 }
 
 # Display name for each recognized shape-symbol string (see .extensions),
@@ -61,42 +61,48 @@ _DOC_TABLE_ENUMERATE_MEANING = {
 # resolved to real numbers where a detector size is available (see
 # extensions_table), falling back to these names otherwise.
 _DOC_TABLE_AXIS_DISPLAY = {
-    'DETECTOR_SIZE_Y': 'Ny',
-    'DETECTOR_SIZE_X': 'Nx',
-    'N_ORDERS': 'Nord',
-    'N_FIBERS': 'Nfib',
-    'N_READS': 'Nreads',
-    'ANY': 'N',
+    "DETECTOR_SIZE_Y": "Ny",
+    "DETECTOR_SIZE_X": "Nx",
+    "N_ORDERS": "Nord",
+    "N_FIBERS": "Nfib",
+    "N_READS": "Nreads",
+    "ANY": "N",
 }
 
 
-def _doc_table_render_axis(axis, detector_size : tuple[int, int] | None = None) -> str:
+def _doc_table_render_axis(axis, detector_size: tuple[int, int] | None = None) -> str:
     if isinstance(axis, int):
         return str(axis)
     axis = axis.upper()
-    if detector_size is not None and axis in ('DETECTOR_SIZE_Y', 'DETECTOR_SIZE_X'):
-        return str(detector_size[0 if axis == 'DETECTOR_SIZE_Y' else 1])
+    if detector_size is not None and axis in ("DETECTOR_SIZE_Y", "DETECTOR_SIZE_X"):
+        return str(detector_size[0 if axis == "DETECTOR_SIZE_Y" else 1])
     return _DOC_TABLE_AXIS_DISPLAY.get(axis, axis)
 
 
-def _doc_table_render_shape(shape, detector_size : tuple[int, int] | None = None) -> str:
+def _doc_table_render_shape(shape, detector_size: tuple[int, int] | None = None) -> str:
     if not shape:
-        return ''
-    return ' x '.join(_doc_table_render_axis(axis, detector_size) for axis in shape)
+        return ""
+    return " x ".join(_doc_table_render_axis(axis, detector_size) for axis in shape)
 
 
-def _doc_table_render_dtype_name(dtype : type[np.generic]) -> str:
-    match = re.match(r'([a-z]+)(\d*)', dtype.__name__)
+def _doc_table_render_dtype_name(dtype: type[np.generic]) -> str:
+    match = re.match(r"([a-z]+)(\d*)", dtype.__name__)
     kind, bits = match.group(1), match.group(2)
-    kind_display = {'float': 'Float', 'uint': 'UInt', 'int': 'Int', 'bool': 'Bool', 'complex': 'Complex'}
+    kind_display = {
+        "float": "Float",
+        "uint": "UInt",
+        "int": "Int",
+        "bool": "Bool",
+        "complex": "Complex",
+    }
     return kind_display.get(kind, kind.capitalize()) + bits
 
 
 def _doc_table_render_dtype(dtype) -> str:
     if dtype is None:
-        return ''
+        return ""
     dtypes = dtype if isinstance(dtype, tuple) else (dtype,)
-    return ' | '.join(_doc_table_render_dtype_name(d) for d in dtypes)
+    return " | ".join(_doc_table_render_dtype_name(d) for d in dtypes)
 
 
 class _classproperty:
@@ -109,6 +115,7 @@ class _classproperty:
     class-level access (``SomeModel.config``) or from within a classmethod
     (``cls.config``), where there is no instance to hold a per-instance value.
     """
+
     def __init__(self, fget):
         self.fget = fget
 
@@ -116,7 +123,7 @@ class _classproperty:
         return self.fget(owner)
 
 
-def _build_empty_table_with_cols(extdef : dict) -> Table:
+def _build_empty_table_with_cols(extdef: dict) -> Table:
     """
     Build a 0-row :class:`astropy.table.Table` from an extension's ``'columns'`` spec.
     """
@@ -142,14 +149,14 @@ def _dtype_family(dtype) -> str:
     dtype, and any float array should match a declared float dtype.
     """
     kind = np.dtype(dtype).kind
-    if kind in ('i', 'u'):
-        return 'integer'
-    if kind == 'f':
-        return 'float'
+    if kind in ("i", "u"):
+        return "integer"
+    if kind == "f":
+        return "float"
     return kind
 
 
-def _correct_image_dtype(data : np.ndarray, dtype_spec, extname : str = '') -> np.ndarray:
+def _correct_image_dtype(data: np.ndarray, dtype_spec, extname: str = "") -> np.ndarray:
     """
     Cast an image extension's array to its declared dtype, if needed.
 
@@ -175,7 +182,7 @@ def _correct_image_dtype(data : np.ndarray, dtype_spec, extname : str = '') -> n
         choices[0],
     )
     logger.warning(
-        f"Converting data type of {extname or 'extension'} from {data.dtype} to {np.dtype(target)}"
+        f"Converting data type of {extname or 'extension'} from {data.dtype} to {np.dtype(target)}",
     )
     return data.astype(target, copy=False)
 
@@ -198,25 +205,27 @@ class DataModel:
     """
 
     EXTENSIONS = {
-        'PRIMARY' : {'hdu_type' : fits.PrimaryHDU, 'dtype' : None},
+        "PRIMARY": {"hdu_type": fits.PrimaryHDU, "dtype": None},
         **RECEIPT,
         **CALIBRATIONS,
         **DATA_ANCESTORS,
     }
 
     _ALLOWED_ATTRIBUTES = [
-        'meta', 'config', 'EXTENSIONS',
+        "meta",
+        "config",
+        "EXTENSIONS",
     ]
 
     _INHERIT_EXTENSIONS = True
 
-    _DEFAULT_INSTRUMENT = 'HISPEC'
+    _DEFAULT_INSTRUMENT = "HISPEC"
 
     # Process-wide default instrument config, settable via
     # `datamodels.utils.set_instrument`. Only consulted by the `config`
     # classproperty below when there's no instance (or no per-instance
     # `self.config` override) to read from -- see `_classproperty`.
-    _config : ClassVar[type | None] = None
+    _config: ClassVar[type | None] = None
 
     @_classproperty
     def config(cls) -> type | None:
@@ -237,11 +246,14 @@ class DataModel:
         no ``DETECTOR_SIZE``.
         """
         try:
-            module = importlib.import_module(f'.{cls._DEFAULT_INSTRUMENT.lower()}_config', package=__package__)
-            config = getattr(module, f'{cls._DEFAULT_INSTRUMENT.upper()}Config')
+            module = importlib.import_module(
+                f".{cls._DEFAULT_INSTRUMENT.lower()}_config",
+                package=__package__,
+            )
+            config = getattr(module, f"{cls._DEFAULT_INSTRUMENT.upper()}Config")
         except Exception:
             return None
-        return getattr(config, 'DETECTOR_SIZE', None)
+        return getattr(config, "DETECTOR_SIZE", None)
 
     @classmethod
     def _extensions_rows(cls) -> tuple[list[str], list[list[str]], list[str]]:
@@ -277,22 +289,28 @@ class DataModel:
         for name, info in cls._populate_shape_info(cls.EXTENSIONS).items():
             if name in _DOC_TABLE_SPECIAL_EXTENSIONS:
                 continue
-            tag = info.get('enumerate')
-            hdu_name = f'{name}_{tag}#' if tag else name
+            tag = info.get("enumerate")
+            hdu_name = f"{name}_{tag}#" if tag else name
             if tag:
                 tags.add(tag)
-            if info['hdu_type'] is fits.BinTableHDU:
-                hdu_type, dtype, dims = 'Table', 'See docs', 'See docs'
+            if info["hdu_type"] is fits.BinTableHDU:
+                hdu_type, dtype, dims = "Table", "See docs", "See docs"
             else:
-                hdu_type = 'Image'
-                dtype = _doc_table_render_dtype(info.get('dtype'))
-                dims = _doc_table_render_shape(info.get('shape'), detector_size)
-            rows.append([
-                hdu_name, hdu_type, dtype, dims,
-                info.get('units') or '', info.get('title') or '',
-            ])
+                hdu_type = "Image"
+                dtype = _doc_table_render_dtype(info.get("dtype"))
+                dims = _doc_table_render_shape(info.get("shape"), detector_size)
+            rows.append(
+                [
+                    hdu_name,
+                    hdu_type,
+                    dtype,
+                    dims,
+                    info.get("units") or "",
+                    info.get("title") or "",
+                ],
+            )
 
-        headers = ['HDU Name', 'HDU Type', 'Data Type', 'Dimensions', 'Units', 'Description']
+        headers = ["HDU Name", "HDU Type", "Data Type", "Dimensions", "Units", "Description"]
         # Explain what '#' means for every enumerate tag actually used below,
         # e.g. '_FIB#' -> the fiber number -- read before the table that uses it.
         tag_notes = [
@@ -317,35 +335,35 @@ class DataModel:
         """
         headers, rows, tag_notes = cls._extensions_rows()
         if not rows:
-            return ''
+            return ""
 
         widths = [max(len(h), *(len(row[i]) for row in rows)) for i, h in enumerate(headers)]
 
         def fmt_row(cells):
-            return '    '.join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip()
+            return "    ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip()
 
         lines = list(tag_notes)
         if lines:
-            lines.append('')
+            lines.append("")
 
         lines.append(fmt_row(headers))
-        lines.append(fmt_row(['-' * width for width in widths]))
+        lines.append(fmt_row(["-" * width for width in widths]))
         lines.extend(fmt_row(row) for row in rows)
 
-        return '\n'.join(f'    {line}' for line in lines)
+        return "\n".join(f"    {line}" for line in lines)
 
     def __init__(
         self,
-        filepath : str | None = None,
-        meta : MetaModel | dict | None = None,
-        meta_only : bool = False,
-        extensions : str | list[str] | None = None,
-        correct_dtypes : bool = False,
-        config : type | None = None,
-        validate_meta : bool = True,
-        instrument_name : str | None = None,
-        shape : tuple[int, ...] | None = None,
-        **kwargs
+        filepath: str | None = None,
+        meta: MetaModel | dict | None = None,
+        meta_only: bool = False,
+        extensions: str | list[str] | None = None,
+        correct_dtypes: bool = False,
+        config: type | None = None,
+        validate_meta: bool = True,
+        instrument_name: str | None = None,
+        shape: tuple[int, ...] | None = None,
+        **kwargs,
     ):
         """
         Initialize a DataModel object.
@@ -379,6 +397,7 @@ class DataModel:
             self.config = config
         else:
             from .hispec_config import HISPECConfig
+
             self.config = HISPECConfig
 
         # Explicit shape override (see `shape` property); only used as a fallback
@@ -398,7 +417,7 @@ class DataModel:
             if not meta_only:
                 self.read_data(
                     extensions=extensions,
-                    correct_dtypes=correct_dtypes
+                    correct_dtypes=correct_dtypes,
                 )
         else:
             self._filepath = None
@@ -410,12 +429,12 @@ class DataModel:
         self.on_init()
 
     @classmethod
-    def _get_extensions(cls, num_fibers : int) -> dict:
+    def _get_extensions(cls, num_fibers: int) -> dict:
         extensions = cls._expand_enumerated_extensions(cls.EXTENSIONS, num_fibers)
         return cls._populate_shape_info(extensions)
 
     @classmethod
-    def _populate_shape_info(cls, extensions : dict) -> dict:
+    def _populate_shape_info(cls, extensions: dict) -> dict:
         """
         Fill in ``'shape'`` for any image extension that omitted it (see
         :func:`.extensions.IMAGE_HDU`'s ``shape=None``), copying the primary
@@ -431,21 +450,21 @@ class DataModel:
         rely on this -- it always declares every extension's own ``shape=``
         explicitly, so there's nothing left here to fill in for it.
         """
-        special = ('PRIMARY', 'RECEIPT', 'DATA_ANCESTORS', 'CALIBRATIONS')
+        special = ("PRIMARY", "RECEIPT", "DATA_ANCESTORS", "CALIBRATIONS")
         primary_name = next((name for name in extensions if name not in special), None)
-        primary_shape = extensions[primary_name].get('shape') if primary_name is not None else None
+        primary_shape = extensions[primary_name].get("shape") if primary_name is not None else None
         if primary_shape is None:
             return extensions
 
         populated = {}
         for name, info in extensions.items():
-            if name != primary_name and 'shape' in info and info.get('shape') is None:
-                info = {**info, 'shape': primary_shape}
+            if name != primary_name and "shape" in info and info.get("shape") is None:
+                info = {**info, "shape": primary_shape}
             populated[name] = info
         return populated
 
     @classmethod
-    def _expand_enumerated_extensions(cls, extensions : dict, num_fibers : int) -> dict:
+    def _expand_enumerated_extensions(cls, extensions: dict, num_fibers: int) -> dict:
         """
         Expand any extension marked ``enumerate=<tag>`` (see
         :func:`.extensions.IMAGE_HDU` / :func:`.extensions.TABLE_HDU`) into
@@ -455,10 +474,10 @@ class DataModel:
         """
         expanded = {}
         for name, info in extensions.items():
-            tag = info.get('enumerate')
+            tag = info.get("enumerate")
             if tag is not None:
                 for fiber in range(1, num_fibers + 1):
-                    expanded[f'{name}_{tag}{fiber}'] = info
+                    expanded[f"{name}_{tag}{fiber}"] = info
             else:
                 expanded[name] = info
         return expanded
@@ -466,18 +485,19 @@ class DataModel:
     @classmethod
     def _get_instrument_config(
         cls,
-        meta : MetaModel | None,
-        filepath : str | None,
-        instrument_name : str = 'HISPEC',
+        meta: MetaModel | None,
+        filepath: str | None,
+        instrument_name: str = "HISPEC",
     ):
         from .hispec_config import HISPECConfig
+
         return HISPECConfig
-    
+
     def read_data(
         self,
-        extensions : str | list[str] | None = None,
-        do_not_scale_image_data : bool | None = None,
-        correct_dtypes : bool = False
+        extensions: str | list[str] | None = None,
+        do_not_scale_image_data: bool | None = None,
+        correct_dtypes: bool = False,
     ) -> dict[str, _VALID_HDU]:
         """
         Read the data from the FITS file.
@@ -496,22 +516,24 @@ class DataModel:
         with fits.open(
             self._filepath,
             memmap=False,
-            do_not_scale_image_data=do_not_scale_image_data
+            do_not_scale_image_data=do_not_scale_image_data,
         ) as hdulist:
             for extname in extensions:
                 # PRIMARY never gets a data attribute -- it's header-only and
                 # handled specially by make_hdu.
-                if extname == 'PRIMARY':
+                if extname == "PRIMARY":
                     continue
                 extl = extname.lower()
                 if extname in hdulist:
                     data = self.read_extension_data(
                         hdulist[extname],
-                        correct_dtype=correct_dtypes
+                        correct_dtype=correct_dtypes,
                     )
                     setattr(self, extl, data)
                 elif extname not in self.EXTENSIONS:
-                    raise ValueError(f"Extension {extname} not found in FITS file: {self._filepath}")
+                    raise ValueError(
+                        f"Extension {extname} not found in FITS file: {self._filepath}",
+                    )
 
         # Initialize remaining extensions not set by user or FITS file.
         # Table HDUs always get an empty Table now. Everything else (image
@@ -524,12 +546,13 @@ class DataModel:
             if extl in self.__dict__:
                 continue
             info = self.EXTENSIONS[extname]
-            if 'columns' in info:
+            if "columns" in info:
                 setattr(self, extl, _build_empty_table_with_cols(info))
-    
+
     def read_extension_data(
-        self, hdu : _VALID_HDU,
-        correct_dtype : bool = False
+        self,
+        hdu: _VALID_HDU,
+        correct_dtype: bool = False,
     ) -> np.ndarray | Table:
         """
         Read data from a specific HDU.
@@ -552,9 +575,9 @@ class DataModel:
         if hdu_type is fits.ImageHDU:
             if data is not None:
                 if correct_dtype:
-                    dtype = self.EXTENSIONS[hdu.name]['dtype']
+                    dtype = self.EXTENSIONS[hdu.name]["dtype"]
                     data = _correct_image_dtype(data, dtype, extname=hdu.name)
-                data = convert_endianness(data, output_endianness='little')
+                data = convert_endianness(data, output_endianness="little")
         elif hdu_type is fits.BinTableHDU:
             data = Table(data)
             if getattr(hdu, "name", None) == "RECEIPT":
@@ -580,14 +603,14 @@ class DataModel:
 
     def save(
         self,
-        filepath : str | None = None,
-        filename : str | None = None,
-        output_dir : str | None = None,
-        suffix : str | None = None,
-        include_missing_metadata : bool = False,
-        include_empty_extensions : bool = False,
-        correct_dtypes : bool = False,
-        **kwargs
+        filepath: str | None = None,
+        filename: str | None = None,
+        output_dir: str | None = None,
+        suffix: str | None = None,
+        include_missing_metadata: bool = False,
+        include_empty_extensions: bool = False,
+        correct_dtypes: bool = False,
+        **kwargs,
     ) -> str:
         """
         Save the DataModel to a FITS file.
@@ -618,9 +641,9 @@ class DataModel:
             self._filepath = self._generate_output_path(
                 filename=filename,
                 output_dir=output_dir,
-                suffix=suffix
+                suffix=suffix,
             )
-            
+
         self.on_save()
         hdulist = self.to_hdulist(
             include_empty_extensions=include_empty_extensions,
@@ -629,24 +652,24 @@ class DataModel:
         )
         self._save_fits(hdulist, **kwargs)
         return self._filepath
-    
+
     def _generate_output_path(
         self,
-        filename : str | None = None,
-        output_dir : str | None = None,
-        suffix : str | None = None,
+        filename: str | None = None,
+        output_dir: str | None = None,
+        suffix: str | None = None,
     ) -> str:
         if output_dir is not None and filename is not None:
             self.meta.filename = filename
             return os.path.join(
                 os.path.abspath(output_dir),
-                filename
+                filename,
             )
         elif output_dir is not None and filename is None:
             filename = self.generate_filename(suffix=suffix)
             return os.path.join(
                 os.path.abspath(output_dir),
-                filename
+                filename,
             )
         elif output_dir is None and filename is not None:
             return os.path.join(os.getcwd(), filename)
@@ -666,16 +689,16 @@ class DataModel:
             output_dir=output_dir,
             suffix=suffix,
         )
-    
+
     def to_hdulist(
         self,
-        include_empty_extensions : bool = False,
-        include_missing_metadata : bool = False,
-        correct_dtypes : bool = False,
+        include_empty_extensions: bool = False,
+        include_missing_metadata: bool = False,
+        correct_dtypes: bool = False,
     ) -> str:
         """
         Write the DataModel to a FITS file.
-        
+
         Parameters
         ----------
         include_empty_extensions : bool, optional
@@ -692,22 +715,30 @@ class DataModel:
         """
         hdulist = fits.HDUList()
         extensions_list = list(self.EXTENSIONS.keys())
-        extensions_list = ['PRIMARY'] \
-            + [e for e in self.EXTENSIONS.keys() if e not in {'PRIMARY', 'RECEIPT', 'DATA_ANCESTORS', 'CALIBRATIONS'}] \
-            + ['RECEIPT', 'DATA_ANCESTORS', 'CALIBRATIONS']
+        extensions_list = (
+            ["PRIMARY"]
+            + [
+                e
+                for e in self.EXTENSIONS.keys()
+                if e not in {"PRIMARY", "RECEIPT", "DATA_ANCESTORS", "CALIBRATIONS"}
+            ]
+            + ["RECEIPT", "DATA_ANCESTORS", "CALIBRATIONS"]
+        )
         for extname in extensions_list:
-            if not include_empty_extensions \
-                and self._extension_missing_or_empty(extname) \
-                and extname not in ('RECEIPT', 'PRIMARY'):
+            if (
+                not include_empty_extensions
+                and self._extension_missing_or_empty(extname)
+                and extname not in ("RECEIPT", "PRIMARY")
+            ):
                 continue
             hdu = self.make_hdu(
                 extname,
                 include_missing_metadata=include_missing_metadata,
-                correct_dtypes=correct_dtypes
+                correct_dtypes=correct_dtypes,
             )
             if hdu is not None:
                 hdulist.append(hdu)
-        
+
         return hdulist
 
     def _extension_missing_or_empty(self, extname: str) -> bool:
@@ -728,23 +759,21 @@ class DataModel:
         val = self._raw_extension_value(extname)
         if val is None:
             return True
-        if isinstance(val, Table) and len(val) == 0:
-            return True
-        return False
+        return isinstance(val, Table) and len(val) == 0
 
     def _save_fits(
         self,
-        hdulist : fits.HDUList,
-        **kwargs
+        hdulist: fits.HDUList,
+        **kwargs,
     ):
         if self._filepath is None:
             raise ValueError("No filepath specified. Set self._filepath to save the DataModel.")
-        kwargs.setdefault('overwrite', True)
+        kwargs.setdefault("overwrite", True)
         with warnings.catch_warnings():
-            warnings.simplefilter('ignore', VerifyWarning)
+            warnings.simplefilter("ignore", VerifyWarning)
             hdulist.writeto(
                 self._filepath,
-                **kwargs
+                **kwargs,
             )
 
     def on_init(self):
@@ -764,7 +793,7 @@ class DataModel:
             self.meta.last_processed = self.meta.datetime_obs
 
         if self.meta.instrument_era is None:
-           self.meta.instrument_era = "0.0.1"
+            self.meta.instrument_era = "0.0.1"
 
         # Apply instrument metadata defaults
         self.config.set_meta_defaults(self)
@@ -784,13 +813,13 @@ class DataModel:
 
     def make_hdu(
         self,
-        extname : str,
-        include_missing_metadata : bool = False,
-        correct_dtypes : bool = False
+        extname: str,
+        include_missing_metadata: bool = False,
+        correct_dtypes: bool = False,
     ) -> _VALID_HDU:
         """
         Create an HDU for an extension name.
-        
+
         Parameters
         ----------
         extname : str
@@ -801,26 +830,26 @@ class DataModel:
             Whether to correct the data types of the data arrays. Defaults to False.
         """
         extl = extname.lower()
-        hdu_class = self.EXTENSIONS[extname]['hdu_type']
+        hdu_class = self.EXTENSIONS[extname]["hdu_type"]
         header = self.meta.to_fits_header(
             extname=extname,
-            include_missing_metadata=include_missing_metadata
+            include_missing_metadata=include_missing_metadata,
         )
 
         # Primary HDU is empty, only header
         if hdu_class is fits.PrimaryHDU:
             hdu = hdu_class(header=header)
-        
+
         # Convert Image HDU data to correct dtype if needed
         elif hdu_class is fits.ImageHDU:
             data = getattr(self, extl, None)
             if data is not None:
                 if correct_dtypes:
-                    dtype = self.EXTENSIONS[extname]['dtype']
+                    dtype = self.EXTENSIONS[extname]["dtype"]
                     data = _correct_image_dtype(data, dtype, extname=extname)
-                data = convert_endianness(data, output_endianness='little')
+                data = convert_endianness(data, output_endianness="little")
             hdu = hdu_class(data=data, name=extname)
-        
+
         # Nothing special for BIN tables
         elif hdu_class is fits.BinTableHDU:
             data = getattr(self, extl, None)
@@ -828,25 +857,24 @@ class DataModel:
                 return None
             elif len(data) == 0:
                 dtypes = {name: data[name].dtype for name in data.colnames}
-                if any(dtype == object for dtype in dtypes.values()):
+                if any(dtype.kind == "O" for dtype in dtypes.values()):
                     return None
                 else:
                     return hdu_class(data=data, name=extname)
             else:
                 return hdu_class(data=data, name=extname)
-            #if data is None:
+            # if data is None:
             #    hdu = hdu_class(data=data, name=extname)
-            #elif isinstance(data, Table):
-
+            # elif isinstance(data, Table):
 
         return hdu
-    
+
     def __repr__(self):
         if self.meta.filename is not None:
             return f"{self.__class__.__name__}('{self.meta.filename}')"
         else:
             return f"{self.__class__.__name__}()"
-    
+
     def __init_subclass__(cls):
         subclasses = cls.mro()[::-1]
         for _cls in subclasses:
@@ -854,10 +882,16 @@ class DataModel:
                 for extname in _cls.EXTENSIONS:
                     if extname not in cls.EXTENSIONS:
                         cls.EXTENSIONS[extname] = _cls.EXTENSIONS[extname]
-            if 'PRIMARY' in cls.EXTENSIONS:
-                cls.EXTENSIONS = {'PRIMARY': cls.EXTENSIONS['PRIMARY'], **{k: v for k, v in cls.EXTENSIONS.items() if k != 'PRIMARY'}}
-            if 'RECEIPT' in cls.EXTENSIONS:
-                cls.EXTENSIONS = {**{k: v for k, v in cls.EXTENSIONS.items() if k != 'RECEIPT'}, 'RECEIPT': cls.EXTENSIONS['RECEIPT']}
+            if "PRIMARY" in cls.EXTENSIONS:
+                cls.EXTENSIONS = {
+                    "PRIMARY": cls.EXTENSIONS["PRIMARY"],
+                    **{k: v for k, v in cls.EXTENSIONS.items() if k != "PRIMARY"},
+                }
+            if "RECEIPT" in cls.EXTENSIONS:
+                cls.EXTENSIONS = {
+                    **{k: v for k, v in cls.EXTENSIONS.items() if k != "RECEIPT"},
+                    "RECEIPT": cls.EXTENSIONS["RECEIPT"],
+                }
 
         # Splice a generated "Extensions" table (see _extensions_rows) onto
         # the docstring now that EXTENSIONS is in its final, fully-merged
@@ -875,7 +909,7 @@ class DataModel:
             # above them, which RST reads as a block quote (hence the stray left
             # border). Normalize once here so both this text and the appended
             # block always share the same, known 0-indent baseline.
-            doc = inspect.cleandoc(cls.__doc__ or '').rstrip()
+            doc = inspect.cleandoc(cls.__doc__ or "").rstrip()
             # A raw "Extensions\n----------" section title isn't one of the
             # numpydoc sections napoleon rewrites (Parameters, Returns, ...), so it
             # reaches docutils as a literal RST section title -- which autodoc's
@@ -890,25 +924,25 @@ class DataModel:
 
             def rst_row(cells):
                 first, *rest = cells
-                out = [f'   * - {first}']
-                out.extend(f'     - {cell}' for cell in rest)
+                out = [f"   * - {first}"]
+                out.extend(f"     - {cell}" for cell in rest)
                 return out
 
-            block = ['**Extensions**', '']
+            block = ["**Extensions**", ""]
             block += list(tag_notes)
             if tag_notes:
-                block.append('')
+                block.append("")
             block += [
-                '.. list-table::',
-                '   :header-rows: 1',
-                '   :widths: ' + ' '.join(str(w) for w in widths),
-                '',
+                ".. list-table::",
+                "   :header-rows: 1",
+                "   :widths: " + " ".join(str(w) for w in widths),
+                "",
             ]
             block += rst_row(headers)
             for row in rows:
                 block += rst_row(row)
 
-            cls.__doc__ = f"{doc}\n\n" + '\n'.join(block)
+            cls.__doc__ = f"{doc}\n\n" + "\n".join(block)
 
     def copy(self) -> Self:
         """
@@ -919,7 +953,7 @@ class DataModel:
         if model_out.meta.cal_type is not None:
             model_out.meta.cal_id = None
         return model_out
-    
+
     def __deepcopy__(self, memo) -> Self:
         cls = self.__class__
         result = cls.__new__(cls)
@@ -934,14 +968,14 @@ class DataModel:
 
         return result
 
-    def _resolve_extensions(self, extensions : str | list[str] | None = None):
+    def _resolve_extensions(self, extensions: str | list[str] | None = None):
         if extensions is None:
             return list(self.EXTENSIONS.keys())
         if isinstance(extensions, str):
             return [extensions.upper()]
         else:
             return [e.upper() for e in extensions]
-        
+
     def __getattr__(self, attr):
         attrl = attr.lower()
 
@@ -950,7 +984,7 @@ class DataModel:
 
         attru = attr.upper()
         info = self.EXTENSIONS.get(attru)
-        if info is not None and info.get('hdu_type') is fits.ImageHDU:
+        if info is not None and info.get("hdu_type") is fits.ImageHDU:
             default = self._make_default_array(attru, info)
             if default is not None:
                 setattr(self, attrl, default)
@@ -978,14 +1012,14 @@ class DataModel:
         """
         inferred = {}
         for extname, info in self.EXTENSIONS.items():
-            spec = info.get('shape')
+            spec = info.get("shape")
             if spec is None:
                 continue
             val = self._raw_extension_value(extname)
             if not isinstance(val, np.ndarray) or val.ndim != len(spec):
                 continue
             for axis, size in zip(spec, val.shape):
-                if isinstance(axis, str) and axis.upper() != 'ANY':
+                if isinstance(axis, str) and axis.upper() != "ANY":
                     inferred[axis.upper()] = size
         return inferred
 
@@ -1009,9 +1043,9 @@ class DataModel:
             def default_detector_size(self):
                 return self.config.DETECTOR_SIZES.get(self.meta.instrument_mode)
         """
-        return getattr(self.config, 'DETECTOR_SIZE', None)
+        return getattr(self.config, "DETECTOR_SIZE", None)
 
-    def _resolve_shape_axis(self, axis, inferred : dict) -> int | None:
+    def _resolve_shape_axis(self, axis, inferred: dict) -> int | None:
         """
         Resolve one axis of a ``shape=`` spec (see :func:`.extensions.IMAGE_HDU`)
         to a concrete size, or ``None`` if it can't be resolved on this model
@@ -1033,23 +1067,23 @@ class DataModel:
         if isinstance(axis, int):
             return axis
         axis = axis.upper()
-        if axis == 'ANY':
+        if axis == "ANY":
             return None
         if axis in inferred:
             return inferred[axis]
-        if axis == 'DETECTOR_SIZE_Y' or axis == 'DETECTOR_SIZE_X':
-            size = self.__dict__.get('_shape') or self.default_detector_size
+        if axis == "DETECTOR_SIZE_Y" or axis == "DETECTOR_SIZE_X":
+            size = self.__dict__.get("_shape") or self.default_detector_size
             if size is None:
                 return None
-            return size[-2] if axis == 'DETECTOR_SIZE_Y' else size[-1]
-        if axis == 'N_ORDERS':
+            return size[-2] if axis == "DETECTOR_SIZE_Y" else size[-1]
+        if axis == "N_ORDERS":
             start, end = self.meta.order_start, self.meta.order_end
             if start is None or end is None:
                 return None
             return abs(end - start) + 1
-        if axis == 'N_FIBERS':
+        if axis == "N_FIBERS":
             return self.config.num_fibers
-        if axis == 'N_READS':
+        if axis == "N_READS":
             return self.meta.n_reads
         return None
 
@@ -1069,7 +1103,7 @@ class DataModel:
             resolved.append(size)
         return tuple(resolved)
 
-    def _make_default_array(self, extname : str, info : dict) -> np.ndarray | None:
+    def _make_default_array(self, extname: str, info: dict) -> np.ndarray | None:
         """
         Lazily build the default array for an image extension, if eligible.
 
@@ -1084,15 +1118,15 @@ class DataModel:
         with the available symbols (e.g. polynomial coefficients, a
         per-instance fit result).
         """
-        default = info.get('default')
+        default = info.get("default")
         if default is not None:
-            shape = self._resolve_shape(info.get('shape'))
+            shape = self._resolve_shape(info.get("shape"))
             if shape is not None:
-                return np.full(shape, default, dtype=_canonical_dtype(info['dtype']))
+                return np.full(shape, default, dtype=_canonical_dtype(info["dtype"]))
 
         return self.make_default_array(extname, info)
 
-    def make_default_array(self, extname : str, info : dict) -> np.ndarray | None:
+    def make_default_array(self, extname: str, info: dict) -> np.ndarray | None:
         """
         Build a default array for an image extension whose shape can't be
         resolved from its declared ``shape=`` spec alone.
@@ -1117,7 +1151,7 @@ class DataModel:
         """
         return None
 
-    def _raw_extension_value(self, extname : str):
+    def _raw_extension_value(self, extname: str):
         """Read an extension's current value without triggering lazy auto-initialization."""
         return self.__dict__.get(extname.lower())
 
@@ -1132,13 +1166,13 @@ class DataModel:
 
         raise AttributeError(
             f"'{self.__class__.__name__}' object has no attribute '{attr}' "
-            "or is not allowed to be set directly"
+            "or is not allowed to be set directly",
         )
 
     def init_data(
         self,
-        correct_dtypes : bool = False,
-        **kwargs
+        correct_dtypes: bool = False,
+        **kwargs,
     ):
         """
         Initialize the data.
@@ -1163,14 +1197,18 @@ class DataModel:
                     setattr(self, keyl, val)
                 elif isinstance(val, np.ndarray):
                     if correct_dtypes:
-                        val = _correct_image_dtype(val, self.EXTENSIONS[keyu]['dtype'], extname=keyu)
-                    val = convert_endianness(val, output_endianness='little')
+                        val = _correct_image_dtype(
+                            val,
+                            self.EXTENSIONS[keyu]["dtype"],
+                            extname=keyu,
+                        )
+                    val = convert_endianness(val, output_endianness="little")
                     setattr(self, keyl, val)
                 else:
                     raise ValueError(f"Invalid data type for extension {keyu}: {type(val)}")
             else:
                 raise ValueError(f"Unknown extension: {key.upper()}")
-            
+
         # Initialize remaining extensions. Table HDUs always get an empty Table now.
         # Everything else (image extensions, and PRIMARY, which never gets an
         # attribute at all) is left unset, so that accessing an image extension
@@ -1181,10 +1219,10 @@ class DataModel:
             if extl in self.__dict__:
                 continue
             info = self.EXTENSIONS[extname]
-            if 'columns' in info:
+            if "columns" in info:
                 setattr(self, extl, _build_empty_table_with_cols(info))
 
-    def init_meta(self, meta: dict | MetaModel | None = None, validate : bool = True):
+    def init_meta(self, meta: dict | MetaModel | None = None, validate: bool = True):
         """
         Initialize the metadata and optionally merge in provided metadata.
 
@@ -1224,7 +1262,7 @@ class DataModel:
 
             self.meta = MetaModel(meta_schema, merged, validate=validate)
 
-    def read_meta_from_fits_headers(self, schema : dict) -> dict:
+    def read_meta_from_fits_headers(self, schema: dict) -> dict:
         """
         Read metadata from the FITS headers.
 
@@ -1238,24 +1276,24 @@ class DataModel:
             schema = self.meta._schema
         meta_dict = {}
         with fits.open(self._filepath, memmap=True) as hdulist:
-            for prop_name in schema['properties']:
-                sub_schema = schema['properties'][prop_name]
-                fits_hdu = sub_schema['fits_hdu']
-                fits_keyword = sub_schema['fits_keyword']
+            for prop_name in schema["properties"]:
+                sub_schema = schema["properties"][prop_name]
+                fits_hdu = sub_schema["fits_hdu"]
+                fits_keyword = sub_schema["fits_keyword"]
                 header = hdulist[fits_hdu].header
                 if fits_keyword in header:
                     meta_dict[prop_name] = header[fits_keyword]
         return meta_dict
 
-    def _extend_data_ancestors_columns(self, new_columns : list[str]):
-        def _json_schema_to_python_dtype(t : str):
-            if t == 'string':
+    def _extend_data_ancestors_columns(self, new_columns: list[str]):
+        def _json_schema_to_python_dtype(t: str):
+            if t == "string":
                 return np.str_
-            elif t == 'integer':
+            elif t == "integer":
                 return np.int64
-            elif t == 'number':
+            elif t == "number":
                 return np.float64
-            elif t == 'boolean':
+            elif t == "boolean":
                 return bool
             else:
                 raise ValueError(f"Unsupported JSON schema type: {t}")
@@ -1264,19 +1302,21 @@ class DataModel:
             col = col.upper()
             if col not in self.data_ancestors.colnames:
                 # Add new column with object dtype to support None
-                self.data_ancestors.add_column(Column(
-                    name=col,
-                    data=[None] * len(self.data_ancestors),
-                    dtype=_json_schema_to_python_dtype(
-                        self.meta._schema['properties'][col.lower()]['type']
-                    )
-                ))
+                self.data_ancestors.add_column(
+                    Column(
+                        name=col,
+                        data=[None] * len(self.data_ancestors),
+                        dtype=_json_schema_to_python_dtype(
+                            self.meta._schema["properties"][col.lower()]["type"],
+                        ),
+                    ),
+                )
 
     @property
     def extinfo(self):
         for extname, info in self.EXTENSIONS.items():
             extl = extname.lower()
-            hdu_type = info['hdu_type']
+            hdu_type = info["hdu_type"]
             if hdu_type is fits.PrimaryHDU:
                 continue
             if hdu_type is fits.ImageHDU:
@@ -1294,7 +1334,7 @@ class DataModel:
         data = {}
         for extname, info in self.EXTENSIONS.items():
             extl = extname.lower()
-            hdu_type = info['hdu_type']
+            hdu_type = info["hdu_type"]
             if hdu_type is fits.PrimaryHDU:
                 continue
             data[extl] = self._raw_extension_value(extl)
@@ -1307,14 +1347,14 @@ class DataModel:
     @classmethod
     def from_datamodels(
         cls,
-        dataset : Any,
+        dataset: Any,
         append_receipts: bool = True,
-        ancestor_rule : str = 'these', # 'these', 'append', 'none'
+        ancestor_rule: str = "these",  # 'these', 'append', 'none'
         append_calibrations: bool = True,
-        include_data : bool = False,
-        primitive : 'BasePrimitive' | None = None,
-        **kwargs
-    ) -> 'DataModel':
+        include_data: bool = False,
+        primitive: BasePrimitive | None = None,
+        **kwargs,
+    ) -> DataModel:
         """
         Create a new DataModel by merging metadata from multiple input models.
 
@@ -1344,19 +1384,19 @@ class DataModel:
 
         if dataset is None:
             raise ValueError("No models provided")
-        
+
         # Normalize to iterable
         if isinstance(dataset, (str, DataModel)):
             dataset = [dataset]
         elif isinstance(dataset, dict):
             dataset = [
-                item
-                for v in dataset.values()
-                for item in (v if isinstance(v, list) else [v])
+                item for v in dataset.values() for item in (v if isinstance(v, list) else [v])
             ]
         elif not isinstance(dataset, Sequence):
-            raise ValueError("Input must be a DataModel, filepath, list of DataModels/filepaths, or dict of DataModels/filepaths.")
-        
+            raise ValueError(
+                "Input must be a DataModel, filepath, list of DataModels/filepaths, or dict of DataModels/filepaths.",
+            )
+
         # Sort inputs by datetime_obs
         dataset = sorted(dataset, key=lambda x: datamodel_open(x, meta_only=True).meta.datetime_obs)
 
@@ -1375,10 +1415,12 @@ class DataModel:
 
         # Forward data?
         if include_data:
-            assert len(dataset) == 1, "Cannot include data when merging multiple models. Set include_data=False or provide a single model."
+            assert len(dataset) == 1, (
+                "Cannot include data when merging multiple models. Set include_data=False or provide a single model."
+            )
             first_model = datamodel_open(dataset[0])
             for extname in model_out.EXTENSIONS:
-                if extname in ('PRIMARY', 'DATA_ANCESTORS', 'CALIBRATIONS', 'RECEIPT'):
+                if extname in ("PRIMARY", "DATA_ANCESTORS", "CALIBRATIONS", "RECEIPT"):
                     continue
                 if extname in first_model.EXTENSIONS:
                     extl = extname.lower()
@@ -1386,18 +1428,17 @@ class DataModel:
 
         ancestor_rule = ancestor_rule.lower()
         for _input in dataset:
-
             input_model = datamodel_open(_input)
 
             if append_receipts:
                 _append_receipts(model_out, input_model)
 
-            if ancestor_rule == 'append':
+            if ancestor_rule == "append":
                 _append_ancestors(model_out, input_model)
-            elif ancestor_rule == 'these':
+            elif ancestor_rule == "these":
                 # Add THIS model to the ancestors table, not its ancestors
                 primitive.add_data_ancestors(model_out, input_model)
-            elif ancestor_rule == 'none':
+            elif ancestor_rule == "none":
                 # Do nothing
                 pass
             else:
@@ -1411,7 +1452,7 @@ class DataModel:
                 setattr(model_out, k, kwargs[k])
 
         return model_out
-    
+
     def make_order_vec(self) -> np.ndarray:
         return self._make_order_vec(self.meta.order_start, self.meta.order_end)
 
@@ -1421,9 +1462,9 @@ class DataModel:
         Return the number of orders in the model based on the order_start and order_end metadata.
         """
         return abs(self.meta.order_end - self.meta.order_start) + 1
-        
+
     @staticmethod
-    def _make_order_vec(order_start : int, order_end : int) -> np.ndarray:
+    def _make_order_vec(order_start: int, order_end: int) -> np.ndarray:
         """
         Create an order vector based on the order start and end metadata.
         If order_end < order_start, the vector will be in descending order.
@@ -1434,7 +1475,7 @@ class DataModel:
             The starting order number.
         order_end : int
             The ending order number.
-        
+
         Returns
         -------
         np.ndarray
@@ -1462,7 +1503,7 @@ class DataModel:
 
     def load_calibration_from_role(
         self,
-        cal_role : str,
+        cal_role: str,
     ) -> DataModel:
         """
         Load a calibration from the DataModel's calibrations table.
@@ -1478,14 +1519,14 @@ class DataModel:
             The calibration record.
         """
         row = self.get_calibration_from_role(cal_role)
-        cal_id = row['ID']
+        cal_id = row["ID"]
         with CalibrationStore(
             instrument_name=self.meta.instrument_name,
             cache_dir=get_calibration_cache_dir(),
         ) as store:
             return store.get_calibration(calibration=cal_id)
 
-    def get_calibration_from_role(self, cal_role : str) -> dict:
+    def get_calibration_from_role(self, cal_role: str) -> dict:
         """
         Return the row from the DataModel's calibrations table.
 
@@ -1500,18 +1541,24 @@ class DataModel:
             The row from the DataModel's calibrations table.
         """
         # Match on cal_role
-        mask = self.calibrations['CAL_ROLE'] == cal_role
+        mask = self.calibrations["CAL_ROLE"] == cal_role
         indices = np.where(mask)[0]
         if len(indices) == 0:
             return None
         if len(indices) > 1:
-            raise ValueError(f"Multiple calibrations found with role '{cal_role}' in {self.__class__.__name__}")
+            raise ValueError(
+                f"Multiple calibrations found with role '{cal_role}' in {self.__class__.__name__}",
+            )
         # ! This can happen since we append calibration tables when say coadding data products.
         # TODO: Check if they are unique, raise warning if not?
         row_index = indices[0]
         return dict(self.calibrations[row_index])
 
-    def update_calibration_table(self, calibration : CalibrationModel | str, note : str | None = None):
+    def update_calibration_table(
+        self,
+        calibration: CalibrationModel | str,
+        note: str | None = None,
+    ):
         cal_model = datamodel_open(calibration, meta_only=True)
         cal_orm = cal_model.to_orm(note=note)
         row = {}
@@ -1519,7 +1566,7 @@ class DataModel:
             if cal_column in cal_orm.__table__.columns:
                 val = getattr(cal_orm, cal_column)
                 if val is None:
-                    val = ''
+                    val = ""
                 row[cal_column] = val
         self.calibrations.add_row(row)
 
@@ -1529,7 +1576,7 @@ class DataModel:
         Format: {instrument_alias}.{YYYYMMDD}.{SSSSS.SS}_{suffix}.fits
 
             - Instrument aliases:
-                
+
                 - HISPEC (BSPEC): HB
                 - HISPEC (RSPEC): HR
                 - PARVI: PR
@@ -1539,7 +1586,7 @@ class DataModel:
             - ``suffix`` is an optional string that can be appended to the end of the filename, separated by an underscore. This can be used to further specify any processing steps or other special information about the datamodel. The provided suffix suffix will automatically be appended to datamodel's ``data_level_suffix`` attribute with a hyphen. Ex: ``suffix='darksub'`` would produce a suffix 'rate-darksub' for a level 0 model.
 
         Stores the generated filename in `self.meta.filename`.
-        Sets `self._filepath` to None since we do not know the 
+        Sets `self._filepath` to None since we do not know the
 
         Parameters
         ----------
@@ -1550,8 +1597,9 @@ class DataModel:
 
         # Determine instrument alias
         instrument_alias = self.config.get_instrument_alias(self)
-        assert instrument_alias is not None, \
-        f"Instrument alias not found for instrument '{self.instrument_name}' and spectrograph '{self.meta.spectrograph}'."
+        assert instrument_alias is not None, (
+            f"Instrument alias not found for instrument '{self.instrument_name}' and spectrograph '{self.meta.spectrograph}'."
+        )
 
         # Determine suffix
         if suffix is not None:
@@ -1562,7 +1610,7 @@ class DataModel:
         filename = self._generate_filename(
             instrument_alias=instrument_alias,
             datetime_obs=datetime_obs,
-            suffix=suffix
+            suffix=suffix,
         )
 
         self.meta.filename = filename
@@ -1575,9 +1623,9 @@ class DataModel:
 
     @staticmethod
     def _generate_filename(
-        instrument_alias : str,
-        datetime_obs : str,
-        suffix : str,
+        instrument_alias: str,
+        datetime_obs: str,
+        suffix: str,
     ) -> str:
         """
         Generate a filename for a non-calibration datamodel.
@@ -1588,7 +1636,7 @@ class DataModel:
         --------
         - HISPEC (BSPEC):
             'HB.20240924.00000.00_rate-darksub.fits'
-        
+
         - HISPEC (RSPEC):
             'HR.20240924.00000.00_rate.fits'
 
@@ -1614,15 +1662,15 @@ class DataModel:
         if suffix:
             filename = "".join([filename[0:-5], "_", suffix, ".fits"])
         return filename
-    
+
     @property
     def num_fibers(self) -> int:
         return self.config.num_fibers
-    
+
     @property
     def instrument_name(self) -> str:
         return self.config.instrument_name
-    
+
     @classmethod
     def has_extension(cls, extname: str) -> bool:
         """
@@ -1644,16 +1692,16 @@ class DataModel:
         if info is not None:
             # An enumerate-marked base name (e.g. 'SPEC') is never itself a
             # real extension -- only its _<tag>{n} expansions are.
-            return info.get('enumerate') is None
+            return info.get("enumerate") is None
 
         for base, base_info in cls.EXTENSIONS.items():
-            tag = base_info.get('enumerate')
+            tag = base_info.get("enumerate")
             if tag is None:
                 continue
-            prefix = f'{base}_{tag}'
+            prefix = f"{base}_{tag}"
             if not extname.startswith(prefix):
                 continue
-            suffix = extname[len(prefix):]
+            suffix = extname[len(prefix) :]
             if not suffix.isdigit():
                 continue
             config = cls.config
@@ -1681,7 +1729,7 @@ class DataModel:
         Return the name of the primary extension for this datamodel. By default, this is the first extension declared within the EXTENSIONS dictionary that is not one of the special extensions: 'PRIMARY', 'RECEIPT', 'DATA_ANCESTORS', or 'CALIBRATIONS'.
         """
         for extname in self.EXTENSIONS:
-            if extname not in ('PRIMARY', 'RECEIPT', 'DATA_ANCESTORS', 'CALIBRATIONS'):
+            if extname not in ("PRIMARY", "RECEIPT", "DATA_ANCESTORS", "CALIBRATIONS"):
                 return extname
         return None
 
@@ -1709,11 +1757,11 @@ class DataModel:
             if isinstance(val, np.ndarray):
                 return val.shape
 
-        return self.__dict__.get('_shape')
+        return self.__dict__.get("_shape")
+
 
 class CalibrationModel(DataModel):
-
-    CAL_TYPE : ClassVar[str] = None # Type of calibration
+    CAL_TYPE: ClassVar[str] = None  # Type of calibration
 
     def on_init(self):
         self.meta.cal_type = self.CAL_TYPE
@@ -1734,26 +1782,27 @@ class CalibrationModel(DataModel):
         """
         self.meta.cal_id = str(make_uuid4())
         return self.meta.cal_id
-    
-    def generate_calibration_version(self, origin : str | None = None) -> str:
+
+    def generate_calibration_version(self, origin: str | None = None) -> str:
         if origin is not None:
             self.meta.origin = origin
         if self.meta.origin is None:
-            self.meta.origin = os.getenv('KOA_CALIBRATION_ORIGIN', 'LOCAL')
+            self.meta.origin = os.getenv("KOA_CALIBRATION_ORIGIN", "LOCAL")
         with HISPECCalibrationStore(
             instrument_name=self.meta.instrument_name,
-            connect_remote=False
+            connect_remote=False,
         ) as store:
             self.meta.cal_version = store.generate_calibration_version(
-                self, origin=self.meta.origin
+                self,
+                origin=self.meta.origin,
             )
         return self.meta.cal_version
 
     def generate_filename(
         self,
         suffix: str | None = None,
-        origin : str | None = None,
-        auto_version : bool = None,
+        origin: str | None = None,
+        auto_version: bool = None,
     ) -> str:
         """
 
@@ -1777,18 +1826,19 @@ class CalibrationModel(DataModel):
         -------
         filename : str
             The generated filename.
-        
+
         """
-        
+
         # Determine instrument alias
         instrument_alias = self.config.get_instrument_alias(self)
-        assert instrument_alias is not None, \
-        f"Instrument alias not found for instrument '{self.instrument_name}' and spectrograph '{self.meta.spectrograph}.'"
+        assert instrument_alias is not None, (
+            f"Instrument alias not found for instrument '{self.instrument_name}' and spectrograph '{self.meta.spectrograph}.'"
+        )
 
         # Determine master_cal
-        master_cal = getattr(self.meta, "master_cal")
+        master_cal = self.meta.master_cal
 
-        skip_version = get_env_var_bool('HISPECDRP_SKIP_CALIBRATION_VERSION', default=False)
+        skip_version = get_env_var_bool("HISPECDRP_SKIP_CALIBRATION_VERSION", default=False)
         if not skip_version and auto_version is not False:
             if self.meta.cal_version is None and auto_version:
                 self.generate_calibration_version(origin=origin)
@@ -1800,7 +1850,7 @@ class CalibrationModel(DataModel):
             master_cal=master_cal,
             cal_version=self.meta.cal_version,
             origin=self.meta.origin,
-            suffix=suffix
+            suffix=suffix,
         )
 
         self.meta.filename = filename
@@ -1815,13 +1865,13 @@ class CalibrationModel(DataModel):
 
     @staticmethod
     def _generate_filename(
-        instrument_alias : str,
-        datetime_obs : str,
-        cal_type : str,
-        master_cal : bool = False,
-        cal_version : str | None = None,
-        origin : str | None = None,
-        suffix : str | None = None,
+        instrument_alias: str,
+        datetime_obs: str,
+        cal_type: str,
+        master_cal: bool = False,
+        cal_version: str | None = None,
+        origin: str | None = None,
+        suffix: str | None = None,
     ) -> str:
         """
         Create a filename for a calibration data product.
@@ -1832,7 +1882,7 @@ class CalibrationModel(DataModel):
             master_cal : Insert 'master-' before the cal_type if `master_cal=True`.
             cal_version : The version of the calibration file. If None, queries the local cache for the latest version if ``auto_version=True``.
             suffix : optional suffix
-        
+
         Examples
         --------
         'HB.20240924.00000.00.dark.001.fits'
@@ -1879,10 +1929,10 @@ class CalibrationModel(DataModel):
 
         # Version
         if cal_version is not None:
-            if isinstance(origin, str) and origin.lower() == 'local':
+            if isinstance(origin, str) and origin.lower() == "local":
                 cal_version = f"{cal_version}-local"
             filename = f"{filename}.{cal_version}"
-        
+
         # Add suffix
         if suffix is not None:
             filename = f"{filename}_{suffix}"
@@ -1918,7 +1968,7 @@ class CalibrationModel(DataModel):
         """
         return self.make_order_vec()
 
-    def order_index(self, order : int) -> int:
+    def order_index(self, order: int) -> int:
         """
         Return the index of the given order in the order vector.
 

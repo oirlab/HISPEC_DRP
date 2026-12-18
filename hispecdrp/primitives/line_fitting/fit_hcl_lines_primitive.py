@@ -1,23 +1,26 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
+import logging
 
-from ...datamodels.dqflags import LINE_DQ_FLAGS
-from .fit_lines import (fit_lines_gauss, flag_low_amplitude_lines,
-                        flag_fwhm_outliers, flag_redchi2_outliers)
-from ..utils.spectral_utils import delta_pix_to_delta_wave
-from ...utils.resources import get_resource_path
-
-import numpy as np
 from astropy.table import Table
-
+import numpy as np
 import plotly.graph_objects as go
 
-import logging
+from ... import datamodels
+from ...datamodels.dqflags import LINE_DQ_FLAGS
+from ...utils.resources import get_resource_path
+from ..base_primitive import BasePrimitive
+from ..utils.spectral_utils import delta_pix_to_delta_wave
+from .fit_lines import (
+    fit_lines_gauss,
+    flag_fwhm_outliers,
+    flag_low_amplitude_lines,
+    flag_redchi2_outliers,
+)
+
 
 logger = logging.getLogger(__name__)
 
 
-__all__ = ['FitHCLLinesPrimitive']
+__all__ = ["FitHCLLinesPrimitive"]
 
 # Uranium HCL line list, downloaded from Google Drive into the resource cache
 HCL_LINELIST_FILENAME = "HCL_lines_nir.txt"
@@ -88,83 +91,101 @@ class FitHCLLinesPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'lamp_fit',
-        'line_fwhm_pix' : 3.0,
-        'fwhm_bounds' : (1, 6),
-        'mu_bounds' : (-1, 1),
-        'max_fit_window' : 15,
-        'background_poly_deg' : 0,
-        'neighbor_flux_frac' : 0.01,
-        'min_isolation_fwhm' : 2.5,
-        'max_shift_resid' : 0.5,
-        'min_snr' : 5.,
-        'shape_outlier_nsigma' : 5.,
-        'do_fibers' : None,
-        'do_orders' : None,
+        "suffix": "lamp_fit",
+        "line_fwhm_pix": 3.0,
+        "fwhm_bounds": (1, 6),
+        "mu_bounds": (-1, 1),
+        "max_fit_window": 15,
+        "background_poly_deg": 0,
+        "neighbor_flux_frac": 0.01,
+        "min_isolation_fwhm": 2.5,
+        "max_shift_resid": 0.5,
+        "min_snr": 5.0,
+        "shape_outlier_nsigma": 5.0,
+        "do_fibers": None,
+        "do_orders": None,
     }
 
     def _perform(self):
 
         input_model = datamodels.open(self.dataset)
         output_model = datamodels.HCLFitParamsModel.from_datamodels(
-            input_model, include_data=True, primitive=self
+            input_model,
+            include_data=True,
+            primitive=self,
         )
         do_fibers, do_orders = self.get_do_traces(input_model, self.do_fibers, self.do_orders)
         order_start = input_model.meta.order_start
 
         linelist_path = get_resource_path(HCL_LINELIST_FILENAME)
         lamp_wvl, lamp_flux = _read_linelist(linelist_path)
-        logger.info(f'{len(lamp_wvl)} usable lines in the lamp line list')
+        logger.info(f"{len(lamp_wvl)} usable lines in the lamp line list")
 
         for fiber in do_fibers:
-            wave = getattr(input_model, f'wave_fib{fiber}')
-            spec = getattr(input_model, f'spec_fib{fiber}')
-            spec_err = getattr(input_model, f'spec_err_fib{fiber}')
-            spec_dq = getattr(input_model, f'spec_dq_fib{fiber}')
+            wave = getattr(input_model, f"wave_fib{fiber}")
+            spec = getattr(input_model, f"spec_fib{fiber}")
+            spec_err = getattr(input_model, f"spec_err_fib{fiber}")
+            spec_dq = getattr(input_model, f"spec_dq_fib{fiber}")
             xarr = np.arange(wave.shape[1])
 
             # Start from an empty table for the orders being fit (re-runs replace, not append)
-            table_name = f'hcl_fitparams_fib{fiber}'
+            table_name = f"hcl_fitparams_fib{fiber}"
             table = getattr(output_model, table_name)
             if len(table) > 0:
-                keep = ~np.isin(np.asarray(table['ORDER']), np.asarray(list(do_orders)))
+                keep = ~np.isin(np.asarray(table["ORDER"]), np.asarray(list(do_orders)))
                 setattr(output_model, table_name, table[keep])
                 table = getattr(output_model, table_name)
 
             for order in do_orders:
                 oi = np.abs(order - order_start)
                 rows = _fit_order_lines(
-                    xarr, spec[oi], spec_err[oi], spec_dq[oi], wave[oi], lamp_wvl, lamp_flux,
-                    line_fwhm_pix=self.line_fwhm_pix, fwhm_bounds=self.fwhm_bounds,
-                    mu_bounds=self.mu_bounds, max_fit_window=self.max_fit_window,
+                    xarr,
+                    spec[oi],
+                    spec_err[oi],
+                    spec_dq[oi],
+                    wave[oi],
+                    lamp_wvl,
+                    lamp_flux,
+                    line_fwhm_pix=self.line_fwhm_pix,
+                    fwhm_bounds=self.fwhm_bounds,
+                    mu_bounds=self.mu_bounds,
+                    max_fit_window=self.max_fit_window,
                     background_poly_deg=self.background_poly_deg,
                     neighbor_flux_frac=self.neighbor_flux_frac,
                     min_isolation_fwhm=self.min_isolation_fwhm,
                     max_shift_resid=self.max_shift_resid,
                     noiseless=input_model.meta.noiseless,
                 )
-                offs =[r['MU_PIX'] - r['PRED_PIX'] for r in rows if r['LINE_DQ'] == 0]
+                offs = [r["MU_PIX"] - r["PRED_PIX"] for r in rows if r["LINE_DQ"] == 0]
                 n_good = len(offs)
                 for r in rows:
-                    r.pop('PRED_PIX')
-                    r['ORDER'] = order
+                    r.pop("PRED_PIX")
+                    r["ORDER"] = order
                     table.add_row(r)
-                logger.info(f'fiber {fiber}, order {order}: fit {len(rows)} isolated lines, '
-                            f'{n_good} unflagged so far; median offset from input solution '
-                            f'{np.median(offs) if offs else np.nan:+.3f} px')
+                logger.info(
+                    f"fiber {fiber}, order {order}: fit {len(rows)} isolated lines, "
+                    f"{n_good} unflagged so far; median offset from input solution "
+                    f"{np.median(offs) if offs else np.nan:+.3f} px",
+                )
 
-            table.sort(['ORDER', 'MU_PIX'])
-            _flag_fiber_lines(table, spec, spec_dq, order_start, lamp_wvl, self.min_snr,
-                              self.shape_outlier_nsigma)
-            n_good = int(np.sum(np.asarray(table['LINE_DQ']) == 0))
-            logger.info(f'fiber {fiber}: {n_good} of {len(table)} fitted lines are GOOD')
+            table.sort(["ORDER", "MU_PIX"])
+            _flag_fiber_lines(
+                table,
+                spec,
+                spec_dq,
+                order_start,
+                lamp_wvl,
+                self.min_snr,
+                self.shape_outlier_nsigma,
+            )
+            n_good = int(np.sum(np.asarray(table["LINE_DQ"]) == 0))
+            logger.info(f"fiber {fiber}: {n_good} of {len(table)} fitted lines are GOOD")
 
         return dict(output=output_model)
 
-
     def _create_preview(self):
-        output_model = self._output['output']
-        filename = output_model.meta.get('filename', 'HCL fit')
+        output_model = self._output["output"]
+        filename = output_model.meta.get("filename", "HCL fit")
 
         do_fibers, do_orders = self.get_do_traces(output_model, self.do_fibers, self.do_orders)
         do_fibers = list(do_fibers)
@@ -177,36 +198,36 @@ class FitHCLLinesPrimitive(BasePrimitive):
         total_traces = len(do_fibers) * traces_per_fiber
 
         hovertemplate = (
-            'Line %{customdata[0]:d}<br>'
-            'μ = %{x:.2f} px<br>'
-            'λ = %{customdata[1]:.6f} µm<br>'
-            'FWHM = %{customdata[2]:.2f} px<br>'
-            'χ²ᵣ = %{customdata[3]:.2f}<br>'
-            'LINE_DQ = %{customdata[4]:d}'
-            '<extra></extra>'
+            "Line %{customdata[0]:d}<br>"
+            "μ = %{x:.2f} px<br>"
+            "λ = %{customdata[1]:.6f} µm<br>"
+            "FWHM = %{customdata[2]:.2f} px<br>"
+            "χ²ᵣ = %{customdata[3]:.2f}<br>"
+            "LINE_DQ = %{customdata[4]:d}"
+            "<extra></extra>"
         )
 
         def make_title(fiber, order):
-            return f'HCL line fits — Fiber {fiber}, Order {order}  |  {filename}'
+            return f"HCL line fits — Fiber {fiber}, Order {order}  |  {filename}"
 
         fig = go.Figure()
 
         for f_idx, fiber in enumerate(do_fibers):
-            spec = getattr(output_model, f'spec_fib{fiber}')
-            params_table = getattr(output_model, f'hcl_fitparams_fib{fiber}')
+            spec = getattr(output_model, f"spec_fib{fiber}")
+            params_table = getattr(output_model, f"hcl_fitparams_fib{fiber}")
             xarr = np.arange(spec.shape[1])
 
             # Pull table columns out once, filling any masked values
-            t_order = np.asarray(np.ma.filled(params_table['ORDER'], -1))
-            t_mu    = _filled_float(params_table['MU_PIX'])
-            t_wave  = _filled_float(params_table['WAVE'])
-            t_fwhm  = _filled_float(params_table['FWHM_PIX'])
-            t_chi2  = _filled_float(params_table['REDCHI2'])
-            t_num   = np.asarray(np.ma.filled(params_table['LINE_NUM'], -1), dtype=int)
-            t_dq    = np.asarray(np.ma.filled(params_table['LINE_DQ'], 0), dtype=int)
+            t_order = np.asarray(np.ma.filled(params_table["ORDER"], -1))
+            t_mu = _filled_float(params_table["MU_PIX"])
+            t_wave = _filled_float(params_table["WAVE"])
+            t_fwhm = _filled_float(params_table["FWHM_PIX"])
+            t_chi2 = _filled_float(params_table["REDCHI2"])
+            t_num = np.asarray(np.ma.filled(params_table["LINE_NUM"], -1), dtype=int)
+            t_dq = np.asarray(np.ma.filled(params_table["LINE_DQ"], 0), dtype=int)
 
             for o_idx, order in enumerate(do_orders):
-                visible = (f_idx == 0 and o_idx == 0)
+                visible = f_idx == 0 and o_idx == 0
                 oi = np.abs(order - order_start)
                 y = spec[oi, :]
 
@@ -217,43 +238,51 @@ class FitHCLLinesPrimitive(BasePrimitive):
                 else:
                     y0, y1 = 0.0, 1.0
 
-                fig.add_trace(go.Scatter(
-                    x           = xarr,
-                    y           = y,
-                    mode        = 'lines',
-                    name        = f'Spectrum (fiber {fiber})',
-                    line        = dict(color='black', width=1),
-                    legendgroup = 'spec',
-                    showlegend  = True,
-                    visible     = visible,
-                ))
+                fig.add_trace(
+                    go.Scatter(
+                        x=xarr,
+                        y=y,
+                        mode="lines",
+                        name=f"Spectrum (fiber {fiber})",
+                        line=dict(color="black", width=1),
+                        legendgroup="spec",
+                        showlegend=True,
+                        visible=visible,
+                    ),
+                )
 
                 # Lines fitted in this order with a usable center
                 in_order = (t_order == order) & np.isfinite(t_mu)
                 good = in_order & (t_dq == 0)
-                bad  = in_order & (t_dq != 0)
+                bad = in_order & (t_dq != 0)
 
-                for sel, color, label in ((good, 'royalblue', 'Good fit'),
-                                          (bad,  'red',       'Flagged fit')):
+                for sel, color, label in (
+                    (good, "royalblue", "Good fit"),
+                    (bad, "red", "Flagged fit"),
+                ):
                     xs, ys = _vline_segments(t_mu[sel], y0, y1)
                     customdata = np.repeat(
-                        np.column_stack([t_num[sel], t_wave[sel], t_fwhm[sel],
-                                         t_chi2[sel], t_dq[sel]]),
-                        3, axis=0,
+                        np.column_stack(
+                            [t_num[sel], t_wave[sel], t_fwhm[sel], t_chi2[sel], t_dq[sel]],
+                        ),
+                        3,
+                        axis=0,
                     )
-                    fig.add_trace(go.Scatter(
-                        x             = xs,
-                        y             = ys,
-                        mode          = 'lines',
-                        name          = f'{label} ({int(sel.sum())})',
-                        line          = dict(color=color, width=1),
-                        opacity       = 0.7,
-                        customdata    = customdata,
-                        hovertemplate = hovertemplate,
-                        legendgroup   = label,
-                        showlegend    = True,
-                        visible       = visible,
-                    ))
+                    fig.add_trace(
+                        go.Scatter(
+                            x=xs,
+                            y=ys,
+                            mode="lines",
+                            name=f"{label} ({int(sel.sum())})",
+                            line=dict(color=color, width=1),
+                            opacity=0.7,
+                            customdata=customdata,
+                            hovertemplate=hovertemplate,
+                            legendgroup=label,
+                            showlegend=True,
+                            visible=visible,
+                        ),
+                    )
 
         def make_visibility(active_fiber: int, active_order: int) -> list:
             """Full visibility list with only the chosen fiber+order shown."""
@@ -267,11 +296,11 @@ class FitHCLLinesPrimitive(BasePrimitive):
             fiber = do_fibers[f_idx]
             return [
                 dict(
-                    method = 'update',
-                    label  = str(order),
-                    args   = [
-                        {'visible': make_visibility(f_idx, o_idx)},
-                        {'title': make_title(fiber, order)},
+                    method="update",
+                    label=str(order),
+                    args=[
+                        {"visible": make_visibility(f_idx, o_idx)},
+                        {"title": make_title(fiber, order)},
                     ],
                 )
                 for o_idx, order in enumerate(do_orders)
@@ -279,23 +308,23 @@ class FitHCLLinesPrimitive(BasePrimitive):
 
         def make_slider(f_idx: int) -> dict:
             return dict(
-                active       = 0,
-                currentvalue = dict(prefix='Order: ', font=dict(size=14)),
-                pad          = dict(t=50),
-                steps        = make_slider_steps(f_idx),
+                active=0,
+                currentvalue=dict(prefix="Order: ", font=dict(size=14)),
+                pad=dict(t=50),
+                steps=make_slider_steps(f_idx),
             )
 
         # Fiber dropdown: each button jumps to that fiber's first order and swaps
         # in a slider whose steps stay within that fiber.
         dropdown_buttons = [
             dict(
-                label  = f'Fiber {fiber}',
-                method = 'update',
-                args   = [
-                    {'visible': make_visibility(f_idx, 0)},
+                label=f"Fiber {fiber}",
+                method="update",
+                args=[
+                    {"visible": make_visibility(f_idx, 0)},
                     {
-                        'title':   make_title(fiber, do_orders[0]),
-                        'sliders': [make_slider(f_idx)],
+                        "title": make_title(fiber, do_orders[0]),
+                        "sliders": [make_slider(f_idx)],
                     },
                 ],
             )
@@ -303,41 +332,48 @@ class FitHCLLinesPrimitive(BasePrimitive):
         ]
 
         fig.update_layout(
-            title = make_title(do_fibers[0], do_orders[0]),
-            updatemenus = [dict(
-                buttons     = dropdown_buttons,
-                direction   = 'down',
-                showactive  = True,
-                x           = 1.0,
-                xanchor     = 'right',
-                y           = 1.15,
-                yanchor     = 'top',
-                bgcolor     = '#f0f0f0',
-                bordercolor = '#cccccc',
-            )] if len(do_fibers) > 1 else [],
-            sliders       = [make_slider(0)],
-            xaxis         = dict(title='Pixel',       showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
-            yaxis         = dict(title='Flux (e-/s)', showgrid=True, gridcolor='rgba(200,200,200,0.3)'),
-            hovermode     = 'closest',
-            plot_bgcolor  = '#ffffff',
-            paper_bgcolor = '#ffffff',
-            font          = dict(color='#000000'),
-            legend        = dict(bgcolor='#ffffff'),
-            height        = 550,
+            title=make_title(do_fibers[0], do_orders[0]),
+            updatemenus=[
+                dict(
+                    buttons=dropdown_buttons,
+                    direction="down",
+                    showactive=True,
+                    x=1.0,
+                    xanchor="right",
+                    y=1.15,
+                    yanchor="top",
+                    bgcolor="#f0f0f0",
+                    bordercolor="#cccccc",
+                ),
+            ]
+            if len(do_fibers) > 1
+            else [],
+            sliders=[make_slider(0)],
+            xaxis=dict(title="Pixel", showgrid=True, gridcolor="rgba(200,200,200,0.3)"),
+            yaxis=dict(title="Flux (e-/s)", showgrid=True, gridcolor="rgba(200,200,200,0.3)"),
+            hovermode="closest",
+            plot_bgcolor="#ffffff",
+            paper_bgcolor="#ffffff",
+            font=dict(color="#000000"),
+            legend=dict(bgcolor="#ffffff"),
+            height=550,
         )
 
-        base_path        = output_model._generate_output_path(output_dir=self.output_dir, suffix=self.suffix)
-        output_path_html = base_path.replace('.fits', '_preview.html')
+        base_path = output_model._generate_output_path(
+            output_dir=self.output_dir,
+            suffix=self.suffix,
+        )
+        output_path_html = base_path.replace(".fits", "_preview.html")
 
         if self.save_preview:
-            fig.write_html(output_path_html, include_plotlyjs='cdn')
+            fig.write_html(output_path_html, include_plotlyjs="cdn")
 
         if self.show_preview:
             fig.show()
 
-        self._output['preview'] = {
-            'html': output_path_html,
-            'fig':  fig,
+        self._output["preview"] = {
+            "html": output_path_html,
+            "fig": fig,
         }
 
 
@@ -368,11 +404,13 @@ def _vline_segments(x, y0, y1):
 def _read_linelist(path):
     """Line list wavelengths (um, vacuum) and relative fluxes; drops blank or invalid rows."""
     linelist = Table.read(path, format="ascii.cds")
-    wvl = np.ma.filled(np.ma.asarray(linelist['WaveLen'], dtype=float), np.nan) / 1e3  # nm -> um
-    flux = np.ma.filled(np.ma.asarray(linelist['RFlux'], dtype=float), np.nan)
+    wvl = np.ma.filled(np.ma.asarray(linelist["WaveLen"], dtype=float), np.nan) / 1e3  # nm -> um
+    flux = np.ma.filled(np.ma.asarray(linelist["RFlux"], dtype=float), np.nan)
     ok = np.isfinite(wvl) & (wvl > 0) & np.isfinite(flux) & (flux > 0)
     if not np.all(ok):
-        logger.warning(f'Dropping {np.sum(~ok)} line-list rows with missing or invalid wavelength/flux')
+        logger.warning(
+            f"Dropping {np.sum(~ok)} line-list rows with missing or invalid wavelength/flux",
+        )
     s = np.argsort(wvl[ok])
     return wvl[ok][s], flux[ok][s]
 
@@ -422,9 +460,24 @@ def _smooth_offset(x, y, deg=2, nsigma=3.0, n_iter=5):
     return lambda t: np.polyval(coeffs, np.asarray(t, dtype=float))
 
 
-def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
-                     line_fwhm_pix, fwhm_bounds, mu_bounds, max_fit_window, background_poly_deg,
-                     neighbor_flux_frac, min_isolation_fwhm, max_shift_resid, noiseless=None):
+def _fit_order_lines(
+    xarr,
+    spec,
+    spec_err,
+    spec_dq,
+    wave,
+    lamp_wvl,
+    lamp_flux,
+    line_fwhm_pix,
+    fwhm_bounds,
+    mu_bounds,
+    max_fit_window,
+    background_poly_deg,
+    neighbor_flux_frac,
+    min_isolation_fwhm,
+    max_shift_resid,
+    noiseless=None,
+):
     """Fit the isolated lines of one order. Returns one row dict per fitted line (no 'ORDER').
 
     ``noiseless`` is passed to :func:`fit_lines_gauss`: noiseless lines get zero errors.
@@ -444,10 +497,20 @@ def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
 
     # 2) Fit; each window stops 1.5 FWHM short of the nearest neighbour
     half = np.minimum(d_nn - 1.5 * line_fwhm_pix, max_fit_window / 2)
-    results = fit_lines_gauss(xarr, spec, spec_err, spec_dq, pred, fwhm_bounds=fwhm_bounds,
-                              mu_bounds=mu_bounds, max_fit_window=max_fit_window,
-                              background_poly_deg=background_poly_deg,
-                              half_windows=half, absorption=False, noiseless=noiseless)
+    results = fit_lines_gauss(
+        xarr,
+        spec,
+        spec_err,
+        spec_dq,
+        pred,
+        fwhm_bounds=fwhm_bounds,
+        mu_bounds=mu_bounds,
+        max_fit_window=max_fit_window,
+        background_poly_deg=background_poly_deg,
+        half_windows=half,
+        absorption=False,
+        noiseless=noiseless,
+    )
     mu = np.array([r.mu for r in results])
     fwhm = np.array([r.fwhm for r in results])
 
@@ -468,38 +531,53 @@ def _fit_order_lines(xarr, spec, spec_err, spec_dq, wave, lamp_wvl, lamp_flux,
 
     rows = []
     for i, r in enumerate(results):
-        rows.append({
-            'AMPLITUDE' : r.amplitude, 'AMPLITUDE_ERR' : r.amplitude_err,
-            'MU_PIX' : r.mu, 'MU_ERR_PIX' : r.mu_err,
-            'FWHM_PIX' : r.fwhm, 'FWHM_ERR_PIX' : r.fwhm_err,
-            'REDCHI2' : r.redchi2,
-            'LINE_NUM' : idx[i], 'WAVE' : lamp_wvl[idx[i]],
-            'FWHM_WAVE' : delta_pix_to_delta_wave(r.fwhm, r.mu, wave),
-            'FWHM_ERR_WAVE' : delta_pix_to_delta_wave(r.fwhm_err, r.mu, wave),
-            'MU_ERR_WAVE' : delta_pix_to_delta_wave(r.mu_err, r.mu, wave),
-            'LINE_DQ' : LINE_DQ_FLAGS['POOR_FIT'] if suspect[i] else np.uint8(0),
-            'PRED_PIX' : pred[i],   # for the per-order log; removed before the row is stored
-        })
+        rows.append(
+            {
+                "AMPLITUDE": r.amplitude,
+                "AMPLITUDE_ERR": r.amplitude_err,
+                "MU_PIX": r.mu,
+                "MU_ERR_PIX": r.mu_err,
+                "FWHM_PIX": r.fwhm,
+                "FWHM_ERR_PIX": r.fwhm_err,
+                "REDCHI2": r.redchi2,
+                "LINE_NUM": idx[i],
+                "WAVE": lamp_wvl[idx[i]],
+                "FWHM_WAVE": delta_pix_to_delta_wave(r.fwhm, r.mu, wave),
+                "FWHM_ERR_WAVE": delta_pix_to_delta_wave(r.fwhm_err, r.mu, wave),
+                "MU_ERR_WAVE": delta_pix_to_delta_wave(r.mu_err, r.mu, wave),
+                "LINE_DQ": LINE_DQ_FLAGS["POOR_FIT"] if suspect[i] else np.uint8(0),
+                "PRED_PIX": pred[i],  # for the per-order log; removed before the row is stored
+            },
+        )
     return rows
 
 
 def _flag_fiber_lines(table, spec, spec_dq, order_start, lamp_wvl, min_snr, shape_nsigma):
     """Flags that compare lines with each other across the whole fiber."""
     # REDCHI2 is NaN for every line of a noiseless spectrum, so it doesn't mark a failed fit
-    num_cols = [c for c in table.itercols() if c.dtype.kind in 'fc' and c.name != 'REDCHI2']
+    num_cols = [c for c in table.itercols() if c.dtype.kind in "fc" and c.name != "REDCHI2"]
     nan_mask = np.logical_or.reduce([np.isnan(np.asarray(c, dtype=float)) for c in num_cols])
-    table['LINE_DQ'][nan_mask] |= LINE_DQ_FLAGS['FIT_FAILURE']
+    table["LINE_DQ"][nan_mask] |= LINE_DQ_FLAGS["FIT_FAILURE"]
 
     low_snr = flag_low_amplitude_lines(
-        table['ORDER'], table['MU_PIX'], table['AMPLITUDE'], table['FWHM_PIX'],
-        spec, spec_dq, order_start, snr_threshold=min_snr,
+        table["ORDER"],
+        table["MU_PIX"],
+        table["AMPLITUDE"],
+        table["FWHM_PIX"],
+        spec,
+        spec_dq,
+        order_start,
+        snr_threshold=min_snr,
     )
-    table['LINE_DQ'][low_snr] |= LINE_DQ_FLAGS['LOW_SNR']
+    table["LINE_DQ"][low_snr] |= LINE_DQ_FLAGS["LOW_SNR"]
 
     # Shape outliers, judged among the lines that are otherwise fine
     ok = np.flatnonzero(~nan_mask & ~low_snr)
     sub = table[ok]
     shape_bad = np.zeros(len(table), dtype=bool)
-    shape_bad[ok] = (flag_redchi2_outliers(sub['REDCHI2'], sub['AMPLITUDE'], nsigma=shape_nsigma)
-                     | flag_fwhm_outliers(sub['FWHM_PIX'], lamp_wvl[sub['LINE_NUM']], nsigma=shape_nsigma))
-    table['LINE_DQ'][shape_bad] |= LINE_DQ_FLAGS['POOR_FIT']
+    shape_bad[ok] = flag_redchi2_outliers(
+        sub["REDCHI2"],
+        sub["AMPLITUDE"],
+        nsigma=shape_nsigma,
+    ) | flag_fwhm_outliers(sub["FWHM_PIX"], lamp_wvl[sub["LINE_NUM"]], nsigma=shape_nsigma)
+    table["LINE_DQ"][shape_bad] |= LINE_DQ_FLAGS["POOR_FIT"]

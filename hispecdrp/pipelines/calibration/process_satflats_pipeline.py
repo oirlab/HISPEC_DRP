@@ -1,17 +1,28 @@
-from hispecdrp import datamodels
-from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import (DQInitPrimitive, CheckSaturationPrimitive, NonlinearCorrectionPrimitive,
-                           JumpDetectionPrimitive, FitRampPrimitive, DarkSubtractionPrimitive,
-                           BiasSubtractionPrimitive, DetectorFlatCorrectionPrimitive, GainCorrectionPrimitive,
-                           MakeSaturationPrimitive, MakeNonLinPrimitive,
-                           RegisterCalibrationPrimitive,
-                           CoaddFramesPrimitive)
-from typing import Sequence
+from collections.abc import Sequence
 import logging
+
+from hispecdrp import datamodels
+
+from ...primitives import (
+    BiasSubtractionPrimitive,
+    CheckSaturationPrimitive,
+    DarkSubtractionPrimitive,
+    DetectorFlatCorrectionPrimitive,
+    DQInitPrimitive,
+    FitRampPrimitive,
+    GainCorrectionPrimitive,
+    JumpDetectionPrimitive,
+    MakeNonLinPrimitive,
+    MakeSaturationPrimitive,
+    NonlinearCorrectionPrimitive,
+    RegisterCalibrationPrimitive,
+)
+from ..calibration_pipeline_base import CalibrationPipeline
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['ProcessSatFlatsPipeline']
+__all__ = ["ProcessSatFlatsPipeline"]
 
 
 class ProcessSatFlatsPipeline(CalibrationPipeline):
@@ -38,19 +49,19 @@ class ProcessSatFlatsPipeline(CalibrationPipeline):
     """
 
     PRIMITIVES = {
-        'dq_init': DQInitPrimitive,
-        'make_saturation': MakeSaturationPrimitive,
-        'register_saturation_cal' : RegisterCalibrationPrimitive,
-        'saturation_check': CheckSaturationPrimitive,
-        'bias_sub': BiasSubtractionPrimitive,
-        'make_nonlin': MakeNonLinPrimitive,
-        'register_nonlin_cal' : RegisterCalibrationPrimitive,
-        'nonlin_corr': NonlinearCorrectionPrimitive,
-        'jump_detec': JumpDetectionPrimitive,
-        'ramp_fit': FitRampPrimitive,
-        'dark_sub': DarkSubtractionPrimitive,
-        'gain_corr': GainCorrectionPrimitive,
-        'detflat_corr': DetectorFlatCorrectionPrimitive,
+        "dq_init": DQInitPrimitive,
+        "make_saturation": MakeSaturationPrimitive,
+        "register_saturation_cal": RegisterCalibrationPrimitive,
+        "saturation_check": CheckSaturationPrimitive,
+        "bias_sub": BiasSubtractionPrimitive,
+        "make_nonlin": MakeNonLinPrimitive,
+        "register_nonlin_cal": RegisterCalibrationPrimitive,
+        "nonlin_corr": NonlinearCorrectionPrimitive,
+        "jump_detec": JumpDetectionPrimitive,
+        "ramp_fit": FitRampPrimitive,
+        "dark_sub": DarkSubtractionPrimitive,
+        "gain_corr": GainCorrectionPrimitive,
+        "detflat_corr": DetectorFlatCorrectionPrimitive,
     }
 
     def _perform(self):
@@ -58,14 +69,14 @@ class ProcessSatFlatsPipeline(CalibrationPipeline):
         # Making sure that the input is a list of models for processing
         if isinstance(self.dataset, (datamodels.DataModel, str)):
             _input_list = [self.dataset]
-        if  isinstance(self.dataset, Sequence):
+        if isinstance(self.dataset, Sequence):
             _input_list = self.dataset
 
         # First, loop over all inputs to apply DQ init, saturation check, and bias subtraction
         results = []
         logger.info(f"Looping over a list of {len(_input_list)} inputs to apply dq_init.")
         for k, _input in enumerate(_input_list):
-            logger.info(f"Processing input {k+1}/{len(_input_list)}: {_input}")
+            logger.info(f"Processing input {k + 1}/{len(_input_list)}: {_input}")
             model_to_process = datamodels.open(_input)
             _result = self.dq_init.apply(model_to_process)
             results.append(_result)
@@ -76,9 +87,9 @@ class ProcessSatFlatsPipeline(CalibrationPipeline):
         # Register the nonlinear correction calibration to the calibration database
         # self.register_nonlin_cal.apply(nonlin_result)
 
-        logger.info(f"Continue loop over inputs to apply saturation check.")
+        logger.info("Continue loop over inputs to apply saturation check.")
         for k, _result in enumerate(results):
-            logger.info(f"Processing input {k+1}/{len(results)}: {_result}")
+            logger.info(f"Processing input {k + 1}/{len(results)}: {_result}")
             _result = self.saturation_check.apply(_result)
             _result = self.bias_sub.apply(_result)
             results[k] = _result
@@ -89,9 +100,11 @@ class ProcessSatFlatsPipeline(CalibrationPipeline):
         # Register the nonlinear correction calibration to the calibration database
         # self.register_nonlin_cal.apply(nonlin_result)
 
-        logger.info(f"Continue loop over inputs to apply bias, nonlin_corr, jump_detec, ramp_fit, dark_sub, gain_corr, and detflat_corr.")
+        logger.info(
+            "Continue loop over inputs to apply bias, nonlin_corr, jump_detec, ramp_fit, dark_sub, gain_corr, and detflat_corr.",
+        )
         for k, _result in enumerate(results):
-            logger.info(f"Processing input {k+1}/{len(results)}: {_result}")
+            logger.info(f"Processing input {k + 1}/{len(results)}: {_result}")
             _result = self.nonlin_corr.apply(_result)
             _result = self.jump_detec.apply(_result)
             _result = self.ramp_fit.apply(_result)
@@ -100,4 +113,6 @@ class ProcessSatFlatsPipeline(CalibrationPipeline):
             _result = self.detflat_corr.apply(_result)
             results[k] = _result
 
-        return dict(output=dict(results=results, nonlin=nonlin_result, saturation=saturation_result))
+        return dict(
+            output=dict(results=results, nonlin=nonlin_result, saturation=saturation_result),
+        )

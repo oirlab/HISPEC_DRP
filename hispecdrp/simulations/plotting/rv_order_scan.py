@@ -3,10 +3,10 @@
 from pathlib import Path
 from typing import Any
 
-import matplotlib.pyplot as plt
-import numpy as np
 from astropy.table import Table
 from matplotlib.backends.backend_pdf import PdfPages
+import matplotlib.pyplot as plt
+import numpy as np
 
 
 def write_per_order_rv_scan_report(
@@ -36,7 +36,7 @@ def write_per_order_rv_scan_report(
         order_csv = Path(order_csv)
         if not order_csv.is_file():
             raise FileNotFoundError(
-                f"Missing {order_csv}. Run the stellar-RV section first."
+                f"Missing {order_csv}. Run the stellar-RV section first.",
             )
         order_table = Table.read(order_csv)
 
@@ -88,7 +88,7 @@ def write_per_order_rv_scan_report(
         ax.legend(title="order (sample)", fontsize=7, loc="upper left")
 
         ax = axes[1]
-        for i, od in enumerate(orders):
+        for i in range(len(orders)):
             ax.plot(
                 injects,
                 bias_mat[i],
@@ -133,9 +133,7 @@ def write_per_order_rv_scan_report(
                 if not np.isfinite(n):
                     continue
                 b = bias_mat[i, j]
-                txt_color = (
-                    "white" if (np.isfinite(b) and abs(b) > 0.55 * vmax) else "black"
-                )
+                txt_color = "white" if (np.isfinite(b) and abs(b) > 0.55 * vmax) else "black"
                 ax.text(
                     j,
                     i,
@@ -173,7 +171,7 @@ def write_per_order_rv_scan_report(
         ax.set_ylabel("echelle order")
         ax.set_title(
             "Per-order bias heatmap (recovered − injected)\n"
-            f"cell numeral = {n_col}  |  gold border = {n_col} change ({n_changes} edges)"
+            f"cell numeral = {n_col}  |  gold border = {n_col} change ({n_changes} edges)",
         )
         cb = fig.colorbar(im, ax=ax, pad=0.02)
         cb.set_label("bias (m/s)")

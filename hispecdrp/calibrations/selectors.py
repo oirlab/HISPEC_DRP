@@ -1,25 +1,28 @@
-from koa_middleware import LocalCalibrationDB
-from koa_middleware.selector_base import CalibrationSelector
-from ..datamodels import MetaModel
-
 import os
 
+from koa_middleware import LocalCalibrationDB
+from koa_middleware.selector_base import CalibrationSelector
+
+from ..datamodels import MetaModel
+
+
 __all__ = [
-    'DQSelector',
-    'SaturationSelector',
-    'DarkSelector',
-    'BiasSelector',
-    'ReadNoiseSelector',
-    'NonlinearCorrectionSelector',
-    'DetectorFlatSelector',
-    'FiberFlatSelector',
-    'GainSelector',
-    'WavelengthSolutionSelector',
-    'ReferenceEtalonSelector',
-    'TracePosSelector',
-    'TraceProfSelector',
-    'LSFSelector',
+    "DQSelector",
+    "SaturationSelector",
+    "DarkSelector",
+    "BiasSelector",
+    "ReadNoiseSelector",
+    "NonlinearCorrectionSelector",
+    "DetectorFlatSelector",
+    "FiberFlatSelector",
+    "GainSelector",
+    "WavelengthSolutionSelector",
+    "ReferenceEtalonSelector",
+    "TracePosSelector",
+    "TraceProfSelector",
+    "LSFSelector",
 ]
+
 
 class HISPECCalibrationSelector(CalibrationSelector):
     """
@@ -27,7 +30,13 @@ class HISPECCalibrationSelector(CalibrationSelector):
     Implements common selection logic based on origin, version, and master calibration status
     """
 
-    def __init__(self, origin : str = "ANY", cal_version : str | None = 'LATEST', master_cal : bool | str | None = None, **kwargs):
+    def __init__(
+        self,
+        origin: str = "ANY",
+        cal_version: str | None = "LATEST",
+        master_cal: bool | str | None = None,
+        **kwargs,
+    ):
         """
         Initialize the selector with optional filtering parameters.
 
@@ -46,23 +55,23 @@ class HISPECCalibrationSelector(CalibrationSelector):
         if cal_version is not None:
             self.cal_version = cal_version
         else:
-            self.cal_version = os.getenv('HISPECDRP_CALIBRATION_VERSION')
+            self.cal_version = os.getenv("HISPECDRP_CALIBRATION_VERSION")
         if master_cal is not None:
             self.master_cal = master_cal
         else:
-            self.master_cal = os.getenv('HISPECDRP_MASTER_CAL')
+            self.master_cal = os.getenv("HISPECDRP_MASTER_CAL")
 
-    def select_best(self, input, candidates : list[dict] | dict, **kwargs) -> dict | None:
+    def select_best(self, input, candidates: list[dict] | dict, **kwargs) -> dict | None:
         """
         Select the best calibration(s) based on the candidates.
         The default implementation does the following:
 
             - If `candidates` is a list, it applies the origin and versions filters and returns the first candidate if available, or `None` if the list is empty.
             - If `candidates` is not a list (e.g., a single dict), it returns the element as is.
-        
+
         The input ordering is preserved.
         This can optionally be overridden by subclasses, but care should be taken in doing so to maintain the expected behavior.
-        
+
         Parameters
         ----------
         input
@@ -72,7 +81,7 @@ class HISPECCalibrationSelector(CalibrationSelector):
             Candidate calibrations returned from `get_candidates()`.
         **kwargs
             Additional filtering parameters as necessary.
-        
+
         Returns
         -------
         dict | None
@@ -83,21 +92,21 @@ class HISPECCalibrationSelector(CalibrationSelector):
             return None
         if type(candidates) in (dict, None):
             return candidates
-        
+
         candidates = self._filter_origin(candidates)
         if len(candidates) == 0:
             return None
         candidates = self._filter_master(candidates)
         if len(candidates) == 0:
             return None
-        
+
         cal0 = candidates[0]
         candidates_family = []
         for cal in candidates:
             # Check if next cal is in same version family
             # HACK: Spectrograph, cal_type, master_cal already filtered correctly, only need to check date time obs
             # This is a temporary workaround since get_version_family_column_names is implemented in the store and not accessible here.
-            if cal0['datetime_obs'] == cal['datetime_obs']:
+            if cal0["datetime_obs"] == cal["datetime_obs"]:
                 candidates_family.append(cal)
 
         # Narrowed down to single version family, now safely filter by version
@@ -106,7 +115,7 @@ class HISPECCalibrationSelector(CalibrationSelector):
 
         return result
 
-    def _filter_origin(self, rows : list[dict], origin : str | None = None) -> list[dict]:
+    def _filter_origin(self, rows: list[dict], origin: str | None = None) -> list[dict]:
         """
         Filter the candidate rows based on the origin.
 
@@ -128,13 +137,15 @@ class HISPECCalibrationSelector(CalibrationSelector):
         if origin in ("ANY", None):
             return rows
         elif origin == "LOCAL":
-            return [row for row in rows if row['origin'] == "LOCAL"]
+            return [row for row in rows if row["origin"] == "LOCAL"]
         elif origin == "REMOTE":
-            return [row for row in rows if row['origin'] == "REMOTE"]
+            return [row for row in rows if row["origin"] == "REMOTE"]
         else:
-            raise ValueError(f"Invalid origin filter: {origin}. Must be 'ANY', 'LOCAL', or 'REMOTE'.")
-        
-    def _filter_version(self, rows : list[dict], cal_version : str | None = None) -> list[dict]:
+            raise ValueError(
+                f"Invalid origin filter: {origin}. Must be 'ANY', 'LOCAL', or 'REMOTE'.",
+            )
+
+    def _filter_version(self, rows: list[dict], cal_version: str | None = None) -> list[dict]:
         """
         Filter the candidate rows based on the calibration version.
 
@@ -159,7 +170,7 @@ class HISPECCalibrationSelector(CalibrationSelector):
         # Extract all versions. Remote / legacy rows may have cal_version=None;
         # treat missing versions as older than any explicit string so LATEST /
         # rollback comparisons never mix str and NoneType.
-        versions = [row['cal_version'] for row in rows]
+        versions = [row["cal_version"] for row in rows]
 
         def _version_sort_key(v):
             if v is None:
@@ -170,14 +181,10 @@ class HISPECCalibrationSelector(CalibrationSelector):
         if cal_version in (None, "ANY", "LATEST"):
             vmax = max(versions, key=_version_sort_key)
             return [row for row, v in zip(rows, versions) if v == vmax]
-        
+
         # If specific version provided, filter by that version
-        if (
-            isinstance(cal_version, str)
-            and len(cal_version) == 3
-            and cal_version.isdigit()
-        ):
-            return [row for row in rows if row['cal_version'] == cal_version]
+        if isinstance(cal_version, str) and len(cal_version) == 3 and cal_version.isdigit():
+            return [row for row in rows if row["cal_version"] == cal_version]
 
         # If version is a negative integer, roll back to previous version
         if (
@@ -190,20 +197,17 @@ class HISPECCalibrationSelector(CalibrationSelector):
             if -n > len(unique_versions):
                 return []  # Not enough versions available
             target_version = unique_versions[-n]
-            return [row for row in rows if row['cal_version'] == target_version]
-        
-        if (
-            isinstance(cal_version, int)
-            and cal_version < 0
-        ):
+            return [row for row in rows if row["cal_version"] == target_version]
+
+        if isinstance(cal_version, int) and cal_version < 0:
             n = cal_version
             unique_versions = sorted(set(versions), key=_version_sort_key, reverse=True)
             if -n > len(unique_versions):
                 return []  # Not enough versions available
             target_version = unique_versions[-n]
-            return [row for row in rows if row['cal_version'] == target_version]
-    
-    def _filter_master(self, rows : list[dict], master_cal : bool | None = None) -> list[dict]:
+            return [row for row in rows if row["cal_version"] == target_version]
+
+    def _filter_master(self, rows: list[dict], master_cal: bool | None = None) -> list[dict]:
         """
         Filter the candidate rows to only include master calibrations.
 
@@ -221,24 +225,27 @@ class HISPECCalibrationSelector(CalibrationSelector):
             master_cal = self.master_cal
 
         if master_cal is True:
-            return [row for row in rows if row['master_cal'] == 1]
+            return [row for row in rows if row["master_cal"] == 1]
         elif master_cal is False:
-            return [row for row in rows if row['master_cal'] == 0]
+            return [row for row in rows if row["master_cal"] == 0]
         elif master_cal in ("ANY", None):
             return rows
         elif isinstance(master_cal, str):
             master_cal = master_cal.upper()
             if master_cal == "PREFER":
-                master_cals = [row for row in rows if row['master_cal'] == 1]
+                master_cals = [row for row in rows if row["master_cal"] == 1]
                 if master_cals:
                     return master_cals
                 else:
-                    non_master_cals = [row for row in rows if row['master_cal'] == 0]
+                    non_master_cals = [row for row in rows if row["master_cal"] == 0]
                     return non_master_cals
             else:
-                raise ValueError(f"Invalid master_cal filter: {master_cal}. Must be 'PREFER', 'ANY', True, or False.")
+                raise ValueError(
+                    f"Invalid master_cal filter: {master_cal}. Must be 'PREFER', 'ANY', True, or False.",
+                )
         else:
             return rows
+
 
 class DQSelector(HISPECCalibrationSelector):
     """
@@ -253,7 +260,7 @@ class DQSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -264,12 +271,13 @@ class DQSelector(HISPECCalibrationSelector):
                 "cal_type": "dq",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class SaturationSelector(HISPECCalibrationSelector):
     """
@@ -285,7 +293,7 @@ class SaturationSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -296,12 +304,13 @@ class SaturationSelector(HISPECCalibrationSelector):
                 "cal_type": "saturation",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class DarkSelector(HISPECCalibrationSelector):
     """
@@ -316,7 +325,7 @@ class DarkSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -329,10 +338,11 @@ class DarkSelector(HISPECCalibrationSelector):
                 "spec": meta["spectrograph"],
                 "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class TracePosSelector(HISPECCalibrationSelector):
     """
@@ -348,7 +358,7 @@ class TracePosSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -359,12 +369,13 @@ class TracePosSelector(HISPECCalibrationSelector):
                 "cal_type": "tracepos",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class TraceProfSelector(HISPECCalibrationSelector):
     """
@@ -380,7 +391,7 @@ class TraceProfSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -391,12 +402,13 @@ class TraceProfSelector(HISPECCalibrationSelector):
                 "cal_type": "traceprof",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class BiasSelector(HISPECCalibrationSelector):
     """
@@ -412,7 +424,7 @@ class BiasSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -423,12 +435,13 @@ class BiasSelector(HISPECCalibrationSelector):
                 "cal_type": "bias",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class ReadNoiseSelector(HISPECCalibrationSelector):
     """
@@ -444,7 +457,7 @@ class ReadNoiseSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -455,12 +468,13 @@ class ReadNoiseSelector(HISPECCalibrationSelector):
                 "cal_type": "rn",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class NonlinearCorrectionSelector(HISPECCalibrationSelector):
     """
@@ -479,7 +493,7 @@ class NonlinearCorrectionSelector(HISPECCalibrationSelector):
       silently pick a competing KOA master
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -490,26 +504,27 @@ class NonlinearCorrectionSelector(HISPECCalibrationSelector):
                 "cal_type": "nonlin",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
 
-    def select_best(self, input, candidates : list[dict] | dict, **kwargs) -> dict | None:
+    def select_best(self, input, candidates: list[dict] | dict, **kwargs) -> dict | None:
         """Prefer sim-matched nonlin when it is among the candidates."""
         if isinstance(candidates, list) and candidates:
             tag = "sim_matched_nonlin"
             preferred = [
                 c
                 for c in candidates
-                if tag in str(c.get("note") or "")
-                or tag in str(c.get("filename") or "")
+                if tag in str(c.get("note") or "") or tag in str(c.get("filename") or "")
             ]
             if preferred:
                 return super().select_best(input, preferred, **kwargs)
-        return super().select_best(input, candidates, **kwargs) 
+        return super().select_best(input, candidates, **kwargs)
+
+
 class FiberFlatSelector(HISPECCalibrationSelector):
     """
     Selector for fiber-flat calibration files.
@@ -519,7 +534,7 @@ class FiberFlatSelector(HISPECCalibrationSelector):
     is not chosen for a fiber-1 / fiber-3 exposure on the same night.
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -530,9 +545,9 @@ class FiberFlatSelector(HISPECCalibrationSelector):
                 "cal_type": "fiberflat",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
@@ -562,7 +577,7 @@ class FiberFlatSelector(HISPECCalibrationSelector):
                 fibers.append(fib)
         return fibers
 
-    def select_best(self, input, candidates : list[dict] | dict, **kwargs) -> dict | None:
+    def select_best(self, input, candidates: list[dict] | dict, **kwargs) -> dict | None:
         rows = candidates if isinstance(candidates, list) else [candidates]
         science_fibers = self._science_fibers_from_input(input)
         if science_fibers:
@@ -579,6 +594,7 @@ class FiberFlatSelector(HISPECCalibrationSelector):
                 return super().select_best(input, preferred, **kwargs)
         return super().select_best(input, candidates, **kwargs)
 
+
 class DetectorFlatSelector(HISPECCalibrationSelector):
     """
     Selector for detector flat calibration files.
@@ -593,7 +609,7 @@ class DetectorFlatSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -604,12 +620,13 @@ class DetectorFlatSelector(HISPECCalibrationSelector):
                 "cal_type": "detflat",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class GainSelector(HISPECCalibrationSelector):
     """
@@ -625,7 +642,7 @@ class GainSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -638,10 +655,11 @@ class GainSelector(HISPECCalibrationSelector):
                 "spec": meta["spectrograph"],
                 "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
+
 
 class WavelengthSolutionSelector(HISPECCalibrationSelector):
     """
@@ -666,16 +684,26 @@ class WavelengthSolutionSelector(HISPECCalibrationSelector):
         The type of wavelength calibration to select as a fallback. Default: None
     """
 
-    def __init__(self, cal_type : str = 'lfc_wavesol', fallback_cal_types : str | None = None):
+    def __init__(self, cal_type: str = "lfc_wavesol", fallback_cal_types: str | None = None):
         super().__init__()
         self.cal_type = cal_type
         if fallback_cal_types is not None:
             self.fallback_cal_types = fallback_cal_types
         else:
             # 'sim_wavesol' is the old name of 'zemax_wavesol', for records registered before the rename.
-            self.fallback_cal_types = ['hcl_wavesol', 'gascell_wavesol', 'zemax_wavesol', 'sim_wavesol']
+            self.fallback_cal_types = [
+                "hcl_wavesol",
+                "gascell_wavesol",
+                "zemax_wavesol",
+                "sim_wavesol",
+            ]
 
-    def _rows_for_cal_type(self, cal_type : str, meta : MetaModel, db : LocalCalibrationDB) -> list[dict]:
+    def _rows_for_cal_type(
+        self,
+        cal_type: str,
+        meta: MetaModel,
+        db: LocalCalibrationDB,
+    ) -> list[dict]:
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -686,20 +714,20 @@ class WavelengthSolutionSelector(HISPECCalibrationSelector):
                 "cal_type": cal_type,
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
         return list(rows)
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         for cal_type in (self.cal_type, *self.fallback_cal_types):
             rows = self._rows_for_cal_type(cal_type, meta, db)
             if rows:
                 return rows
         return []
 
-    def select_best(self, input, candidates : list[dict] | dict, **kwargs) -> dict | None:
+    def select_best(self, input, candidates: list[dict] | dict, **kwargs) -> dict | None:
         """Prefer packaged sim-HDF line-ZP WAVE when it is among the candidates."""
         if isinstance(candidates, list) and candidates:
             # Keep this string match local (no simulations import) to avoid cycles.
@@ -707,12 +735,12 @@ class WavelengthSolutionSelector(HISPECCalibrationSelector):
             preferred = [
                 c
                 for c in candidates
-                if tag in str(c.get("note") or "")
-                or tag in str(c.get("filename") or "")
+                if tag in str(c.get("note") or "") or tag in str(c.get("filename") or "")
             ]
             if preferred:
                 return super().select_best(input, preferred, **kwargs)
         return super().select_best(input, candidates, **kwargs)
+
 
 class ReferenceEtalonSelector(HISPECCalibrationSelector):
     """
@@ -727,7 +755,7 @@ class ReferenceEtalonSelector(HISPECCalibrationSelector):
     - Closest in observation time
     """
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -738,13 +766,14 @@ class ReferenceEtalonSelector(HISPECCalibrationSelector):
                 "cal_type": "ref_etalon",
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)
-    
+
+
 class LSFSelector(HISPECCalibrationSelector):
     """
     Selector for LSF calibration files.
@@ -763,11 +792,11 @@ class LSFSelector(HISPECCalibrationSelector):
         The type of wavelength calibration to select. Default: lsf
     """
 
-    def __init__(self, cal_type : str = 'lsf'):
+    def __init__(self, cal_type: str = "lsf"):
         super().__init__()
         self.cal_type = cal_type
 
-    def get_candidates(self, meta : MetaModel, db : LocalCalibrationDB):
+    def get_candidates(self, meta: MetaModel, db: LocalCalibrationDB):
         rows = db.rows_where(
             """
             cal_type = :cal_type AND
@@ -778,9 +807,9 @@ class LSFSelector(HISPECCalibrationSelector):
                 "cal_type": self.cal_type,
                 "era": meta["instrument_era"],
                 "spec": meta["spectrograph"],
-                "mjd_start": meta["mjd_start"]
+                "mjd_start": meta["mjd_start"],
             },
-            order_by="ABS(mjd_start - :mjd_start)"
+            order_by="ABS(mjd_start - :mjd_start)",
         )
 
         return list(rows)

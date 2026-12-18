@@ -8,22 +8,24 @@ that probes Numba for the maximum allowed thread count (cached). On some CI runn
 Numba caps parallel threads at 2 even when ``os.cpu_count()`` is higher; clamping
 avoids ``ValueError`` from ``set_num_threads``.
 """
+
+from contextlib import contextmanager
 import ctypes
 import os
-import numpy as np
-from contextlib import contextmanager
 
 from numba import get_num_threads, njit, prange, set_num_threads
+import numpy as np
+
 
 _CTYPES_TO_NP = {
-    ctypes.c_float:   np.float32,
-    ctypes.c_double:  np.float64,
-    ctypes.c_int32:   np.int32,
-    ctypes.c_uint32:  np.uint32,
-    ctypes.c_int16:   np.int16,
-    ctypes.c_uint16:  np.uint16,
-    ctypes.c_int8:    np.int8,
-    ctypes.c_uint8:   np.uint8,
+    ctypes.c_float: np.float32,
+    ctypes.c_double: np.float64,
+    ctypes.c_int32: np.int32,
+    ctypes.c_uint32: np.uint32,
+    ctypes.c_int16: np.int16,
+    ctypes.c_uint16: np.uint16,
+    ctypes.c_int8: np.int8,
+    ctypes.c_uint8: np.uint8,
 }
 
 __all__ = [

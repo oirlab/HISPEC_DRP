@@ -1,20 +1,22 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-import numpy as np
-from ...datamodels.dqflags import DQ_FLAGS
-from typing import Sequence
+from collections.abc import Sequence
 from copy import copy
-from ...utils.parallelization_utils import numba_thread_scope
 
+from numba import njit, prange
+import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from numba import njit, prange
+from ... import datamodels
+from ...datamodels.dqflags import DQ_FLAGS
+from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
 
-__all__ = ['MakeDarkPrimitive']
 
-HOT_FLAG =  DQ_FLAGS['HOT']
+__all__ = ["MakeDarkPrimitive"]
+
+HOT_FLAG = DQ_FLAGS["HOT"]
 DO_NOT_USE_FLAG = DQ_FLAGS["DO_NOT_USE"]
+
 
 class MakeDarkPrimitive(BasePrimitive):
     """
@@ -38,13 +40,15 @@ class MakeDarkPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'output_model' : 'DarkModel',
-        'hot_pixel_threshold' : 5,  # e-/s,  Threshold above which pixels are bad
+        "output_model": "DarkModel",
+        "hot_pixel_threshold": 5,  # e-/s,  Threshold above which pixels are bad
     }
 
     def _perform(self):
-        if  isinstance(self.dataset, Sequence):
-            raise ValueError("Rate maps must be combined before computing the detector dark. Input should not be a list.")
+        if isinstance(self.dataset, Sequence):
+            raise ValueError(
+                "Rate maps must be combined before computing the detector dark. Input should not be a list.",
+            )
 
         input_model = datamodels.open(self.dataset)
         # Define output model from inputs
@@ -63,12 +67,12 @@ class MakeDarkPrimitive(BasePrimitive):
 
         max_cores = self.max_cores or 1
         with numba_thread_scope(max_cores):
-            _detect_hot_pixels(output_dark.rate, output_dark.dq,self.hot_pixel_threshold)
+            _detect_hot_pixels(output_dark.rate, output_dark.dq, self.hot_pixel_threshold)
 
         return dict(output=output_dark)
 
     def _create_preview(self):
-        output_dark = self._output['output']
+        output_dark = self._output["output"]
         dq = output_dark.dq
         dark_rate = output_dark.rate.copy()
         dark_rate[dq != 0] = np.nan
@@ -84,7 +88,7 @@ class MakeDarkPrimitive(BasePrimitive):
             rows=2,
             cols=1,
             row_heights=[0.7, 0.3],
-            vertical_spacing=0.1
+            vertical_spacing=0.1,
         )
 
         # --- Heatmap ---
@@ -98,11 +102,11 @@ class MakeDarkPrimitive(BasePrimitive):
                 zmax=heatmap_range[1],
                 colorbar=dict(
                     title=dict(text="DN/s", side="right"),
-                    thickness=20
+                    thickness=20,
                 ),
             ),
             row=1,
-            col=1
+            col=1,
         )
 
         # --- Histogram ---
@@ -112,14 +116,14 @@ class MakeDarkPrimitive(BasePrimitive):
                 xbins=dict(
                     start=hist_range[0],
                     end=hist_range[1],
-                    size=(hist_range[1] - hist_range[0]) / 100
+                    size=(hist_range[1] - hist_range[0]) / 100,
                 ),
                 marker=dict(color="#555555"),
                 opacity=0.8,
-                showlegend=False
+                showlegend=False,
             ),
             row=2,
-            col=1
+            col=1,
         )
 
         # --- Layout & Axes ---
@@ -128,14 +132,26 @@ class MakeDarkPrimitive(BasePrimitive):
             width=800,
             title=dict(
                 text=f"Dark Rate Map<br><sup>Median: {median:.2f} | σ: {sigma:.2f}</sup>",
-                x=0.5
+                x=0.5,
             ),
-            template="plotly_white"
+            template="plotly_white",
         )
 
         # Heatmap axes: keep aspect ratio and pixel-aligned
-        fig.update_xaxes(title_text="X (pixels)", row=1, col=1, range=[-0.5, dark_rate.shape[1]-0.5])
-        fig.update_yaxes(title_text="Y (pixels)", row=1, col=1, range=[-0.5, dark_rate.shape[0]-0.5], scaleanchor="x", scaleratio=1)
+        fig.update_xaxes(
+            title_text="X (pixels)",
+            row=1,
+            col=1,
+            range=[-0.5, dark_rate.shape[1] - 0.5],
+        )
+        fig.update_yaxes(
+            title_text="Y (pixels)",
+            row=1,
+            col=1,
+            range=[-0.5, dark_rate.shape[0] - 0.5],
+            scaleanchor="x",
+            scaleratio=1,
+        )
 
         # Histogram axes
         fig.update_xaxes(title_text="Dark Rate (DN/s)", row=2, col=1, range=hist_range)
@@ -149,14 +165,14 @@ class MakeDarkPrimitive(BasePrimitive):
         output_path_html = base_path.replace(".fits", "_preview.html")
 
         if self.save_preview:
-            fig.write_html(output_path_html, include_plotlyjs='cdn')
+            fig.write_html(output_path_html, include_plotlyjs="cdn")
 
         if self.show_preview:
             fig.show()
 
-        self._output['preview'] = {
+        self._output["preview"] = {
             "html": output_path_html,
-            "fig": fig
+            "fig": fig,
         }
 
 
@@ -167,4 +183,3 @@ def _detect_hot_pixels(dark_rate: np.ndarray, dq: np.ndarray, hot_pixel_threshol
         for i in range(nx):
             if dark_rate[j, i] > hot_pixel_threshold:
                 dq[j, i] |= HOT_FLAG
-

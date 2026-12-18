@@ -20,8 +20,9 @@ authentication.
 
 # Allow running as script: python hispecdrp/calibrations/run_caldb.py (relative imports need package context)
 if __name__ == "__main__" and __package__ is None:
-    import sys
     import os
+    import sys
+
     _root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     if _root not in sys.path:
         sys.path.insert(0, _root)
@@ -35,15 +36,16 @@ import sys
 from .. import datamodels
 from ..driver.logging import ROOT_LOGGER, setup_default_logging
 from . import (
-    HISPECCalibrationStore,
-    DQSelector,
-    SaturationSelector,
-    GainSelector,
-    DetectorFlatSelector,
     BiasSelector,
     DarkSelector,
+    DetectorFlatSelector,
+    DQSelector,
+    GainSelector,
+    HISPECCalibrationStore,
     ReadNoiseSelector,
+    SaturationSelector,
 )
+
 
 __all__ = ["run", "main", "get_master_calibrations"]
 
@@ -175,9 +177,11 @@ def get_master_calibrations(
     if meta is None:
         if mjd_start is None and datetime_obs is not None:
             import astropy.time as at
+
             mjd_start = at.Time(datetime_obs, format="isot", scale="utc").mjd
         if mjd_start is None:
             import astropy.time as at
+
             mjd_start = at.Time.now().mjd
         meta = {
             "instrument_era": instrument_era,
@@ -220,14 +224,17 @@ def get_master_calibrations(
         for key, selector in selectors:
             try:
                 # Selector expects subscriptable meta (e.g. meta["instrument_era"]); pass .meta not the model
-                filepath, _ = store.select_and_get_calibration(input_for_store.meta, selector=selector)
+                filepath, _ = store.select_and_get_calibration(
+                    input_for_store.meta,
+                    selector=selector,
+                )
                 result[key] = datamodels.open(filepath)
                 logger.debug("Loaded master calibration %s from %s", key, filepath)
             except Exception as e:
                 raise ValueError(
                     f"Could not get master calibration for {key!r} (instrument_era={meta.get('instrument_era')!r}, "
                     f"spectrograph={meta.get('spectrograph')!r}, mjd_start={meta.get('mjd_start')}). "
-                    f"Run run_caldb to sync/download calibrations, or use simulated calibrations. Error: {e}"
+                    f"Run run_caldb to sync/download calibrations, or use simulated calibrations. Error: {e}",
                 ) from e
 
     logger.info("Loaded %d master calibration(s).", len(result))
@@ -275,7 +282,6 @@ def run(
     None
     """
     with HISPECCalibrationStore(
-        instrument_name=instrument_name,
         connect_remote=connect_remote,
         # Synced explicitly below (skipped on dry runs).
         sync_on_init=False,
@@ -294,7 +300,7 @@ def run(
         elif connect_remote and store.remote_db is None:
             logger.warning(
                 "Remote connection not available (remote_db is None). "
-                "Skipping sync from remote; only local cache will be used."
+                "Skipping sync from remote; only local cache will be used.",
             )
         else:
             logger.info("Skipping remote sync (connect_remote=False).")
@@ -308,7 +314,7 @@ def run(
             except AttributeError as e:
                 if "'NoneType' object has no attribute 'query'" in str(e):
                     logger.warning(
-                        "Could not list missing files (remote DB not available). Skipping download step."
+                        "Could not list missing files (remote DB not available). Skipping download step.",
                     )
                     missing = []
                 else:
@@ -320,7 +326,11 @@ def run(
             if missing:
                 if dry_run:
                     for rec in missing[:10]:
-                        logger.info("  Would download: %s (id=%s)", rec.get("filename"), rec.get("id"))
+                        logger.info(
+                            "  Would download: %s (id=%s)",
+                            rec.get("filename"),
+                            rec.get("id"),
+                        )
                     if len(missing) > 10:
                         logger.info("  ... and %d more.", len(missing) - 10)
                 else:
@@ -328,7 +338,6 @@ def run(
                     n_ok = 0
                     n_fail = 0
                     for i, rec in enumerate(missing, 1):
-                        cal_id = rec.get("id")
                         filename = rec.get("filename", "?")
                         try:
                             local_path, _ = store.get_calibration(cal=rec)
@@ -363,7 +372,7 @@ def run(
                             f"KOA download incomplete: {n_ok} verified, {n_fail} failed, "
                             f"{len(still)} still missing from cache. "
                             "Metadata sync is not enough — FITS files must exist under "
-                            "KOA_CALIBRATION_CACHE."
+                            "KOA_CALIBRATION_CACHE.",
                         )
 
         # Add any files currently in the local cache that are not yet in the cal DB
@@ -371,7 +380,10 @@ def run(
             try:
                 cals_added = store.sync_local_db_from_local_files()
                 if cals_added:
-                    logger.info("Added %d file(s) from local cache to calibration DB.", len(cals_added))
+                    logger.info(
+                        "Added %d file(s) from local cache to calibration DB.",
+                        len(cals_added),
+                    )
             except Exception as e:
                 logger.warning("Could not sync local cache files into cal DB: %s", e)
 
@@ -433,7 +445,6 @@ def main() -> None:
     args = parser.parse_args()
 
     run(
-        instrument_name=args.instrument_name,
         connect_remote=not args.no_remote,
         sync_only=args.sync_only,
         download_missing=not args.no_download,

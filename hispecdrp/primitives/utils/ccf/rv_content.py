@@ -3,7 +3,9 @@
 import numpy as np
 
 from hispecdrp.utils.physical_constants import C_M_S
+
 from ....utils.parallelization_utils import njit
+
 
 __all__ = [
     "compute_rv_content",

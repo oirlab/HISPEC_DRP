@@ -1,18 +1,22 @@
-from ..base_primitive import BasePrimitive
-from ...datamodels import DataModel
-from ... import datamodels
-import numpy as np
+import logging
+
 from numba import njit, prange
+import numpy as np
+
+from ... import datamodels
+from ...datamodels import DataModel
+from ...datamodels.dqflags import DQ_FLAGS
+from ..base_primitive import BasePrimitive
 from ..utils.array_utils import bitwise_or_reduce_uint32
 from ..utils.stats import biweight_location, biweight_midvariance, get_noiseless_errors
-import logging
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['CoaddFramesPrimitive','coadd_frames']
+__all__ = ["CoaddFramesPrimitive", "coadd_frames"]
 
-from ...datamodels.dqflags import DQ_FLAGS
-DO_NOT_USE = DQ_FLAGS['DO_NOT_USE']
+
+DO_NOT_USE = DQ_FLAGS["DO_NOT_USE"]
 
 
 class CoaddFramesPrimitive(BasePrimitive):
@@ -64,14 +68,14 @@ class CoaddFramesPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'coadded',
-        'output_model' : None,
-        'do_sigma_clip' : False,
-        'sigma_thresh_low' : 5.0,
-        'sigma_thresh_high' : 5.0,
-        'min_keep' : 3,
-        'mean_calc' : 'wmean',
-        'err_calc' : 'wse',
+        "suffix": "coadded",
+        "output_model": None,
+        "do_sigma_clip": False,
+        "sigma_thresh_low": 5.0,
+        "sigma_thresh_high": 5.0,
+        "min_keep": 3,
+        "mean_calc": "wmean",
+        "err_calc": "wse",
     }
 
     def _perform(self):
@@ -91,8 +95,10 @@ class CoaddFramesPrimitive(BasePrimitive):
         # Coadd each group separately
         outputs = []
         for key, group in input_grouped.items():
-
-            logger.info(f"Coadding group {key} ({len(group)} frames):\n" + "\n".join([str(i) for i in group]))
+            logger.info(
+                f"Coadding group {key} ({len(group)} frames):\n"
+                + "\n".join([str(i) for i in group]),
+            )
 
             output = coadd_frames(
                 group,
@@ -114,15 +120,16 @@ class CoaddFramesPrimitive(BasePrimitive):
 
         return dict(output=outputs)
 
+
 def coadd_frames(
-    input : list[str | 'DataModel'],
-    do_sigma_clip : bool = False,
-    sigma_thresh_low : float | None = None,
-    sigma_thresh_high : float | None = None,
-    min_keep : int | float = 3,
-    mean_calc : str = 'wmean',
-    err_calc : str = 'wse',
-    primitive : BasePrimitive | None = None,
+    input: list[str | DataModel],
+    do_sigma_clip: bool = False,
+    sigma_thresh_low: float | None = None,
+    sigma_thresh_high: float | None = None,
+    min_keep: int | float = 3,
+    mean_calc: str = "wmean",
+    err_calc: str = "wse",
+    primitive: BasePrimitive | None = None,
 ):
     """
     Coadds a list of frames of the same kind into one model with the inverse-variance
@@ -171,7 +178,7 @@ def coadd_frames(
 
     # Get the attr names for data, err, etc.
     attrs = _get_data_attrs(input_models[0])
-    
+
     # Create cubes
     input_frames = _make_frame_batch(input_models, attrs)
 
@@ -190,7 +197,7 @@ def coadd_frames(
     model_class_out = input_models[0].__class__
     model_out = model_class_out.from_datamodels(
         input_models,
-        primitive=primitive
+        primitive=primitive,
     )
 
     for attr_common, attr_unique in attrs.items():
@@ -199,48 +206,48 @@ def coadd_frames(
     return model_out
 
 
-def _get_data_attrs(input_model : datamodels.DataModel) -> dict[str, str]:
+def _get_data_attrs(input_model: datamodels.DataModel) -> dict[str, str]:
     attrs = {}
-    
+
     # Main data attribute
-    if input_model.has_extension('rate'):
-        attrs['data'] = 'rate'
-    elif input_model.has_extension('bias'):
-        attrs['data'] = 'bias'
-    elif input_model.has_extension('flat'):
-        attrs['data'] = 'flat'
+    if input_model.has_extension("rate"):
+        attrs["data"] = "rate"
+    elif input_model.has_extension("bias"):
+        attrs["data"] = "bias"
+    elif input_model.has_extension("flat"):
+        attrs["data"] = "flat"
     else:
         raise ValueError("Could not determine data attribute for input model.")
 
     # Error attribute
-    err_ext = next((ext for ext in input_model.EXTENSIONS if 'ERR' in ext), None)
+    err_ext = next((ext for ext in input_model.EXTENSIONS if "ERR" in ext), None)
     if err_ext is not None:
-        attrs['err'] = err_ext
+        attrs["err"] = err_ext
 
     # Variance attributes
-    var_poisson_ext = next((ext for ext in input_model.EXTENSIONS if 'VAR_POISSON' in ext), None)
+    var_poisson_ext = next((ext for ext in input_model.EXTENSIONS if "VAR_POISSON" in ext), None)
     if var_poisson_ext is not None:
-        attrs['var_poisson'] = var_poisson_ext
-    var_rnoise_ext = next((ext for ext in input_model.EXTENSIONS if 'VAR_RNOISE' in ext), None)
+        attrs["var_poisson"] = var_poisson_ext
+    var_rnoise_ext = next((ext for ext in input_model.EXTENSIONS if "VAR_RNOISE" in ext), None)
     if var_rnoise_ext is not None:
-        attrs['var_rnoise'] = var_rnoise_ext
+        attrs["var_rnoise"] = var_rnoise_ext
 
     # DQ attribute
-    dq_ext = next((ext for ext in input_model.EXTENSIONS if 'DQ' in ext), None)
+    dq_ext = next((ext for ext in input_model.EXTENSIONS if "DQ" in ext), None)
     if dq_ext is not None:
-        attrs['dq'] = dq_ext
+        attrs["dq"] = dq_ext
 
     # Mid-time attribute
-    mid_time_ext = next((ext for ext in input_model.EXTENSIONS if 'MID_TIME' in ext), None)
+    mid_time_ext = next((ext for ext in input_model.EXTENSIONS if "MID_TIME" in ext), None)
     if mid_time_ext is not None:
-        attrs['mid_time'] = mid_time_ext
+        attrs["mid_time"] = mid_time_ext
 
     return attrs
 
 
 def _make_frame_batch(
-    input : list[str | DataModel],
-    attrs : dict[str, str],
+    input: list[str | DataModel],
+    attrs: dict[str, str],
 ) -> dict[str, np.ndarray]:
     """
     Stacks each array of the input frames into a cube of shape ``(Nframes, Nrows, Ncols)``.
@@ -262,7 +269,7 @@ def _make_frame_batch(
     Nframes = len(input)
     for i in range(Nframes):
         model = datamodels.open(input[i])
-        Nrows, Ncols = getattr(model, attrs['data']).shape
+        Nrows, Ncols = getattr(model, attrs["data"]).shape
         for attr_common, attr_unique in attrs.items():
             arr = getattr(model, attr_unique)
             if i == 0:
@@ -272,13 +279,13 @@ def _make_frame_batch(
 
 
 def _coadd_frames(
-    input_frames : dict[str, np.ndarray],
-    do_sigma_clip : bool = False,
-    sigma_thresh_low : float | None = None,
-    sigma_thresh_high : float | None = None,
-    min_keep : int | float = 3,
-    mean_calc : str = 'wmean',
-    err_calc : str = 'wse'
+    input_frames: dict[str, np.ndarray],
+    do_sigma_clip: bool = False,
+    sigma_thresh_low: float | None = None,
+    sigma_thresh_high: float | None = None,
+    min_keep: int | float = 3,
+    mean_calc: str = "wmean",
+    err_calc: str = "wse",
 ) -> dict:
     """
     Coadd a cube of frames using a specified method.
@@ -308,9 +315,9 @@ def _coadd_frames(
     """
 
     # Data
-    data_cube = input_frames['data']
-    dq_cube = input_frames['dq']
-    err_cube = input_frames.get('err') # Optional err input, but always output
+    data_cube = input_frames["data"]
+    dq_cube = input_frames["dq"]
+    err_cube = input_frames.get("err")  # Optional err input, but always output
 
     # Shape
     Nframes, Nrows, Ncols = data_cube.shape
@@ -329,7 +336,8 @@ def _coadd_frames(
             min_keep = int(np.ceil(min_keep * Nframes))
         min_keep = int(min_keep)
         sigma_clip_frames(
-            data_cube, mask,
+            data_cube,
+            mask,
             sigma_thresh_low=sigma_thresh_low,
             sigma_thresh_high=sigma_thresh_high,
             min_keep=min_keep,
@@ -343,8 +351,8 @@ def _coadd_frames(
     err_out = np.full((Nrows, Ncols), np.nan, dtype=data_cube.dtype)
     dq_out = np.zeros((Nrows, Ncols), dtype=dq_cube.dtype)
 
-    var_poisson_cube = input_frames.get('var_poisson')
-    var_rnoise_cube = input_frames.get('var_rnoise')
+    var_poisson_cube = input_frames.get("var_poisson")
+    var_rnoise_cube = input_frames.get("var_rnoise")
 
     if var_poisson_cube is not None:
         var_poisson_out = np.full((Nrows, Ncols), np.nan, dtype=data_cube.dtype)
@@ -355,7 +363,7 @@ def _coadd_frames(
     else:
         var_rnoise_out = None
 
-    mid_time_cube = input_frames.get('mid_time')
+    mid_time_cube = input_frames.get("mid_time")
 
     if mid_time_cube is not None:
         mid_times_out = np.full((Nrows, Ncols), np.nan, dtype=mid_time_cube.dtype)
@@ -365,12 +373,14 @@ def _coadd_frames(
     _coadd_frames_numba(
         data_cube=data_cube,
         err_cube=err_cube,
-        var_poisson_cube=var_poisson_cube, var_rnoise_cube=var_rnoise_cube,
+        var_poisson_cube=var_poisson_cube,
+        var_rnoise_cube=var_rnoise_cube,
         dq_cube=dq_cube,
         mid_time_cube=mid_time_cube,
         data_out=data_out,
         err_out=err_out,
-        var_poisson_out=var_poisson_out, var_rnoise_out=var_rnoise_out,
+        var_poisson_out=var_poisson_out,
+        var_rnoise_out=var_rnoise_out,
         dq_out=dq_out,
         mid_times_out=mid_times_out,
     )
@@ -381,30 +391,31 @@ def _coadd_frames(
     return dict(
         data=data_out,
         err=err_out,
-        var_poisson=var_poisson_out, var_rnoise=var_rnoise_out,
+        var_poisson=var_poisson_out,
+        var_rnoise=var_rnoise_out,
         dq=dq_out,
-        mid_time=mid_times_out
+        mid_time=mid_times_out,
     )
+
 
 @njit(nogil=True, parallel=False, cache=True)
 def _coadd_frames_numba(
-    data_cube : np.ndarray,
-    data_out : np.ndarray,
-    dq_cube : np.ndarray,
-    err_cube : np.ndarray | None = None,
-    var_poisson_cube : np.ndarray | None = None,
-    var_rnoise_cube : np.ndarray | None = None,
-    mid_time_cube : np.ndarray | None = None,
-    err_out : np.ndarray | None = None,
-    var_poisson_out : np.ndarray | None = None,
-    var_rnoise_out : np.ndarray | None = None,
-    dq_out : np.ndarray | None = None,
-    mid_times_out : np.ndarray | None = None,
+    data_cube: np.ndarray,
+    data_out: np.ndarray,
+    dq_cube: np.ndarray,
+    err_cube: np.ndarray | None = None,
+    var_poisson_cube: np.ndarray | None = None,
+    var_rnoise_cube: np.ndarray | None = None,
+    mid_time_cube: np.ndarray | None = None,
+    err_out: np.ndarray | None = None,
+    var_poisson_out: np.ndarray | None = None,
+    var_rnoise_out: np.ndarray | None = None,
+    dq_out: np.ndarray | None = None,
+    mid_times_out: np.ndarray | None = None,
 ):
     Nframes, Nrows, Ncols = data_cube.shape
     for i in prange(Nrows):
         for j in range(Ncols):
-
             # Good indices where dq == 0
             good = np.where(dq_cube[:, i, j] == 0)[0]
             n_good = len(good)
@@ -441,7 +452,7 @@ def _coadd_frames_numba(
                 if err_cube is None:
                     w = np.ones(n_good, dtype=data_cube.dtype)
                 else:
-                    w = 1 / err_cube[good, i, j]**2
+                    w = 1 / err_cube[good, i, j] ** 2
                 w_sum = np.sum(w)
                 data_out[i, j] = np.sum(w * data_cube[good, i, j]) / w_sum
 
@@ -457,13 +468,14 @@ def _coadd_frames_numba(
                 if mid_times_out is not None:
                     mid_times_out[i, j] = np.mean(mid_time_cube[good, i, j])
 
+
 @njit(nogil=True, parallel=True, cache=True)
 def sigma_clip_frames(
-    data_cube : np.ndarray,
-    mask_cube : np.ndarray,
-    sigma_thresh_low : float | None = None,
-    sigma_thresh_high : float | None = None,
-    min_keep : int = 3,
+    data_cube: np.ndarray,
+    mask_cube: np.ndarray,
+    sigma_thresh_low: float | None = None,
+    sigma_thresh_high: float | None = None,
+    min_keep: int = 3,
 ):
     """
     Sigma clips the values of each pixel across the frames, and sets ``mask_cube`` to
@@ -534,7 +546,10 @@ def sigma_clip(
 
         n_good = np.sum(mask)
         _mask_outliers(
-            x, center, stddev, mask,
+            x,
+            center,
+            stddev,
+            mask,
             sigma_thresh_low=sigma_thresh_low,
             sigma_thresh_high=sigma_thresh_high,
             min_keep=min_keep,
@@ -590,32 +605,31 @@ def _mask_outliers(
     mask : np.ndarray
         Mask updated in-place and returned.
     """
-    do_low  = sigma_thresh_low  is not None
+    do_low = sigma_thresh_low is not None
     do_high = sigma_thresh_high is not None
 
     if do_low:
-        low_thresh  = -sigma_thresh_low  * stddev
+        low_thresh = -sigma_thresh_low * stddev
     if do_high:
-        high_thresh =  sigma_thresh_high * stddev
+        high_thresh = sigma_thresh_high * stddev
 
     # --- Pass 1: count good values and collect clipping candidates -------
     # Each candidate records its absolute residual and flat index so we can
     # rank by extremeness and honour min_keep.
     n_good = 0
     cand_resid = np.empty(x.size, dtype=np.float64)
-    cand_idx   = np.empty(x.size, dtype=np.int64)
+    cand_idx = np.empty(x.size, dtype=np.int64)
     n_cand = 0
 
     flat = 0
-    for i in np.ndindex(x.shape):
+    for flat, i in enumerate(np.ndindex(x.shape)):
         if mask[i]:
             n_good += 1
             res = x[i] - center
             if (do_low and res < low_thresh) or (do_high and res > high_thresh):
                 cand_resid[n_cand] = abs(res)
-                cand_idx[n_cand]   = flat
+                cand_idx[n_cand] = flat
                 n_cand += 1
-        flat += 1
 
     if n_cand == 0:
         return mask

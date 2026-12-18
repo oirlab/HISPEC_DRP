@@ -1,11 +1,12 @@
-"""Tests for ``ProcessBiasPipeline`` and ``MakeMasterBiasPrimitive``.
-"""
-from hispecdrp import ProcessBiasPipeline
-from hispecdrp import datamodels
-from hispecdrp.simulations.simulate_ramp import make_ramp_from_rate_map
-from hispecdrp.simulations.simulate_cals import make_stage0_cals
+"""Tests for ``ProcessBiasPipeline`` and ``MakeMasterBiasPrimitive``."""
+
 import numpy as np
+
+from hispecdrp import ProcessBiasPipeline, datamodels
 from hispecdrp.primitives.bias_subtraction.master_bias_primitive import MakeMasterBiasPrimitive
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
+from hispecdrp.simulations.simulate_ramp import make_ramp_from_rate_map
+
 
 def test_process_bias_pipeline():
     np.random.seed(12345)
@@ -25,10 +26,10 @@ def test_process_bias_pipeline():
     # --- Non-linearity and its inverse polynomial coefficients ---
 
     # Create an ideal ramp
-    ideal_ramp = np.linspace(0, 1.5*np.iinfo(np.uint16).max, 1001, endpoint=True)
+    ideal_ramp = np.linspace(0, 1.5 * np.iinfo(np.uint16).max, 1001, endpoint=True)
 
     # Polynomial coeffs such that read_out = P(read_true)
-    nonlin_coeffs_inject = np.array([1, 0]) # c1, c0
+    nonlin_coeffs_inject = np.array([1, 0])  # c1, c0
     ramp_nonlinear = np.polyval(nonlin_coeffs_inject, ideal_ramp)
 
     # Polynomial coeffs such that read_true = P(read_out)
@@ -50,17 +51,16 @@ def test_process_bias_pipeline():
     electron_rate_map = np.full(shape, max_slope, dtype=np.float32)
     ramp_model_sequence = []
     for k in range(Nfiles):
-
         ramp_model = make_ramp_from_rate_map(
             rate=electron_rate_map,
             n_reads=Nreads,
             readtime=readtime,
-            gain=cals['gain'].gain,
-            flat=cals['detflat'].flat,
-            bias=cals['bias'].bias,
-            ktc_noise=cals['bias'].ktc,
-            dark=cals['dark'].rate,
-            read_noise=cals['rn'].rn,
+            gain=cals["gain"].gain,
+            flat=cals["detflat"].flat,
+            bias=cals["bias"].bias,
+            ktc_noise=cals["bias"].ktc,
+            dark=cals["dark"].rate,
+            read_noise=cals["rn"].rn,
             nonlin_coeffs=nonlin_coeffs_inject,
             poisson_noise=False,
         )
@@ -70,20 +70,24 @@ def test_process_bias_pipeline():
 
     # --- Specify the primitive arguments here ---
     primitives = {
-        'dq_init': {
-            'dq' : cals['dq'],
+        "dq_init": {
+            "dq": cals["dq"],
         },
     }
 
     # Setup and call the stage 0 pipeline
-    model_result = ProcessBiasPipeline.call(ramp_model_sequence, primitives=primitives, save_result=False)
+    model_result = ProcessBiasPipeline.call(
+        ramp_model_sequence,
+        primitives=primitives,
+        save_result=False,
+    )
 
     # Residuals (bias - true bias), in DN
-    residuals_bias = np.abs(model_result['bias'].bias - cals['bias'].bias)
+    residuals_bias = np.abs(model_result["bias"].bias - cals["bias"].bias)
     assert np.sum(residuals_bias > 10) == 0
 
     # Residuals (kTC - true kTC), in DN
-    residuals_kTC = np.abs(model_result['bias'].ktc - cals['bias'].ktc)
+    residuals_kTC = np.abs(model_result["bias"].ktc - cals["bias"].ktc)
     assert np.sum(residuals_kTC > 5) == 0
 
 
@@ -100,7 +104,7 @@ def test_make_master_bias_primitive():
     bias_model1 = datamodels.BiasModel(
         bias=bias_map / gain_map,  # bias in DN
         ktc=kTC_noise_map / gain_map,  # kTC in DN
-        dq=np.zeros_like(bias_map, dtype=np.uint32)
+        dq=np.zeros_like(bias_map, dtype=np.uint32),
     )
     bias_model2 = bias_model1.copy()
     bias_model3 = bias_model1.copy()

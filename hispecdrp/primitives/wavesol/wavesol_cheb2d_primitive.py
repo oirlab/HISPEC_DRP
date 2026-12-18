@@ -1,16 +1,18 @@
-from ... import datamodels
-from ..base_primitive import BasePrimitive
 import logging
 
-from ..utils.spectral_utils import delta_wave_to_delta_vel
-from ..utils.array_utils import auto_deg_inter_order, solve_chebyshev2d_ols
-from ...datamodels.dqflags import LINE_DQ_FLAGS
-from ..utils.stats import get_noiseless_errors
 import numpy as np
+
+from ... import datamodels
+from ...datamodels.dqflags import LINE_DQ_FLAGS
+from ..base_primitive import BasePrimitive
+from ..utils.array_utils import auto_deg_inter_order, solve_chebyshev2d_ols
+from ..utils.spectral_utils import delta_wave_to_delta_vel
+from ..utils.stats import get_noiseless_errors
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['CalculateChebyshev2DWLSPrimitive', 'wavesol_norm_bounds']
+__all__ = ["CalculateChebyshev2DWLSPrimitive", "wavesol_norm_bounds"]
 
 DEFAULT_DEG_INTRA_ORDER = 6
 
@@ -26,36 +28,51 @@ DEFAULT_DEG_INTRA_ORDER = 6
 #                     LFC values match the previous primitive defaults. Etalon and
 #                     HCL values are PLACEHOLDERS: tune on real data.
 SOURCE_CONFIG = {
-    'lfc': dict(
-        input_model_classes=('LFCFitParamsModel',),
-        table_prefix='lfc',
-        model_class='LFCWavesolModel',
-        defaults=dict(deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
-                      deg_inter_order='auto', max_iters=100, sigma_cut=4, max_vel_cut=1E3,
-                      opt_weights=True),
+    "lfc": dict(
+        input_model_classes=("LFCFitParamsModel",),
+        table_prefix="lfc",
+        model_class="LFCWavesolModel",
+        defaults=dict(
+            deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
+            deg_inter_order="auto",
+            max_iters=100,
+            sigma_cut=4,
+            max_vel_cut=1e3,
+            opt_weights=True,
+        ),
     ),
-    'etalon': dict(
-        input_model_classes=('L2Model', 'ReferenceEtalonModel'),
-        table_prefix='etalon',
-        model_class='EtalonWavesolModel',
-        defaults=dict(deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
-                      deg_inter_order='auto', max_iters=100, sigma_cut=4, max_vel_cut=1E3,
-                      opt_weights=True),
+    "etalon": dict(
+        input_model_classes=("L2Model", "ReferenceEtalonModel"),
+        table_prefix="etalon",
+        model_class="EtalonWavesolModel",
+        defaults=dict(
+            deg_intra_order=DEFAULT_DEG_INTRA_ORDER,
+            deg_inter_order="auto",
+            max_iters=100,
+            sigma_cut=4,
+            max_vel_cut=1e3,
+            opt_weights=True,
+        ),
     ),
-    'hcl': dict(
-        input_model_classes=('HCLFitParamsModel',),
-        table_prefix='hcl',
-        model_class='HCLWavesolModel',
+    "hcl": dict(
+        input_model_classes=("HCLFitParamsModel",),
+        table_prefix="hcl",
+        model_class="HCLWavesolModel",
         # m*lambda varies more along an order than across orders, so intra > inter
         # ('auto' would give inter=10 for 39 orders). Outliers are removed by sigma_cut alone.
-        defaults=dict(deg_intra_order=5,
-                      deg_inter_order=4, max_iters=100, sigma_cut=4, max_vel_cut=None,
-                      opt_weights=True),
+        defaults=dict(
+            deg_intra_order=5,
+            deg_inter_order=4,
+            max_iters=100,
+            sigma_cut=4,
+            max_vel_cut=None,
+            opt_weights=True,
+        ),
     ),
 }
 
 
-def wavesol_norm_bounds(Ncols : int, order_vec) -> tuple[tuple[float, float], tuple[float, float]]:
+def wavesol_norm_bounds(Ncols: int, order_vec) -> tuple[tuple[float, float], tuple[float, float]]:
     """
     Normalization bounds of the 2D Chebyshev wavelength solution, fixed by the detector and the model's orders.
 
@@ -66,11 +83,13 @@ def wavesol_norm_bounds(Ncols : int, order_vec) -> tuple[tuple[float, float], tu
     -------
     pixel_bounds, order_bounds : tuple[float, float]
     """
-    return (-10.0, Ncols - 1 + 10.0), (float(np.min(order_vec)) - 1.0, float(np.max(order_vec)) + 1.0)
+    return (-10.0, Ncols - 1 + 10.0), (
+        float(np.min(order_vec)) - 1.0,
+        float(np.max(order_vec)) + 1.0,
+    )
 
 
 class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
-
     """
     Fit a wavelength solution from fitted line centroids (LFC, etalon, or uranium hollow cathode lamp (HCL)).
 
@@ -121,17 +140,17 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
 
     # None means "use the per-source default from SOURCE_CONFIG"
     PARAMETERS = {
-        'source' : None,
-        'deg_intra_order' : None,
-        'deg_inter_order' : None,
-        'max_iters' : None,
-        'sigma_cut' : None,
-        'max_vel_cut' : None,
-        'opt_weights' : None,
-        'fit_orders' : None,
-        'do_fibers' : None,
-        'reject_flags': None,
-        'debug' : False,
+        "source": None,
+        "deg_intra_order": None,
+        "deg_inter_order": None,
+        "max_iters": None,
+        "sigma_cut": None,
+        "max_vel_cut": None,
+        "opt_weights": None,
+        "fit_orders": None,
+        "do_fibers": None,
+        "reject_flags": None,
+        "debug": False,
     }
 
     def _detect_source(self, input_model):
@@ -143,7 +162,9 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
 
         found = []
         for name, cfg in SOURCE_CONFIG.items():
-            classes = tuple(getattr(datamodels, class_name) for class_name in cfg['input_model_classes'])
+            classes = tuple(
+                getattr(datamodels, class_name) for class_name in cfg["input_model_classes"]
+            )
             if isinstance(input_model, classes):
                 found.append(name)
 
@@ -153,9 +174,11 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
             raise ValueError(
                 f"Could not detect a calibration source from input model type "
                 f"{type(input_model).__name__}. Expected one of "
-                f"{[c['input_model_classes'] for c in SOURCE_CONFIG.values()]}, or set the 'source' parameter."
+                f"{[c['input_model_classes'] for c in SOURCE_CONFIG.values()]}, or set the 'source' parameter.",
             )
-        raise ValueError(f"Input model matches several sources {found}. Set the 'source' parameter.")
+        raise ValueError(
+            f"Input model matches several sources {found}. Set the 'source' parameter.",
+        )
 
     def _perform(self):
 
@@ -168,17 +191,20 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         # Detect source and resolve settings (user value wins, else source default)
         source = self._detect_source(input_model)
         cfg = SOURCE_CONFIG[source]
-        s = {k: (getattr(self, k) if getattr(self, k) is not None else v) for k, v in cfg['defaults'].items()}
+        s = {
+            k: (getattr(self, k) if getattr(self, k) is not None else v)
+            for k, v in cfg["defaults"].items()
+        }
 
-        if s['deg_intra_order'] == 'auto':
+        if s["deg_intra_order"] == "auto":
             deg_intra_order = DEFAULT_DEG_INTRA_ORDER
             logger.info(f"deg_intra_order='auto', using {deg_intra_order=}.")
         else:
-            deg_intra_order = int(s['deg_intra_order'])
+            deg_intra_order = int(s["deg_intra_order"])
 
         # Inter order deg
-        deg_inter_order = s['deg_inter_order']
-        if deg_inter_order == 'auto':
+        deg_inter_order = s["deg_inter_order"]
+        if deg_inter_order == "auto":
             deg_inter_order = auto_deg_inter_order(len(fit_orders))
             logger.info(f"deg_inter_order='auto', using {deg_inter_order=}.")
         deg_inter_order = int(deg_inter_order)
@@ -186,12 +212,14 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         if deg_inter_order > max_allowed:
             logger.warning(
                 f"deg_inter_order={deg_inter_order} exceeds what {len(fit_orders)} order(s) "
-                f"can constrain; using {max_allowed}."
+                f"can constrain; using {max_allowed}.",
             )
             deg_inter_order = max_allowed
 
-        logger.info(f"Detected source '{source}', {deg_intra_order=}, {deg_inter_order=}, "
-                    f"max_iters={s['max_iters']}, sigma_cut={s['sigma_cut']}, max_vel_cut={s['max_vel_cut']}.")
+        logger.info(
+            f"Detected source '{source}', {deg_intra_order=}, {deg_inter_order=}, "
+            f"max_iters={s['max_iters']}, sigma_cut={s['sigma_cut']}, max_vel_cut={s['max_vel_cut']}.",
+        )
 
         fit_results = []
         line_data = {}  # per fiber: every line in the fit orders with its residual, for the preview
@@ -199,113 +227,139 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         # lines to flag out
         reject_mask = np.uint8(0)
         if self.reject_flags is None:
-            reject_flags = [name for name in LINE_DQ_FLAGS if name != 'GOOD']
+            reject_flags = [name for name in LINE_DQ_FLAGS if name != "GOOD"]
             self.reject_flags = reject_flags
         for flag in self.reject_flags:
             reject_mask |= LINE_DQ_FLAGS[flag]
 
         # Output model type depends on the source
-        model_cls = getattr(datamodels, cfg['model_class'])
+        model_cls = getattr(datamodels, cfg["model_class"])
         output_model = model_cls.from_datamodels(
-            input_model, include_data=True, primitive=self
+            input_model,
+            include_data=True,
+            primitive=self,
         )
 
         for fiber in do_fibers:
-
             # Get the table for the fiber
             params_table = getattr(input_model, f"{cfg['table_prefix']}_fitparams_fib{fiber}")
 
             # Setup input vectors
-            pixels = np.asarray(params_table['MU_PIX'], dtype=float)
-            orders = np.asarray(params_table['ORDER'], dtype=float)
-            waves = np.asarray(params_table['WAVE'], dtype=float)
+            pixels = np.asarray(params_table["MU_PIX"], dtype=float)
+            orders = np.asarray(params_table["ORDER"], dtype=float)
+            waves = np.asarray(params_table["WAVE"], dtype=float)
             try:
-                line_dq = np.asarray(params_table['LINE_DQ'], dtype=np.uint8)
-            except (KeyError, ValueError):
+                line_dq = np.asarray(params_table["LINE_DQ"], dtype=np.uint8)
+            except KeyError, ValueError:
                 logger.warning("LINE_DQ column not found; no lines will be rejected by flag.")
                 line_dq = np.zeros(len(params_table), dtype=np.uint8)
             mask = np.isin(orders, fit_orders) & ((line_dq & reject_mask) == 0)
             pixels = pixels[mask]
             orders = orders[mask]
             waves = waves[mask]
-            if s['opt_weights']:
+            if s["opt_weights"]:
                 # The fit is in m*lambda, so the error on each point is m * sigma_lambda.
                 # Lines without a valid error get weight NaN and are left out of the fit.
-                err_wave = np.asarray(params_table['MU_ERR_WAVE'], dtype=float)[mask]
+                err_wave = np.asarray(params_table["MU_ERR_WAVE"], dtype=float)[mask]
                 # Noiseless lines (zero errors) are weighted equally. The sigma clip is relative
                 # to the scatter, so the size of the error used in place of zero doesn't matter.
-                err_wave, _ = get_noiseless_errors(err_wave, 1.0, noiseless=input_model.meta.noiseless)
-                with np.errstate(divide='ignore', invalid='ignore'):
-                    weights = 1 / (orders * err_wave)**2
+                err_wave, _ = get_noiseless_errors(
+                    err_wave,
+                    1.0,
+                    noiseless=input_model.meta.noiseless,
+                )
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    weights = 1 / (orders * err_wave) ** 2
             else:
                 weights = None
 
-            nx = getattr(output_model, f'spec_fib{fiber}').shape[1]
+            nx = getattr(output_model, f"spec_fib{fiber}").shape[1]
             pixel_vec = np.arange(nx)
             order_vec = output_model.make_order_vec()
 
             pixel_bounds, order_bounds = wavesol_norm_bounds(nx, order_vec)
             fit_result = fit_wavesol_chebyshev2d(
-                pixels, orders, waves,
-                deg_intra_order=deg_intra_order, deg_inter_order=deg_inter_order,
-                pixel_bounds=pixel_bounds, order_bounds=order_bounds,
-                max_iters=s['max_iters'], sigma_cut=s['sigma_cut'], max_vel_cut=s['max_vel_cut'],
+                pixels,
+                orders,
+                waves,
+                deg_intra_order=deg_intra_order,
+                deg_inter_order=deg_inter_order,
+                pixel_bounds=pixel_bounds,
+                order_bounds=order_bounds,
+                max_iters=s["max_iters"],
+                sigma_cut=s["sigma_cut"],
+                max_vel_cut=s["max_vel_cut"],
                 weights=weights,
             )
-            setattr(output_model, f'cheb_coeffs_fib{fiber}', fit_result['coeffs'])
+            setattr(output_model, f"cheb_coeffs_fib{fiber}", fit_result["coeffs"])
             wavesol_full = _build_wavesol_poly2d_structured(
-                fit_result['coeffs'],
+                fit_result["coeffs"],
                 pixel_vec,
                 order_vec,
-                fit_result['pixel_bounds'], fit_result['order_bounds']
+                fit_result["pixel_bounds"],
+                fit_result["order_bounds"],
             )
             fit_results.append(fit_result)
 
             # Residuals of every line in the fit orders (kept, clipped and flag-rejected) against
             # the final solution, for the preview.
             line_data[fiber] = _collect_preview_lines(
-                params_table, mask, fit_result, wavesol_full, np.asarray(order_vec), fit_orders,
+                params_table,
+                mask,
+                fit_result,
+                wavesol_full,
+                np.asarray(order_vec),
+                fit_orders,
             )
 
             if self.debug:
                 # Must run before wave_fib is overwritten: it compares against the input solution.
-                fit_result['debug'] = _debug_check_wavesol(
+                fit_result["debug"] = _debug_check_wavesol(
                     fiber=fiber,
-                    pixels=pixels, orders=orders, waves=waves, weights=weights,
-                    fit_result=fit_result, wavesol_full=wavesol_full,
-                    wave_input=getattr(output_model, f'wave_fib{fiber}', None),
-                    order_vec=np.asarray(order_vec), deg_intra_order=deg_intra_order,
+                    pixels=pixels,
+                    orders=orders,
+                    waves=waves,
+                    weights=weights,
+                    fit_result=fit_result,
+                    wavesol_full=wavesol_full,
+                    wave_input=getattr(output_model, f"wave_fib{fiber}", None),
+                    order_vec=np.asarray(order_vec),
+                    deg_intra_order=deg_intra_order,
                     deg_inter_order=deg_inter_order,
                 )
 
-            setattr(output_model, f'wave_fib{fiber}', wavesol_full)
+            setattr(output_model, f"wave_fib{fiber}", wavesol_full)
 
             # Set unreliable WLS in DQ
             bad_orders = np.setdiff1d(order_vec, fit_orders)
             # Copy: flagging must not mutate the input model's DQ plane.
-            dq = np.array(getattr(output_model, f'spec_dq_fib{fiber}'), copy=True)
-            flag_value = datamodels.DQ_FLAGS['UNRELIABLE_WS']
+            dq = np.array(getattr(output_model, f"spec_dq_fib{fiber}"), copy=True)
+            flag_value = datamodels.DQ_FLAGS["UNRELIABLE_WS"]
             for order in bad_orders:
                 oi = np.abs(order - output_model.meta.order_start)
                 dq[oi, :] |= flag_value
 
             # fit_result['good'] indexes the masked (fit_orders only) arrays, so apply the same mask first
-            params_table_good = params_table[mask][fit_result['good']]
+            params_table_good = params_table[mask][fit_result["good"]]
             for order in fit_orders:
-                order_mask = params_table_good['ORDER'] == order
+                order_mask = params_table_good["ORDER"] == order
                 if np.sum(order_mask) > 0:
                     oi = np.abs(order - output_model.meta.order_start)
-                    line_centers_pix = params_table_good['MU_PIX'][order_mask]
+                    line_centers_pix = params_table_good["MU_PIX"][order_mask]
                     k1 = int(np.floor(np.min(line_centers_pix)))
                     k2 = int(np.ceil(np.max(line_centers_pix)))
                     if k1 > 0:
                         dq[oi, :k1] |= flag_value
                     if k2 < nx - 1:
-                        dq[oi, k2+1:] |= flag_value
-            setattr(output_model, f'spec_dq_fib{fiber}', dq)
+                        dq[oi, k2 + 1 :] |= flag_value
+            setattr(output_model, f"spec_dq_fib{fiber}", dq)
 
-        return dict(output=output_model, fit_results=fit_results, source=source, line_data=line_data)
-
+        return dict(
+            output=output_model,
+            fit_results=fit_results,
+            source=source,
+            line_data=line_data,
+        )
 
     def _create_preview(self):
         """
@@ -314,7 +368,9 @@ class CalculateChebyshev2DWLSPrimitive(BasePrimitive):
         :func:`.wavesol_cheb2d_preview.create_wavesol_cheb2d_preview`.
         """
         from .wavesol_cheb2d_preview import create_wavesol_cheb2d_preview
+
         create_wavesol_cheb2d_preview(self)
+
 
 # Line status codes used by the preview
 _STATUS_KEPT, _STATUS_CLIPPED, _STATUS_FLAGGED = 0, 1, 2
@@ -334,18 +390,25 @@ def _collect_preview_lines(params_table, mask, fit_result, wavesol_full, order_v
     rejected lines are evaluated from the final Chebyshev model.
     """
     colnames = params_table.colnames
-    pix = _filled_float(params_table['MU_PIX'])
-    ords = _filled_float(params_table['ORDER'])
-    waves = _filled_float(params_table['WAVE'])
+    pix = _filled_float(params_table["MU_PIX"])
+    ords = _filled_float(params_table["ORDER"])
+    waves = _filled_float(params_table["WAVE"])
     n = len(pix)
-    line_dq = (np.asarray(np.ma.filled(params_table['LINE_DQ'], 0), dtype=int)
-               if 'LINE_DQ' in colnames else np.zeros(n, dtype=int))
-    err_wave = _filled_float(params_table['MU_ERR_WAVE']) if 'MU_ERR_WAVE' in colnames else np.full(n, np.nan)
+    line_dq = (
+        np.asarray(np.ma.filled(params_table["LINE_DQ"], 0), dtype=int)
+        if "LINE_DQ" in colnames
+        else np.zeros(n, dtype=int)
+    )
+    err_wave = (
+        _filled_float(params_table["MU_ERR_WAVE"])
+        if "MU_ERR_WAVE" in colnames
+        else np.full(n, np.nan)
+    )
 
     status = np.full(n, _STATUS_FLAGGED, dtype=np.int8)
     idx_fit = np.flatnonzero(mask)
     status[idx_fit] = _STATUS_CLIPPED
-    status[idx_fit[np.asarray(fit_result['good'], dtype=int)]] = _STATUS_KEPT
+    status[idx_fit[np.asarray(fit_result["good"], dtype=int)]] = _STATUS_KEPT
 
     use = np.isin(ords, np.asarray(fit_orders, dtype=float)) & np.isfinite(pix) & np.isfinite(waves)
     nx = wavesol_full.shape[1]
@@ -356,7 +419,12 @@ def _collect_preview_lines(params_table, mask, fit_result, wavesol_full, order_v
     disp = np.full(n, np.nan)
     sel = use & (ords != 0)
     model[sel] = _build_wavesol_poly2d_unstructured(
-        fit_result['coeffs'], pix[sel], ords[sel], fit_result['pixel_bounds'], fit_result['order_bounds'])
+        fit_result["coeffs"],
+        pix[sel],
+        ords[sel],
+        fit_result["pixel_bounds"],
+        fit_result["order_bounds"],
+    )
     for m in np.unique(ords[use]):
         r = row_of.get(float(m))
         if r is None:
@@ -368,19 +436,25 @@ def _collect_preview_lines(params_table, mask, fit_result, wavesol_full, order_v
             continue
         disp[sel] = np.interp(pix[sel], xg, np.gradient(row))
     # Lines that went into the fit: use the fit's own model values
-    model[idx_fit] = np.asarray(fit_result['model'], dtype=float)
+    model[idx_fit] = np.asarray(fit_result["model"], dtype=float)
 
     resid_wave = waves - model
     resid_vel = delta_wave_to_delta_vel(resid_wave, waves)
-    with np.errstate(divide='ignore', invalid='ignore'):
+    with np.errstate(divide="ignore", invalid="ignore"):
         resid_px = resid_wave / disp
     err_vel = np.abs(delta_wave_to_delta_vel(err_wave, waves))
 
     return dict(
-        order=ords[use].astype(int), pixel=pix[use], wave=waves[use],
-        resid_vel=np.asarray(resid_vel, dtype=float)[use], resid_px=resid_px[use],
-        err_vel=np.asarray(err_vel, dtype=float)[use], line_dq=line_dq[use],
-        status=status[use], fit_orders=[int(o) for o in fit_orders], nx=nx,
+        order=ords[use].astype(int),
+        pixel=pix[use],
+        wave=waves[use],
+        resid_vel=np.asarray(resid_vel, dtype=float)[use],
+        resid_px=resid_px[use],
+        err_vel=np.asarray(err_vel, dtype=float)[use],
+        line_dq=line_dq[use],
+        status=status[use],
+        fit_orders=[int(o) for o in fit_orders],
+        nx=nx,
     )
 
 
@@ -391,18 +465,19 @@ def _normalize_val(x, lo, hi):
         return np.zeros_like(np.asarray(x, dtype=float))
     return 2 * (x - mu) / s
 
+
 def fit_wavesol_chebyshev2d(
-    pixels : np.ndarray,
-    orders : np.ndarray,
-    waves : np.ndarray,
-    deg_intra_order : int,
-    deg_inter_order : int,
-    pixel_bounds : tuple[float] | None = None,
-    order_bounds : tuple[float] | None = None,
-    max_iters : int | None = None,
-    sigma_cut : float | None = None,
-    max_vel_cut : float | None = None,
-    weights : np.ndarray | None = None,
+    pixels: np.ndarray,
+    orders: np.ndarray,
+    waves: np.ndarray,
+    deg_intra_order: int,
+    deg_inter_order: int,
+    pixel_bounds: tuple[float] | None = None,
+    order_bounds: tuple[float] | None = None,
+    max_iters: int | None = None,
+    sigma_cut: float | None = None,
+    max_vel_cut: float | None = None,
+    weights: np.ndarray | None = None,
 ) -> dict:
     """
     Fit a 2D Chebyshev polynomial to the wavelength solution data.
@@ -448,18 +523,23 @@ def fit_wavesol_chebyshev2d(
     orders_times_waves = orders * waves
 
     # Good vals
-    usable = np.isfinite(weights) & (weights > 0) & np.isfinite(pixels) & np.isfinite(waves) & np.isfinite(orders)
+    usable = (
+        np.isfinite(weights)
+        & (weights > 0)
+        & np.isfinite(pixels)
+        & np.isfinite(waves)
+        & np.isfinite(orders)
+    )
     good = np.flatnonzero(usable)
     coeffs = None
     n_coeffs = (deg_intra_order + 1) * (deg_inter_order + 1)
 
     # Iteratively fit
     for i in range(max_iters):
-
         if len(good) < n_coeffs:
             raise RuntimeError(
                 f"Only {len(good)} usable lines for {n_coeffs} coefficients "
-                f"({deg_intra_order=}, {deg_inter_order=}). Lower the degrees or loosen the clipping."
+                f"({deg_intra_order=}, {deg_inter_order=}). Lower the degrees or loosen the clipping.",
             )
 
         # Fit
@@ -467,10 +547,23 @@ def fit_wavesol_chebyshev2d(
         y = orders_norm[good]
         z = orders_times_waves[good]
         w = weights[good]
-        coeffs = solve_chebyshev2d_ols(x, y, z, deg_x=deg_intra_order, deg_y=deg_inter_order, weights=w)
+        coeffs = solve_chebyshev2d_ols(
+            x,
+            y,
+            z,
+            deg_x=deg_intra_order,
+            deg_y=deg_inter_order,
+            weights=w,
+        )
 
         # Model and residuals
-        model_flat = _build_wavesol_poly2d_unstructured(coeffs, pixels, orders, pixel_bounds, order_bounds)
+        model_flat = _build_wavesol_poly2d_unstructured(
+            coeffs,
+            pixels,
+            orders,
+            pixel_bounds,
+            order_bounds,
+        )
         residuals = waves - model_flat
         residuals_vel = delta_wave_to_delta_vel(residuals, waves)
 
@@ -492,21 +585,36 @@ def fit_wavesol_chebyshev2d(
         good = good_new
 
     return dict(
-        coeffs=coeffs, good=good, iterations=i+1,
-        pixels=pixels, wave=waves, model=model_flat, residuals=residuals, residuals_vel=residuals_vel,
-        order_bounds=order_bounds, pixel_bounds=pixel_bounds
+        coeffs=coeffs,
+        good=good,
+        iterations=i + 1,
+        pixels=pixels,
+        wave=waves,
+        model=model_flat,
+        residuals=residuals,
+        residuals_vel=residuals_vel,
+        order_bounds=order_bounds,
+        pixel_bounds=pixel_bounds,
     )
+
 
 def _build_wavesol_poly2d_unstructured(coeffs, pixels, orders, pixel_bounds, order_bounds):
     pixels_norm = _normalize_val(pixels, *pixel_bounds)
     orders_norm = _normalize_val(orders, *order_bounds)
     return np.polynomial.chebyshev.chebval2d(pixels_norm, orders_norm, coeffs) / orders
 
+
 def _build_wavesol_poly2d_structured(coeffs, pixels, orders, pixel_bounds, order_bounds):
     nx, n_orders = len(pixels), len(orders)
     out = np.full((n_orders, nx), np.nan)
     for i in range(n_orders):
-        out[i, :] = _build_wavesol_poly2d_unstructured(coeffs, pixels, np.full(nx, orders[i]), pixel_bounds, order_bounds)
+        out[i, :] = _build_wavesol_poly2d_unstructured(
+            coeffs,
+            pixels,
+            np.full(nx, orders[i]),
+            pixel_bounds,
+            order_bounds,
+        )
     return out
 
 
@@ -515,11 +623,25 @@ def _build_wavesol_poly2d_structured(coeffs, pixels, orders, pixel_bounds, order
 # ---------------------------------------------------------------------------------------------
 def _pix_err(wave_test, wave_ref):
     """(wave_test - wave_ref) in pixels of wave_ref, for (n_orders, nx) grids."""
-    return (np.asarray(wave_test, float) - np.asarray(wave_ref, float)) / np.gradient(np.asarray(wave_ref, float), axis=1)
+    return (np.asarray(wave_test, float) - np.asarray(wave_ref, float)) / np.gradient(
+        np.asarray(wave_ref, float),
+        axis=1,
+    )
 
 
-def _debug_check_wavesol(fiber, pixels, orders, waves, weights, fit_result, wavesol_full,
-                         wave_input, order_vec, deg_intra_order, deg_inter_order):
+def _debug_check_wavesol(
+    fiber,
+    pixels,
+    orders,
+    waves,
+    weights,
+    fit_result,
+    wavesol_full,
+    wave_input,
+    order_vec,
+    deg_intra_order,
+    deg_inter_order,
+):
     """Log a few checks of a 2D Chebyshev solution and return them as a dict.
 
     The "input" solution is the wave_fib the model arrived with. When it is (near) exact, as for
@@ -537,8 +659,8 @@ def _debug_check_wavesol(fiber, pixels, orders, waves, weights, fit_result, wave
     """
     tag = f"[wavesol debug fib{fiber}]"
     out = {}
-    good = np.asarray(fit_result['good'])
-    pb, ob = fit_result['pixel_bounds'], fit_result['order_bounds']
+    good = np.asarray(fit_result["good"])
+    pb, ob = fit_result["pixel_bounds"], fit_result["order_bounds"]
     nx = wavesol_full.shape[1]
     xg = np.arange(nx, dtype=float)
     row_of = {float(m): i for i, m in enumerate(order_vec)}
@@ -547,22 +669,38 @@ def _debug_check_wavesol(fiber, pixels, orders, waves, weights, fit_result, wave
 
     # F: are the line errors consistent with the scatter?
     if weights is not None:
-        pulls = np.asarray(fit_result['residuals'])[good] * M * np.sqrt(np.asarray(weights, float)[good])
-        n_coef = fit_result['coeffs'].size
+        pulls = (
+            np.asarray(fit_result["residuals"])[good]
+            * M
+            * np.sqrt(np.asarray(weights, float)[good])
+        )
+        n_coef = fit_result["coeffs"].size
         chi2r = float(np.sum(pulls**2) / max(P.size - n_coef, 1))
-        rms_v = float(np.sqrt(np.mean(np.asarray(fit_result['residuals_vel'])[good]**2)))
+        rms_v = float(np.sqrt(np.mean(np.asarray(fit_result["residuals_vel"])[good] ** 2)))
         out.update(chi2r=chi2r, pull_std=float(np.std(pulls)), rms_resid_vel=rms_v)
-        logger.info(f"{tag} F: {P.size} lines, chi2_r {chi2r:.2f}, pull std {np.std(pulls):.2f}, "
-                    f"rms residual {rms_v:.1f} m/s")
+        logger.info(
+            f"{tag} F: {P.size} lines, chi2_r {chi2r:.2f}, pull std {np.std(pulls):.2f}, "
+            f"rms residual {rms_v:.1f} m/s",
+        )
 
     # G: normalization bounds
-    g = _build_wavesol_poly2d_structured(fit_result['coeffs'], xg, order_vec, *wavesol_norm_bounds(nx, order_vec))
+    g = _build_wavesol_poly2d_structured(
+        fit_result["coeffs"],
+        xg,
+        order_vec,
+        *wavesol_norm_bounds(nx, order_vec),
+    )
     diff = float(np.nanmax(np.abs(_pix_err(g, wavesol_full))))
     out.update(norm_bounds_max_px=diff)
     (logger.warning if diff > 1e-3 else logger.info)(
-        f"{tag} G: wave_fib rebuilt with wavesol_norm_bounds: max difference from wave_fib {diff:.4f} px")
+        f"{tag} G: wave_fib rebuilt with wavesol_norm_bounds: max difference from wave_fib {diff:.4f} px",
+    )
 
-    if wave_input is None or np.shape(wave_input) != wavesol_full.shape or not np.any(np.isfinite(wave_input)):
+    if (
+        wave_input is None
+        or np.shape(wave_input) != wavesol_full.shape
+        or not np.any(np.isfinite(wave_input))
+    ):
         logger.info(f"{tag} H, C, D, E skipped: no input wave_fib{fiber} to compare against")
         return out
     wave_input = np.asarray(wave_input, dtype=float)
@@ -573,28 +711,44 @@ def _debug_check_wavesol(fiber, pixels, orders, waves, weights, fit_result, wave
     m_lab = np.array([float(m) for m in fit_orders if float(m) in row_of])
     ok = np.isfinite(lam_mid)
     if ok.sum() >= 3:
-        spread = lambda k: float(np.std((m_lab[ok] + k) * lam_mid[ok]) / np.mean((m_lab[ok] + k) * lam_mid[ok]))
+
+        def spread(k):
+            weighted = (m_lab[ok] + k) * lam_mid[ok]
+            return float(np.std(weighted) / np.mean(weighted))
+
         ks = np.arange(-int(m_lab.min()) + 1, 500)
         k_best = int(ks[np.argmin([spread(k) for k in ks])])
         out.update(mlambda_rel_spread=spread(0), best_label_offset=k_best)
         (logger.warning if k_best != 0 else logger.info)(
             f"{tag} H: m*lambda at pixel {nx // 2} varies by {spread(0):.2%} across orders; "
             f"flattest with order label offset {k_best:+d} ({spread(k_best):.2%})"
-            + ("  -> order labels are not physical diffraction orders" if k_best != 0 else ""))
+            + ("  -> order labels are not physical diffraction orders" if k_best != 0 else ""),
+        )
 
     # C: can the polynomial represent the input solution?
     lo, hi = max(int(np.ceil(pb[0])), 0), min(int(np.floor(pb[1])), nx - 1)
     gx = np.linspace(lo, hi, 64)
     gp, gm = np.tile(gx, len(rows)), np.repeat(m_lab, gx.size)
     gw = np.concatenate([np.interp(gx, xg, wave_input[r]) for r in rows])
-    rt = fit_wavesol_chebyshev2d(gp, gm, gw, deg_intra_order=deg_intra_order,
-                                 deg_inter_order=deg_inter_order, pixel_bounds=pb, order_bounds=ob)
-    rt_err = _pix_err(_build_wavesol_poly2d_structured(rt['coeffs'], xg, order_vec, pb, ob), wave_input)
-    c = float(np.nanmax(np.abs(rt_err[rows][:, lo:hi + 1])))
-    out['model_representation_max_px'] = c
+    rt = fit_wavesol_chebyshev2d(
+        gp,
+        gm,
+        gw,
+        deg_intra_order=deg_intra_order,
+        deg_inter_order=deg_inter_order,
+        pixel_bounds=pb,
+        order_bounds=ob,
+    )
+    rt_err = _pix_err(
+        _build_wavesol_poly2d_structured(rt["coeffs"], xg, order_vec, pb, ob),
+        wave_input,
+    )
+    c = float(np.nanmax(np.abs(rt_err[rows][:, lo : hi + 1])))
+    out["model_representation_max_px"] = c
     (logger.warning if c > 0.01 else logger.info)(
         f"{tag} C: input solution refit with deg ({deg_intra_order}, {deg_inter_order}): max error {c:.4f} px"
-        + ("  -> raise the degrees (or check H)" if c > 0.01 else ""))
+        + ("  -> raise the degrees (or check H)" if c > 0.01 else ""),
+    )
 
     # D and E, per order
     e = _pix_err(wavesol_full, wave_input)
@@ -604,15 +758,22 @@ def _debug_check_wavesol(fiber, pixels, orders, waves, weights, fit_result, wave
         r = row_of.get(float(m))
         if r is None:
             continue
-        sel = M == m
+        sel = m == M
         w = wave_input[r]
         fin = np.isfinite(w)
         srt = np.argsort(w[fin])
         pix_in = np.interp(W[sel], w[fin][srt], xg[fin][srt], left=np.nan, right=np.nan)
         d_lines = float(np.nanmedian(P[sel] - pix_in))
         k1, k2 = int(np.floor(P[sel].min())), int(np.ceil(P[sel].max()))
-        ein = e[r, k1:k2 + 1]
-        stats[float(m)] = (int(sel.sum()), d_lines, float(np.nanmean(ein)), float(np.nanmax(np.abs(ein))))
-        logger.info(f"{tag} D/E: {m:5.0f} {sel.sum():8d} {d_lines:+22.3f} {stats[float(m)][2]:+12.4f} {stats[float(m)][3]:8.4f}")
-    out['per_order'] = stats
+        ein = e[r, k1 : k2 + 1]
+        stats[float(m)] = (
+            int(sel.sum()),
+            d_lines,
+            float(np.nanmean(ein)),
+            float(np.nanmax(np.abs(ein))),
+        )
+        logger.info(
+            f"{tag} D/E: {m:5.0f} {sel.sum():8d} {d_lines:+22.3f} {stats[float(m)][2]:+12.4f} {stats[float(m)][3]:8.4f}",
+        )
+    out["per_order"] = stats
     return out

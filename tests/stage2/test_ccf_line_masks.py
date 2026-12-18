@@ -12,6 +12,7 @@ from hispecdrp.primitives.utils.ccf.line_masks import (
     make_line_mask_from_template,
 )
 
+
 # The star of the stellar RV tests and its intrinsic line mask.
 TEMPLATE = {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
 
@@ -43,7 +44,14 @@ def test_filter_blended_lines_defaults(zemax_cals):
     vel_max = MAX_BERV_M_S + 10.0e3
     for wave in wavesol.wave_fib1:
         good = np.ones(wave.size, dtype=bool)
-        order_lines = drop_lines_off_usable_pixels(lines, wave, good, vel_min, vel_max, line_width=0.0)
+        order_lines = drop_lines_off_usable_pixels(
+            lines,
+            wave,
+            good,
+            vel_min,
+            vel_max,
+            line_width=0.0,
+        )
 
         # Every order keeps lines, and they stay off the ORDER_EDGE_PIXELS at each end at every velocity.
         assert len(order_lines) > 0
@@ -53,7 +61,14 @@ def test_filter_blended_lines_defaults(zemax_cals):
 
         # A bad pixel at the center of the first kept line drops that line.
         good[np.argmin(np.abs(wave - order_lines.centers[0]))] = False
-        order_lines_bad = drop_lines_off_usable_pixels(lines, wave, good, vel_min, vel_max, line_width=0.0)
+        order_lines_bad = drop_lines_off_usable_pixels(
+            lines,
+            wave,
+            good,
+            vel_min,
+            vel_max,
+            line_width=0.0,
+        )
         assert order_lines.centers[0] not in order_lines_bad.centers
 
 

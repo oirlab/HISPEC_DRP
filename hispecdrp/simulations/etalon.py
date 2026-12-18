@@ -14,6 +14,7 @@ lines and :func:`make_etalon_transmission` returns the Airy transmission, whose 
 import numpy as np
 import scipy.constants
 
+
 __all__ = ["make_etalon_line_list", "make_etalon_transmission"]
 
 

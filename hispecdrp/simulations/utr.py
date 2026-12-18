@@ -1,10 +1,12 @@
-import numpy as np
-import multiprocessing as mp
 import ctypes
+import multiprocessing as mp
+from multiprocessing.sharedctypes import RawArray
+
+import numpy as np
 from progressbar import progressbar
 
 from hispecdrp.utils.parallelization_utils import _arraytonumpy
-from multiprocessing.sharedctypes import RawArray
+
 
 __all__ = [
     "create_ramp",
@@ -33,24 +35,26 @@ def _poisson_like_draw(lam: np.ndarray, size: tuple) -> np.ndarray:
 
 # NOTE: Find a new home for this function
 
+
 def _create_ramp(
-    data,dq_raw,
-    source : np.ndarray, # e- / s / pixel including all sources
-    readtime : float = 1.7, # seconds between reads
-    n_reads : int = 10,
-    gain : np.ndarray | float = 1.0, # e-/ADU
-    flat : np.ndarray | float = 1.0,
-    bias : np.ndarray | float = 1000, # e-
-    dark : np.ndarray | float = 0, # e-/s/pixel
-    read_noise : np.ndarray | float = 3, # e- standard deviation
-    kTC_noise : np.ndarray | float = 50, # e- standard deviation, None to skip
-    nonlin_coeffs : np.ndarray | None = None,
-    poisson_noise : bool = True,
-    mjd_start : float = 60577.0, # MJD start time of first read of first pixel
-    convert_to_uint16 : bool = True,
+    data,
+    dq_raw,
+    source: np.ndarray,  # e- / s / pixel including all sources
+    readtime: float = 1.7,  # seconds between reads
+    n_reads: int = 10,
+    gain: np.ndarray | float = 1.0,  # e-/ADU
+    flat: np.ndarray | float = 1.0,
+    bias: np.ndarray | float = 1000,  # e-
+    dark: np.ndarray | float = 0,  # e-/s/pixel
+    read_noise: np.ndarray | float = 3,  # e- standard deviation
+    kTC_noise: np.ndarray | float = 50,  # e- standard deviation, None to skip
+    nonlin_coeffs: np.ndarray | None = None,
+    poisson_noise: bool = True,
+    mjd_start: float = 60577.0,  # MJD start time of first read of first pixel
+    convert_to_uint16: bool = True,
     clip_ramps: bool = True,
     flux_scaling: np.ndarray | None = None,
-    flux_scaling_times: np.ndarray | None = None
+    flux_scaling_times: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
 
     if convert_to_uint16:
@@ -60,14 +64,18 @@ def _create_ramp(
 
     if flux_scaling is not None and flux_scaling_times is not None:
         _source, s_mean = utr_variable_rate_cube(
-            source, flux_scaling, flux_scaling_times,
-            n_reads=n_reads, readtime=readtime, t0=0.0
+            source,
+            flux_scaling,
+            flux_scaling_times,
+            n_reads=n_reads,
+            readtime=readtime,
+            t0=0.0,
         )
     else:
-        _source = np.tile(source[None, :, :], (n_reads-1, 1, 1))  # shape (n_reads-1, ny, nx)
+        _source = np.tile(source[None, :, :], (n_reads - 1, 1, 1))  # shape (n_reads-1, ny, nx)
 
     # First, compute photon counts only (no read noise or bias)
-    for i in np.arange(1,n_reads):
+    for i in np.arange(1, n_reads):
         if poisson_noise:
             lam_source = np.asarray(_source[i - 1] * readtime, dtype=np.float64)
             lam_source = np.nan_to_num(lam_source, nan=0.0, posinf=0.0, neginf=0.0)
@@ -77,9 +85,11 @@ def _create_ramp(
             lam_dark = np.maximum(lam_dark, 0.0)
             draw_source = _poisson_like_draw(lam_source, source.shape)
             draw_dark = _poisson_like_draw(lam_dark, source.shape)
-            _data[i, :, :] = _data[i-1, :, :] + (draw_source * flat + draw_dark) / gain
+            _data[i, :, :] = _data[i - 1, :, :] + (draw_source * flat + draw_dark) / gain
         else:
-            _data[i, :, :] = _data[i-1, :, :] + (_source[i-1] * readtime *flat + dark * readtime) / gain
+            _data[i, :, :] = (
+                _data[i - 1, :, :] + (_source[i - 1] * readtime * flat + dark * readtime) / gain
+            )
 
     # apply non-linear behavior
     if nonlin_coeffs is not None:
@@ -87,14 +97,12 @@ def _create_ramp(
 
     # Add read noise
     if read_noise is not None:
-        _data += np.random.normal(loc=0, scale=read_noise/gain, size=_data.shape)
+        _data += np.random.normal(loc=0, scale=read_noise / gain, size=_data.shape)
 
     # Add bias (and kTC noise if desired)
-    _data += bias/gain
+    _data += bias / gain
     if kTC_noise is not None:
-        _data += np.random.normal(loc=0, scale=kTC_noise/gain, size=source.shape)[None, :, :]
-
-
+        _data += np.random.normal(loc=0, scale=kTC_noise / gain, size=source.shape)[None, :, :]
 
     if clip_ramps:
         # Clip _data to maximum value of uint16
@@ -103,9 +111,11 @@ def _create_ramp(
     if convert_to_uint16:
         # Check for negative values before returning
         if np.any(_data < 0):
-            raise ValueError("Negative value found in 'data' array before returning from create_ramp. "
-                             "Data needs to be all positive to be converted to np.uint16."
-                             "Suggestion: Raise bias value.")
+            raise ValueError(
+                "Negative value found in 'data' array before returning from create_ramp. "
+                "Data needs to be all positive to be converted to np.uint16."
+                "Suggestion: Raise bias value.",
+            )
 
         # Round and convert to uint16
         data[:] = np.round(_data).astype(np.uint16)
@@ -123,8 +133,21 @@ def _create_ramp_worker(args):
     Returns:
         dict[str, np.ndarray]: Output from create_ramp for the block
     """
-    (block_start, block_end, readtime, n_reads, nonlin_coeffs, poisson_noise, mjd_start, convert_to_uint16, clip_ramps,
-     types_tuple,myrandomseed,flux_scaling,flux_scaling_times) = args
+    (
+        block_start,
+        block_end,
+        readtime,
+        n_reads,
+        nonlin_coeffs,
+        poisson_noise,
+        mjd_start,
+        convert_to_uint16,
+        clip_ramps,
+        types_tuple,
+        myrandomseed,
+        flux_scaling,
+        flux_scaling_times,
+    ) = args
     mp_data_type, mp_float_type, mp_dq_raw_type = types_tuple
 
     np.random.seed(myrandomseed)
@@ -139,48 +162,48 @@ def _create_ramp_worker(args):
     read_noise_np = _arraytonumpy(shared_read_noise, shared_read_noise_shape, dtype=mp_float_type)
     kTC_noise_np = _arraytonumpy(shared_kTC_noise, shared_kTC_noise_shape, dtype=mp_float_type)
 
-    outputs = _create_ramp(
-        data_np[:,block_start:block_end, :],
-        dq_raw_np[:,block_start:block_end, :],
+    _create_ramp(
+        data_np[:, block_start:block_end, :],
+        dq_raw_np[:, block_start:block_end, :],
         source=source_np[block_start:block_end, :],
         readtime=readtime,
         n_reads=n_reads,
         gain=gain_np[block_start:block_end, :],
         flat=flat_np[block_start:block_end, :],
-        bias = bias_np[block_start:block_end, :],
-        dark = dark_np[block_start:block_end, :],
-        read_noise = read_noise_np[block_start:block_end, :],
-        kTC_noise = kTC_noise_np[block_start:block_end, :],
-        nonlin_coeffs = nonlin_coeffs,
-        poisson_noise = poisson_noise,
-        mjd_start = mjd_start,
-        convert_to_uint16 = convert_to_uint16,
-        clip_ramps = clip_ramps,
+        bias=bias_np[block_start:block_end, :],
+        dark=dark_np[block_start:block_end, :],
+        read_noise=read_noise_np[block_start:block_end, :],
+        kTC_noise=kTC_noise_np[block_start:block_end, :],
+        nonlin_coeffs=nonlin_coeffs,
+        poisson_noise=poisson_noise,
+        mjd_start=mjd_start,
+        convert_to_uint16=convert_to_uint16,
+        clip_ramps=clip_ramps,
         flux_scaling=flux_scaling,
-        flux_scaling_times=flux_scaling_times
+        flux_scaling_times=flux_scaling_times,
     )
 
     return (block_start, block_end)
 
 
 def create_ramp(
-    source : np.ndarray,
-    readtime : float = 1.7,
-    n_reads : int = 10,
-    gain : np.ndarray | float = 1.0,
-    flat : np.ndarray | None = None,
-    bias : np.ndarray | float = 1000,
-    dark : np.ndarray | float = 0,
-    read_noise : float | None = 3,
-    kTC_noise : float | None = 50,
-    nonlin_coeffs : np.ndarray | None = None,
-    poisson_noise : bool = True,
-    mjd_start : float = 60577.0,
-    convert_to_uint16 : bool = True,
+    source: np.ndarray,
+    readtime: float = 1.7,
+    n_reads: int = 10,
+    gain: np.ndarray | float = 1.0,
+    flat: np.ndarray | None = None,
+    bias: np.ndarray | float = 1000,
+    dark: np.ndarray | float = 0,
+    read_noise: float | None = 3,
+    kTC_noise: float | None = 50,
+    nonlin_coeffs: np.ndarray | None = None,
+    poisson_noise: bool = True,
+    mjd_start: float = 60577.0,
+    convert_to_uint16: bool = True,
     clip_ramps: bool = True,
     max_cores: int = 1,
     block_size: int | None = None,
-    std_1overf: float | None = None, # e-
+    std_1overf: float | None = None,  # e-
     n_channels: int | None = None,
     vertical: bool = True,
     flux_scaling: np.ndarray | None = None,
@@ -271,10 +294,8 @@ def create_ramp(
     if kTC_noise is None:
         kTC_noise = 0
 
-
     # Run in parallel
     if max_cores > 1:
-
         if convert_to_uint16:
             mp_data_type = ctypes.c_ushort
         else:
@@ -301,7 +322,7 @@ def create_ramp(
         gain_shape = (ny, nx)
         gain_np = _arraytonumpy(gain_mp, gain_shape, dtype=mp_float_type)
         if not isinstance(gain, np.ndarray):
-            gain_np[:]  = np.full(source.shape, gain, dtype=np.float32)
+            gain_np[:] = np.full(source.shape, gain, dtype=np.float32)
         else:
             gain_np[:] = gain.astype(np.float32)
 
@@ -312,7 +333,6 @@ def create_ramp(
             flat_np[:] = np.full(source.shape, flat, dtype=np.float32)
         else:
             flat_np[:] = flat
-
 
         bias_mp = RawArray(mp_float_type, nx * ny)
         bias_shape = (ny, nx)
@@ -338,7 +358,6 @@ def create_ramp(
         else:
             read_noise_np[:] = read_noise
 
-
         kTC_noise_mp = RawArray(mp_float_type, nx * ny)
         kTC_noise_shape = (ny, nx)
         kTC_noise_np = _arraytonumpy(kTC_noise_mp, kTC_noise_shape, dtype=mp_float_type)
@@ -348,7 +367,7 @@ def create_ramp(
             kTC_noise_np[:] = kTC_noise
 
         if block_size is None:
-            block_size = max(1, ny // (4*max_cores)) if max_cores > 1 else ny
+            block_size = max(1, ny // (4 * max_cores)) if max_cores > 1 else ny
 
         # Prepare blocks
         args_list = []
@@ -358,37 +377,53 @@ def create_ramp(
             # Distinct per-block seeds; derived from ``seed`` when provided so the
             # full ramp is reproducible across runs / process counts.
             myrandomseed = int(
-                rng_master.integers(low=0, high=np.iinfo(np.uint32).max, dtype=np.uint32)
+                rng_master.integers(low=0, high=np.iinfo(np.uint32).max, dtype=np.uint32),
             )
 
-            args = (block_start, block_end,
-                    readtime,
-                    n_reads,
-                    nonlin_coeffs,
-                    poisson_noise,
-                    mjd_start,
-                    convert_to_uint16,
-                    clip_ramps,
-                    types_tuple,
-                    myrandomseed,
-                    flux_scaling,flux_scaling_times
-                    )
+            args = (
+                block_start,
+                block_end,
+                readtime,
+                n_reads,
+                nonlin_coeffs,
+                poisson_noise,
+                mjd_start,
+                convert_to_uint16,
+                clip_ramps,
+                types_tuple,
+                myrandomseed,
+                flux_scaling,
+                flux_scaling_times,
+            )
             args_list.append(args)
 
-        _init_args = (data_mp, data_shape,
-                dq_raw_mp, dq_raw_shape,
-                source_mp, source_shape,
-                gain_mp, gain_shape,
-                flat_mp, flat_shape,
-                bias_mp, bias_shape,
-                dark_mp, dark_shape,
-                read_noise_mp, read_noise_shape,
-                kTC_noise_mp, kTC_noise_shape
-                      )
-        tpool = mp.Pool(processes=max_cores, initializer=_tpool_init,
-                        initargs=_init_args, maxtasksperchild=50)
-        tasks = [tpool.apply_async(_create_ramp_worker, args=(_args,))
-                 for _args in args_list]
+        _init_args = (
+            data_mp,
+            data_shape,
+            dq_raw_mp,
+            dq_raw_shape,
+            source_mp,
+            source_shape,
+            gain_mp,
+            gain_shape,
+            flat_mp,
+            flat_shape,
+            bias_mp,
+            bias_shape,
+            dark_mp,
+            dark_shape,
+            read_noise_mp,
+            read_noise_shape,
+            kTC_noise_mp,
+            kTC_noise_shape,
+        )
+        tpool = mp.Pool(
+            processes=max_cores,
+            initializer=_tpool_init,
+            initargs=_init_args,
+            maxtasksperchild=50,
+        )
+        tasks = [tpool.apply_async(_create_ramp_worker, args=(_args,)) for _args in args_list]
 
         for t in progressbar(tasks, desc="Creating Ramp", fast=False):
             t.wait()
@@ -404,7 +439,8 @@ def create_ramp(
         if seed is not None:
             np.random.seed(int(seed))
         _outputs = _create_ramp(
-            data_np, dq_raw_np,
+            data_np,
+            dq_raw_np,
             source=source,
             readtime=readtime,
             n_reads=n_reads,
@@ -420,23 +456,29 @@ def create_ramp(
             convert_to_uint16=convert_to_uint16,
             clip_ramps=clip_ramps,
             flux_scaling=flux_scaling,
-            flux_scaling_times=flux_scaling_times
+            flux_scaling_times=flux_scaling_times,
         )
 
     if n_channels is None:
         n_channels = 1
 
-    clock_rate = 1/(readtime/((nx*ny)//n_channels)) # in Hz
-    _meta = dict(clock_rate=clock_rate,
-                 mjd_start=mjd_start,
-                 n_channels=n_channels,
-                 channels_are_vertical=vertical,
-                 n_refpixs = 4)
+    clock_rate = 1 / (readtime / ((nx * ny) // n_channels))  # in Hz
+    _meta = dict(
+        clock_rate=clock_rate,
+        mjd_start=mjd_start,
+        n_channels=n_channels,
+        channels_are_vertical=vertical,
+        n_refpixs=4,
+    )
 
-    if std_1overf is not None  and std_1overf > 0:
+    if std_1overf is not None and std_1overf > 0:
         # 1/f is continuous; add in float space even if the shared buffer is ushort.
         data_np = np.asarray(data_np, dtype=np.float32) + generate_1overf_noise_map(
-            data_np.shape, n_channels, vertical, clock_rate, std_1overf
+            data_np.shape,
+            n_channels,
+            vertical,
+            clock_rate,
+            std_1overf,
         )
 
     if convert_to_uint16:
@@ -447,10 +489,12 @@ def create_ramp(
         if np.any(data_f < 0):
             raise ValueError(
                 "Negative value found in 'data' array before uint16 conversion. "
-                "Suggestion: Raise bias value."
+                "Suggestion: Raise bias value.",
             )
         data_np = np.clip(
-            np.round(data_f), 0, float(np.iinfo(np.uint16).max)
+            np.round(data_f),
+            0,
+            float(np.iinfo(np.uint16).max),
         ).astype(np.uint16)
 
     _outputs = dict(data=data_np, dq_raw=dq_raw_np, meta=_meta)
@@ -458,29 +502,49 @@ def create_ramp(
     return _outputs
 
 
-def _tpool_init(data, data_shape,
-                dq_raw, dq_raw_shape,
-                source, source_shape,
-                gain, gain_shape,
-                flat, flat_shape,
-                bias, bias_shape,
-                dark, dark_shape,
-                read_noise, read_noise_shape,
-                kTC_noise, kTC_noise_shape
-                ):
+def _tpool_init(
+    data,
+    data_shape,
+    dq_raw,
+    dq_raw_shape,
+    source,
+    source_shape,
+    gain,
+    gain_shape,
+    flat,
+    flat_shape,
+    bias,
+    bias_shape,
+    dark,
+    dark_shape,
+    read_noise,
+    read_noise_shape,
+    kTC_noise,
+    kTC_noise_shape,
+):
     """
     Initializer function for the thread pool that initializes various shared variables. Main things to note that all
     except the shapes are shared arrays (mp.Array).
     """
-    global shared_data, shared_data_shape, \
-        shared_dq_raw, shared_dq_raw_shape, \
-        shared_source, shared_source_shape, \
-        shared_gain, shared_gain_shape, \
-        shared_flat, shared_flat_shape, \
-        shared_bias, shared_bias_shape, \
-        shared_dark, shared_dark_shape, \
-        shared_read_noise, shared_read_noise_shape, \
-        shared_kTC_noise, shared_kTC_noise_shape
+    global \
+        shared_data, \
+        shared_data_shape, \
+        shared_dq_raw, \
+        shared_dq_raw_shape, \
+        shared_source, \
+        shared_source_shape, \
+        shared_gain, \
+        shared_gain_shape, \
+        shared_flat, \
+        shared_flat_shape, \
+        shared_bias, \
+        shared_bias_shape, \
+        shared_dark, \
+        shared_dark_shape, \
+        shared_read_noise, \
+        shared_read_noise_shape, \
+        shared_kTC_noise, \
+        shared_kTC_noise_shape
 
     shared_data = data
     shared_data_shape = data_shape
@@ -510,7 +574,14 @@ def _tpool_init(data, data_shape,
     shared_kTC_noise_shape = kTC_noise_shape
 
 
-def generate_1overf_noise_map(shape_3d, n_channels=1, vertical=True, clock_rate=1.0, std_1overf=1.0, seed=None):
+def generate_1overf_noise_map(
+    shape_3d,
+    n_channels=1,
+    vertical=True,
+    clock_rate=1.0,
+    std_1overf=1.0,
+    seed=None,
+):
     """
     Generate a 3D array of 1/f (pink) noise assuming same noise in each readout channel.
 
@@ -535,20 +606,24 @@ def generate_1overf_noise_map(shape_3d, n_channels=1, vertical=True, clock_rate=
     if vertical:
         if nx % n_channels != 0:
             raise ValueError(
-                "nx is not divisible by n_channels. Detector size and number of channels are incompatible.")
+                "nx is not divisible by n_channels. Detector size and number of channels are incompatible.",
+            )
         nx_chan = nx // n_channels
         ny_chan = ny
     else:
         if ny % n_channels != 0:
             raise ValueError(
-                "ny is not divisible by n_channels. Detector size and number of channels are incompatible.")
+                "ny is not divisible by n_channels. Detector size and number of channels are incompatible.",
+            )
         nx_chan = ny // n_channels
         ny_chan = nx
 
-    noise_1overf_channel = generate_1overf_noise(n=(n_reads * nx_chan * ny_chan),
-                                                 dt=1/clock_rate,
-                                                 std=std_1overf,
-                                                 seed=seed)
+    noise_1overf_channel = generate_1overf_noise(
+        n=(n_reads * nx_chan * ny_chan),
+        dt=1 / clock_rate,
+        std=std_1overf,
+        seed=seed,
+    )
     noise_1overf_channel = noise_1overf_channel.reshape(n_reads, ny_chan, nx_chan)
 
     noise_1overf = np.tile(noise_1overf_channel, (1, 1, n_channels))
@@ -673,7 +748,7 @@ def utr_variable_rate_cube(
 
     # Integration grid: union of read edges and provided samples
     t_grid = np.unique(
-        np.concatenate([read_edges, flux_scaling_times])
+        np.concatenate([read_edges, flux_scaling_times]),
     )
 
     # Restrict to the modeled exposure window
@@ -699,7 +774,7 @@ def utr_variable_rate_cube(
         sel = (t_grid >= t_lo) & (t_grid <= t_hi)
         interval_integrals[i] = np.trapezoid(
             scaling_grid[sel],
-            t_grid[sel]
+            t_grid[sel],
         )
 
     # Enforce flux conservation over the whole exposure

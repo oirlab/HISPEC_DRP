@@ -1,29 +1,36 @@
+import builtins
+import csv
+from datetime import datetime
+import os
+from typing import TYPE_CHECKING
+
 from astropy.io import fits
 from astropy.table import Column, Table
-import builtins
-import numpy as np
-import os
-import csv
-from typing import TYPE_CHECKING
 import astropy.time
-from datetime import datetime
+import numpy as np
+
+
 if TYPE_CHECKING:
-    from ..datamodels import DataModel
     from typing import Any
 
-from koa_middleware.utils import generate_koa_filehandle
-from .extensions import RECEIPT
+    from ..datamodels import DataModel
 
 import logging
+
+from koa_middleware.utils import generate_koa_filehandle
+
+from .extensions import RECEIPT
+
+
 logger = logging.getLogger(__name__)
 
 
 def open(
     init,
-    copy : bool = False,
-    config : type | None = None,
-    **kwargs
-) -> 'DataModel':
+    copy: bool = False,
+    config: type | None = None,
+    **kwargs,
+) -> DataModel:
     """
     Creates a DataModel from a FITS file.
     Automatically select the right DataModel class based on the 'DATAMODL' header keyword.
@@ -40,7 +47,7 @@ def open(
         The instrument configuration class to use for the DataModel.
     kwargs:
         Additional keyword arguments for the DataModel constructor.
-    
+
     Returns
     -------
     DataModel
@@ -49,28 +56,33 @@ def open(
 
     # If init is already a datamodel, copy and return
     from .base_model import DataModel
+
     if isinstance(init, DataModel):
         if copy:
             return init.copy()
         else:
             return init
-    
+
     # Convert path to string
     if isinstance(init, str):
         with fits.open(init, memmap=True) as hdulist:
             model_class = get_model_type(hdulist)
             if config is None:
                 from .hispec_config import HISPECConfig
+
                 config = HISPECConfig
         model = model_class(filepath=init, config=config, **kwargs)
     elif isinstance(init, fits.HDUList):
         model_class = get_model_type(init)
         if config is None:
             from .hispec_config import HISPECConfig
+
             config = HISPECConfig
         model = model_class(filepath=init, config=config, **kwargs)
     else:
-        raise TypeError(f"init must be a file path string or a FITS HDUList, got {type(init).__name__}")
+        raise TypeError(
+            f"init must be a file path string or a FITS HDUList, got {type(init).__name__}",
+        )
 
     # Return the model
     return model
@@ -126,21 +138,21 @@ def get_model_type(input: str | fits.HDUList):
     return model_class
 
 
-def get_instrument_name(input : str | fits.HDUList):
+def get_instrument_name(input: str | fits.HDUList):
     """
     Get the instrument name from either a FITS filename or an HDUList.
-    
+
     Parameters
     ----------
     input : str or fits.HDUList
         Either a FITS filename path or an already-opened HDUList object.
         The INSTRUME keyword will be read from the primary header.
-    
+
     Returns
     -------
     instrument_name : str
         The instrument name if found.
-    
+
     Raises
     ------
     TypeError
@@ -162,8 +174,6 @@ def get_instrument_name(input : str | fits.HDUList):
 
     return instrument_name
 
-
-    
     # # Open the file or use the provided HDUList
     # if isinstance(input, str):
     #     with fits.open(input, memmap=True) as hdulist:
@@ -174,15 +184,15 @@ def get_instrument_name(input : str | fits.HDUList):
     #     raise TypeError(
     #         f"input must be a string (filename) or fits.HDUList, got {type(input).__name__}"
     #     )
-    
+
     # # Check if INSTRUME keyword was found
     # if instrument_name is None:
     #     raise ValueError("No INSTRUME key found in FITS header")
-    
+
     # return instrument_name
 
 
-def group_by_illuminated_fiber(input: list[str | 'DataModel']) -> dict[str, object]:
+def group_by_illuminated_fiber(input: list[str | DataModel]) -> dict[str, object]:
     """
     Associate input models by fiber.
 
@@ -201,8 +211,8 @@ def group_by_illuminated_fiber(input: list[str | 'DataModel']) -> dict[str, obje
 
     for i, model in enumerate(input_models):
         for fiber in range(1, model.num_fibers + 1):
-            val = getattr(model.meta, f'object_fiber{fiber}', None)
-            if val is None or val == 'BLOCKED':
+            val = getattr(model.meta, f"object_fiber{fiber}", None)
+            if val is None or val == "BLOCKED":
                 continue  # skip blocked fibers
             key = str(fiber)
             if key in fiber_map:
@@ -212,7 +222,7 @@ def group_by_illuminated_fiber(input: list[str | 'DataModel']) -> dict[str, obje
     return fiber_map
 
 
-def group_by_fiber_combination(input: list[str | 'DataModel']) -> dict[tuple, list]:
+def group_by_fiber_combination(input: list[str | DataModel]) -> dict[tuple, list]:
     """
     Group input models by like-objects in each fiber.
 
@@ -241,11 +251,11 @@ def group_by_fiber_combination(input: list[str | 'DataModel']) -> dict[tuple, li
     for i, model in enumerate(input_models):
         objs = []
         for fiber in range(1, model.num_fibers + 1):
-            val = getattr(model.meta, f'object_fiber{fiber}', None)
-            objs.append('BLOCKED' if val is None or val == 'BLOCKED' else val)
+            val = getattr(model.meta, f"object_fiber{fiber}", None)
+            objs.append("BLOCKED" if val is None or val == "BLOCKED" else val)
 
         objs = tuple(objs)
-        objs_set = frozenset(o for o in objs if o != 'BLOCKED')
+        objs_set = frozenset(o for o in objs if o != "BLOCKED")
 
         if ref_set is None:
             ref_set = objs_set
@@ -257,16 +267,26 @@ def group_by_fiber_combination(input: list[str | 'DataModel']) -> dict[tuple, li
     return inputs_grouped
 
 
-def _set_datetime_meta(model : 'DataModel'):
+def _set_datetime_meta(model: DataModel):
     if model.meta.datetime_obs is None and model.meta.mjd_start is None:
-        logger.warning("No time info is present, adopting current time for datetime_obs and mjd_start.")
+        logger.warning(
+            "No time info is present, adopting current time for datetime_obs and mjd_start.",
+        )
         model.meta.datetime_obs = datetime.now().isoformat(timespec="milliseconds")
-        model.meta.mjd_start = astropy.time.Time(model.meta.datetime_obs, format="isot", scale="utc").mjd
+        model.meta.mjd_start = astropy.time.Time(
+            model.meta.datetime_obs,
+            format="isot",
+            scale="utc",
+        ).mjd
     elif model.meta.datetime_obs is not None and model.meta.mjd_start is None:
         dt = astropy.time.Time(model.meta.datetime_obs, format="isot", scale="utc")
         model.meta.mjd_start = dt.mjd
     elif model.meta.datetime_obs is None and model.meta.mjd_start is not None:
-        model.meta.datetime_obs = astropy.time.Time(model.meta.mjd_start, format="mjd", scale="utc").isot
+        model.meta.datetime_obs = astropy.time.Time(
+            model.meta.mjd_start,
+            format="mjd",
+            scale="utc",
+        ).isot
 
     dt = astropy.time.Time(model.meta.datetime_obs, format="isot", scale="utc")
     if model.meta.koa_date_obs is None:
@@ -275,33 +295,29 @@ def _set_datetime_meta(model : 'DataModel'):
         model.meta.koa_utc_obs = dt.strftime("%H:%M:%S.%f").rstrip("0").rstrip(".")
 
 
-def _set_koa_meta(model: 'DataModel') -> 'DataModel':
+def _set_koa_meta(model: DataModel) -> DataModel:
     model.meta.koa_id = model.meta.filename
     if model.meta.koa_id is not None:
         model.meta.koa_filepath = generate_koa_filehandle(
             model.meta.instrument_name,
             model.meta.datetime_obs,
-            model.meta.koa_id
+            model.meta.koa_id,
         )
     else:
         model.meta.koa_filepath = None
     return model
 
 
-def _set_target_meta(model: 'DataModel', gaia_id : int | str | None = None) -> 'DataModel':
+def _set_target_meta(model: DataModel, gaia_id: int | str | None = None) -> DataModel:
 
-    from ..primitives.utils import (
-        get_stellar_data_gaia_from_source_id,
-        get_2mass_from_gaia
-    )
+    from ..primitives.utils import get_2mass_from_gaia, get_stellar_data_gaia_from_source_id
 
     if gaia_id is None:
         gaia_id = model.meta.target_gaia_id
-    
-    gaia_props = [p for p in model.meta.fields if p.startswith('target_gaia_')]
-    if (
-        model.meta.target_gaia_id is not None
-        and any(getattr(model.meta, p) is None for p in gaia_props)
+
+    gaia_props = [p for p in model.meta.fields if p.startswith("target_gaia_")]
+    if model.meta.target_gaia_id is not None and any(
+        getattr(model.meta, p) is None for p in gaia_props
     ):
         # A catalog lookup that exhausts every VizieR mirror returns None. Leave the
         # target metadata unset in that case so an offline session still yields a usable
@@ -314,18 +330,18 @@ def _set_target_meta(model: 'DataModel', gaia_id : int | str | None = None) -> '
             )
             return model
 
-        model.meta.set_default('target_gaia_epoch', gaia_data['ref_epoch'])
-        model.meta.set_default('target_gaia_px', gaia_data['parallax'])
-        model.meta.set_default('target_gaia_ra', gaia_data['ra'])
-        model.meta.set_default('target_gaia_dec', gaia_data['dec'])
-        model.meta.set_default('target_gaia_ra_unc', gaia_data['ra_error'])
-        model.meta.set_default('target_gaia_dec_unc', gaia_data['dec_error'])
-        model.meta.set_default('target_gaia_rapm', gaia_data['pmra'])
-        model.meta.set_default('target_gaia_decpm', gaia_data['pmdec'])
-        model.meta.set_default('target_gaia_teff', gaia_data['teff_gspphot'])
-        model.meta.set_default('target_gaia_logg', gaia_data['logg_gspphot'])
-        model.meta.set_default('target_gaia_rvsys', gaia_data['radial_velocity'])
-        model.meta.set_default('target_gaia_vbroad', gaia_data['vbroad'])
+        model.meta.set_default("target_gaia_epoch", gaia_data["ref_epoch"])
+        model.meta.set_default("target_gaia_px", gaia_data["parallax"])
+        model.meta.set_default("target_gaia_ra", gaia_data["ra"])
+        model.meta.set_default("target_gaia_dec", gaia_data["dec"])
+        model.meta.set_default("target_gaia_ra_unc", gaia_data["ra_error"])
+        model.meta.set_default("target_gaia_dec_unc", gaia_data["dec_error"])
+        model.meta.set_default("target_gaia_rapm", gaia_data["pmra"])
+        model.meta.set_default("target_gaia_decpm", gaia_data["pmdec"])
+        model.meta.set_default("target_gaia_teff", gaia_data["teff_gspphot"])
+        model.meta.set_default("target_gaia_logg", gaia_data["logg_gspphot"])
+        model.meta.set_default("target_gaia_rvsys", gaia_data["radial_velocity"])
+        model.meta.set_default("target_gaia_vbroad", gaia_data["vbroad"])
 
         if model.meta.target_2mass_id is None:
             tmass_data = get_2mass_from_gaia(model.meta.target_gaia_id)
@@ -335,15 +351,15 @@ def _set_target_meta(model: 'DataModel', gaia_id : int | str | None = None) -> '
                     model.meta.target_gaia_id,
                 )
                 return model
-            model.meta.set_default('target_2mass_id', tmass_data['twomass_id'])
-            model.meta.set_default('target_2mass_mag_j', tmass_data['j_m'])
-            model.meta.set_default('target_2mass_mag_h', tmass_data['h_m'])
-            model.meta.set_default('target_2mass_mag_ks', tmass_data['ks_m'])
+            model.meta.set_default("target_2mass_id", tmass_data["twomass_id"])
+            model.meta.set_default("target_2mass_mag_j", tmass_data["j_m"])
+            model.meta.set_default("target_2mass_mag_h", tmass_data["h_m"])
+            model.meta.set_default("target_2mass_mag_ks", tmass_data["ks_m"])
 
     return model
 
 
-def get_instrument_alias(instrument_name : str, spectrograph : str | None = None) -> str:
+def get_instrument_alias(instrument_name: str, spectrograph: str | None = None) -> str:
     """
     Get the instrument alias for a given instrument name.
 
@@ -358,12 +374,14 @@ def get_instrument_alias(instrument_name : str, spectrograph : str | None = None
         The instrument alias.
     """
     from .hispec_config import HISPECConfig
+
     config = HISPECConfig
     return config.get_instrument_alias(spectrograph=spectrograph)
 
 
 def _as_model_list(other: DataModel | list[DataModel] | dict[DataModel]) -> list[DataModel]:
     from .base_model import DataModel
+
     if isinstance(other, DataModel):
         return [other]
     elif isinstance(other, dict):
@@ -382,18 +400,21 @@ def migrate_receipt_table(table: Table | None) -> Table | None:
     if not isinstance(table, Table):
         return table
 
-    missing = [c for c in RECEIPT['RECEIPT']['columns'] if c not in table.colnames]
+    missing = [c for c in RECEIPT["RECEIPT"]["columns"] if c not in table.colnames]
     if not missing:
         return table
 
     out = table.copy()
     for name in missing:
-        dtype = RECEIPT['RECEIPT']['columns'][name]
-        out.add_column(Column(name=name, data=np.full(len(out), '', dtype=dtype)))
+        dtype = RECEIPT["RECEIPT"]["columns"][name]
+        out.add_column(Column(name=name, data=np.full(len(out), "", dtype=dtype)))
     return out
 
 
-def append_receipts(target: DataModel, other: DataModel | list[DataModel] | dict[DataModel]) -> None:
+def append_receipts(
+    target: DataModel,
+    other: DataModel | list[DataModel] | dict[DataModel],
+) -> None:
     target.receipt = migrate_receipt_table(target.receipt)
     for model in _as_model_list(other):
         src = migrate_receipt_table(model.receipt)
@@ -401,15 +422,23 @@ def append_receipts(target: DataModel, other: DataModel | list[DataModel] | dict
             target.receipt.add_row(row)
 
 
-def append_calibrations(target: DataModel, other: DataModel | list[DataModel] | dict[DataModel]) -> None:
+def append_calibrations(
+    target: DataModel,
+    other: DataModel | list[DataModel] | dict[DataModel],
+) -> None:
     for model in _as_model_list(other):
         for row in model.calibrations:
             target.calibrations.add_row(row)
 
 
-def append_ancestors(target: DataModel, other: DataModel | list[DataModel] | dict[DataModel]) -> None:
+def append_ancestors(
+    target: DataModel,
+    other: DataModel | list[DataModel] | dict[DataModel],
+) -> None:
     for model in _as_model_list(other):
-        new_cols = [c for c in model.data_ancestors.colnames if c not in target.data_ancestors.colnames]
+        new_cols = [
+            c for c in model.data_ancestors.colnames if c not in target.data_ancestors.colnames
+        ]
         if new_cols:
             target._extend_data_ancestors_columns(new_cols)
 
@@ -418,8 +447,9 @@ def append_ancestors(target: DataModel, other: DataModel | list[DataModel] | dic
             target.data_ancestors.add_row(row_dict)
 
 
-def get_first_model(dataset : Any, **kwargs) -> DataModel:
+def get_first_model(dataset: Any, **kwargs) -> DataModel:
     from .base_model import DataModel
+
     if isinstance(dataset, (str, DataModel)):
         return open(dataset, **kwargs)
     elif isinstance(dataset, list):
@@ -430,14 +460,25 @@ def get_first_model(dataset : Any, **kwargs) -> DataModel:
         raise TypeError(f"Unsupported dataset type: {type(dataset)}")
 
 
-def meta_to_csv(output_path : str):
+def meta_to_csv(output_path: str):
     from .level0 import L0Model
+
     props = L0Model().meta._schema["properties"]
 
     fieldnames = [
-        'PROPERTY', 'TITLE', 'FITS_SECTION', 'FITS_KEYWORD', 'TYPE',
-        'UNIT', 'FITS_HDU', 'CAL_DB', 'SOURCE',
-        'ENUM', 'DEFAULT', 'MERGE_RULE', 'INCLUDE_ANCESTORS'
+        "PROPERTY",
+        "TITLE",
+        "FITS_SECTION",
+        "FITS_KEYWORD",
+        "TYPE",
+        "UNIT",
+        "FITS_HDU",
+        "CAL_DB",
+        "SOURCE",
+        "ENUM",
+        "DEFAULT",
+        "MERGE_RULE",
+        "INCLUDE_ANCESTORS",
     ]
 
     with builtins.open(output_path, "w", newline="") as f:
@@ -446,5 +487,5 @@ def meta_to_csv(output_path : str):
 
         for prop_name, sub_schema in props.items():
             sub_schema_upper = {k.upper(): v for k, v in sub_schema.items()}
-            sub_schema_upper['PROPERTY'] = prop_name
-            writer.writerow(sub_schema_upper) 
+            sub_schema_upper["PROPERTY"] = prop_name
+            writer.writerow(sub_schema_upper)

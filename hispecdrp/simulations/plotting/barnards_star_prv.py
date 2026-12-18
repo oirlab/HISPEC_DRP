@@ -1,7 +1,8 @@
 """PRV injected-vs-recovered diagnostic plots (Barnard's star example notebook)."""
 
+from collections.abc import Mapping
 import io
-from typing import Any, Mapping
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -81,9 +82,7 @@ def plot_injected_vs_recovered_rv(
     injected_signal_m_s = injected_m_s - systemic_m_s
     yerr = recovered_err_m_s if np.isfinite(recovered_err_m_s).any() else None
 
-    residual_zp_m_s = (
-        float(np.nanmean(residual_m_s)) if np.isfinite(residual_m_s).any() else np.nan
-    )
+    residual_zp_m_s = float(np.nanmean(residual_m_s)) if np.isfinite(residual_m_s).any() else np.nan
     residual_demeaned_m_s = residual_m_s - residual_zp_m_s
 
     recovered_zp_m_s = (
@@ -173,7 +172,8 @@ def plot_injected_vs_recovered_rv(
 
     fig.tight_layout()
     if display:
-        from IPython.display import Image, display as ipy_display
+        from IPython.display import Image
+        from IPython.display import display as ipy_display
 
         buf = io.BytesIO()
         fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
@@ -203,14 +203,14 @@ def plot_injected_vs_recovered_rv(
             print(f"MJD range: {mjd.min():.5f} -> {mjd.max():.5f}")
             print(
                 f"injected signal range: {np.nanmin(injected_signal_m_s):.3f} -> "
-                f"{np.nanmax(injected_signal_m_s):.3f} m/s"
+                f"{np.nanmax(injected_signal_m_s):.3f} m/s",
             )
         if np.isfinite(residual_m_s).any():
             demeaned_rms = float(np.nanstd(residual_demeaned_m_s))
             summary["residual_demeaned_rms_m_s"] = demeaned_rms
             print(
                 f"residual ZP (mean rec-inj)={residual_zp_m_s:.3f} m/s  "
-                f"demeaned rms={demeaned_rms:.3f} m/s"
+                f"demeaned rms={demeaned_rms:.3f} m/s",
             )
             print(f"recovered ZP (mean recovered)={recovered_zp_m_s:.3f} m/s")
             print("MJD          injected   recovered   residual   residual-ZP  signal")
@@ -223,8 +223,7 @@ def plot_injected_vs_recovered_rv(
                 recovered_signal_m_s,
             ):
                 print(
-                    f"{t:11.5f}  {inj:9.3f}  {rec:9.3f}  {res:9.3f}  "
-                    f"{dem:9.3f}  {sig:9.3f}"
+                    f"{t:11.5f}  {inj:9.3f}  {rec:9.3f}  {res:9.3f}  {dem:9.3f}  {sig:9.3f}",
                 )
 
     return summary

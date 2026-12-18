@@ -1,6 +1,14 @@
 from pathlib import Path
 
+import numpy as np
+
 import hispecdrp
+from hispecdrp.driver.logging import quiet_pipeline_logging
+from hispecdrp.primitives import StellarRVCCFPrimitive
+from hispecdrp.simulations.plotting import plot_ideal_spectrum_rv_recovery
+from hispecdrp.simulations.simulate_spectra import make_l2
+from hispecdrp.utils.line_mask_utils import paired_line_mask_path_for_template
+
 
 print(f"hispecdrp {hispecdrp.__version__} @ {hispecdrp.__file__}")
 
@@ -8,13 +16,10 @@ OUT = Path("/Users/cale/Desktop/HISPEC_END2END_SIMS/RV_SIMS")
 OUT.mkdir(parents=True, exist_ok=True)
 print("output:", OUT.resolve())
 
-import numpy as np
-
-from hispecdrp.utils.line_mask_utils import paired_line_mask_path_for_template
 
 FIBER = 1
 BULK_RV_KM_S = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
-#BULK_RV_KM_S = np.arange(-50, 51, 1)
+# BULK_RV_KM_S = np.arange(-50, 51, 1)
 TEMPLATE = "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5"
 APPLY_LSF = True
 
@@ -33,17 +38,12 @@ if MASK_LOCAL.is_file():
     MASK_PATH = str(MASK_LOCAL)
 else:
     MASK_PATH = paired_line_mask_path_for_template(
-        TEMPLATE, mask_style="lsf.ccfopt.delta"
+        TEMPLATE,
+        mask_style="lsf.ccfopt.delta",
     )
 
 print(f"mask: {MASK_PATH}")
 
-
-import numpy as np
-
-from hispecdrp.primitives import StellarRVCCFPrimitive
-from hispecdrp.driver.logging import quiet_pipeline_logging
-from hispecdrp.simulations.simulate_spectra import make_l2
 
 hdr = (
     f"{'bulk_km/s':>10}  {'injected_m/s':>14}  {'recovered_m/s':>16}  "
@@ -70,8 +70,8 @@ with quiet_pipeline_logging():
             l2,
             mask=str(MASK_PATH),
             ccf_input_velocity=inj,
-            #rv_outlier_sigma=5.0,
-            #chunk_mode="order",
+            # rv_outlier_sigma=5.0,
+            # chunk_mode="order",
         )
         avg = getattr(out, f"rvccfavg_fib{FIBER}")
         rec = float(avg["RV"][0])
@@ -82,7 +82,7 @@ with quiet_pipeline_logging():
         err_m_s.append(err)
         print(
             f"{bulk:10.1f}  {inj:14.4f}  {rec:16.6f}  {err:12.6f}  "
-            f"{bias:12.6e}  {bias * 1e3:10.4f}"
+            f"{bias:12.6e}  {bias * 1e3:10.4f}",
         )
 
 inj_m_s = np.asarray(inj_m_s, dtype=float)
@@ -98,8 +98,6 @@ print(f"max|bias| = {max_abs:.6e} m/s ({max_abs * 1e3:.4f} mm/s)")
 print(f"rms bias  = {rms:.6e} m/s ({rms * 1e3:.4f} mm/s)")
 print(f"max|differential bias| (vs RV=0) = {max_d:.6e} m/s ({max_d * 1e3:.4f} mm/s)")
 
-
-from hispecdrp.simulations.plotting import plot_ideal_spectrum_rv_recovery
 
 summary = plot_ideal_spectrum_rv_recovery(
     inj_m_s,

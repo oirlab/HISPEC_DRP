@@ -1,14 +1,15 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
 import logging
 
-from .jump_detection_jwst import jump_detection_jwst
-from .jump_detection_difference import jump_detection_difference
+from ... import datamodels
 from ...calibrations import GainSelector, ReadNoiseSelector
+from ..base_primitive import BasePrimitive
+from .jump_detection_difference import jump_detection_difference
+from .jump_detection_jwst import jump_detection_jwst
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['JumpDetectionPrimitive']
+__all__ = ["JumpDetectionPrimitive"]
 
 
 class JumpDetectionPrimitive(BasePrimitive):
@@ -46,7 +47,7 @@ class JumpDetectionPrimitive(BasePrimitive):
         Rejection threshold (approximately in signal-to-noise) above which
         discontinuities are flagged as jumps.
 
-        
+
     Calibrations
     ------------
     gain : GainModel
@@ -61,30 +62,31 @@ class JumpDetectionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'jumpdetec',
-        'method': 'tpd',
-        'max_cores': 1,
-        'rejection_threshold': 6.0,
+        "suffix": "jumpdetec",
+        "method": "tpd",
+        "max_cores": 1,
+        "rejection_threshold": 6.0,
     }
 
     CALIBRATIONS = {
-        'gain': {
-            'selector': GainSelector,
-            'selector_kwargs': {}
+        "gain": {
+            "selector": GainSelector,
+            "selector_kwargs": {},
         },
-        'rn': {
-            'selector': ReadNoiseSelector,
-            'selector_kwargs': {}
-        }
+        "rn": {
+            "selector": ReadNoiseSelector,
+            "selector_kwargs": {},
+        },
     }
+
     def _perform(self):
         # Input and output data model should be RampData similar to ramp fitting
         input_model = datamodels.open(self.dataset, copy=False)
         logger.info(f"Finding jumps in {input_model} with method={self.method.lower()}")
 
-        gain_cal, _ = self.get_calibration(input_model, 'gain')
+        gain_cal, _ = self.get_calibration(input_model, "gain")
         gain_model = datamodels.open(gain_cal)
-        rn_cal, _ = self.get_calibration(input_model, 'rn')
+        rn_cal, _ = self.get_calibration(input_model, "rn")
         rn_model = datamodels.open(rn_cal)
 
         # Output
@@ -93,17 +95,17 @@ class JumpDetectionPrimitive(BasePrimitive):
         n_reads = result.data.shape[0]
         if n_reads <= 2:
             logger.warning("Not enough reads for jump detection, skipping.")
-            self.status = 'SKIPPED'
+            self.status = "SKIPPED"
             return dict(output=result, method=self.method.lower())
 
         # Perform jump detection - this only modifies the DQ mask
         max_cores = self.max_cores or 1
-        if self.method.lower() == 'jwst':
+        if self.method.lower() == "jwst":
             logger.info(
                 "JWST jump detection is not optimized with shared memory here. "
                 "For a shared memory execution, "
                 "set the flag jwst_jump_detection=True in the ramp fitting primitive and run jump detection from there. "
-                "Although shared memory only works with JWST ramp fitting methods."
+                "Although shared memory only works with JWST ramp fitting methods.",
             )
             jump_detection_jwst(
                 result.data,
@@ -112,9 +114,9 @@ class JumpDetectionPrimitive(BasePrimitive):
                 rdnoise=rn_model.rn,
                 gain=gain_model.gain,
                 max_cores=max_cores,
-                rejection_threshold=self.rejection_threshold
+                rejection_threshold=self.rejection_threshold,
             )
-        elif self.method.lower() == 'tpd':
+        elif self.method.lower() == "tpd":
             jump_detection_difference(
                 result.data,
                 result.dq_raw,
@@ -122,7 +124,7 @@ class JumpDetectionPrimitive(BasePrimitive):
                 rdnoise=rn_model.rn,
                 gain=gain_model.gain,
                 max_cores=max_cores,
-                rejection_threshold=self.rejection_threshold
+                rejection_threshold=self.rejection_threshold,
             )
         else:
             logger.error(f"Invalid jump detection method {self.method.lower()}")
