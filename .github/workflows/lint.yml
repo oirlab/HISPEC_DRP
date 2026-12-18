@@ -1,9 +1,10 @@
 name: Lint
 
-# Manual only until the code is ruff-formatted (after the tests, docs and notebooks are updated).
-# Then restore the push / pull_request triggers on main.
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [ main ]
 
 
 jobs:
