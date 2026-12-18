@@ -55,7 +55,6 @@ dependencies = [
   "stcal==1.22.1",
   "gdown",
   "koa_middleware @ git+https://github.com/oirlab/KOA_Middleware",
-  "keckdrpframework @ git+https://github.com/oirlab/KeckDRPFramework@fix-python-version-parsing",
   "sqlite-utils>=3.39",
   "h5py",
   "jsonschema",

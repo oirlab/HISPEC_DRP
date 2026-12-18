@@ -3,8 +3,6 @@ import logging
 import os
 from typing import Any
 
-from keckdrpframework.primitives.base_primitive import BasePrimitive as _BasePrimitive
-
 from . import datamodels
 from .datamodels import DataModel
 from .driver import (
@@ -21,7 +19,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["ProcessingComponent"]
 
 
-class ProcessingComponent(_BasePrimitive):
+class ProcessingComponent:
     PARAMETERS = {
         "run": True,
         "save_result": None,
