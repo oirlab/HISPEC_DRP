@@ -12,8 +12,8 @@ Science Pipelines
    stage1
    stage2
 
-Stage 0 Calibration Pipelines
------------------------------
+Calibration Pipelines
+---------------------
 
 .. toctree::
    :maxdepth: 1
@@ -23,14 +23,6 @@ Stage 0 Calibration Pipelines
    process_darks
    process_detflats
    process_satflats
-
-Stage 1 Calibration Pipelines
------------------------------
-
-.. toctree::
-   :maxdepth: 1
-   :glob:
-
    process_lfc
    process_hcl
    process_gascell
