@@ -159,7 +159,7 @@ def make_mask_flowchart():
         x[0],
         y_top_row,
         "1. Pick a model spectrum",
-        "get_phoenix_spectrum",
+        "get_phoenix_template",
         "The PHOENIX model nearest to the star's effective temperature (Teff) and surface gravity "
         "(logg) from Gaia DR3, with solar metallicity. Without a Gaia logg, logg 4.5 is used.",
     )

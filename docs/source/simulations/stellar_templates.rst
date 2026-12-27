@@ -13,7 +13,7 @@ A dict of PHOENIX parameters selects a PHOENIX-ACES-AGSS-COND-2011 high-resoluti
 
    template = {'teff': 4000, 'logg': 4.5, 'metallicity': 0.0, 'alpha': 0.0}
 
-:func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum` takes the grid point nearest to
+:func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template` takes the grid point nearest to
 each parameter, downloads the model and its wavelength grid from the PHOENIX FTP server
 (``phoenix.astro.physik.uni-goettingen.de``) the first time, and keeps them in the ``phoenix/``
 folder of the HISPEC DRP cache. Parameters left out of the dict take the defaults

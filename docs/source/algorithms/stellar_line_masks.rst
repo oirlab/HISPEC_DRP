@@ -121,10 +121,10 @@ Viewing Line Masks
    import astropy.units as u
 
    from hispecdrp.primitives.utils.ccf.line_masks import make_line_mask_from_template, plot_line_mask
-   from hispecdrp.primitives.utils.phoenix import get_phoenix_spectrum
+   from hispecdrp.primitives.utils.phoenix import get_phoenix_template
 
    params = {"teff": 3800, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
-   wave, flux = get_phoenix_spectrum(params)
+   wave, flux = get_phoenix_template(params)
    fig = plot_line_mask(
        make_line_mask_from_template(params),
        wave.to_value(u.micron),

@@ -11,7 +11,7 @@ import progressbar
 from hispecdrp.utils.cache import get_cache_dir
 
 
-__all__ = ["get_phoenix_spectrum"]
+__all__ = ["get_phoenix_template"]
 
 
 _PHOENIX_FTP_HOST = "phoenix.astro.physik.uni-goettingen.de"
@@ -224,7 +224,7 @@ def download_phoenix(
     return output_path
 
 
-def get_phoenix_spectrum(
+def get_phoenix_template(
     params: dict = _DEFAULT_PARAMS,
     output_dir: str | Path | None = None,
     use_cached: bool = True,

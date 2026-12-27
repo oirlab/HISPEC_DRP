@@ -31,7 +31,7 @@ from scipy.interpolate import CubicSpline
 import scipy.signal
 
 from ....datamodels.dqflags import DQ_FLAGS
-from ..phoenix import download_phoenix, get_phoenix_spectrum
+from ..phoenix import download_phoenix, get_phoenix_template
 from ..stats import get_noiseless_errors
 
 
@@ -670,7 +670,7 @@ def plot_line_mask(
     Only the part of the template within the wavelength range of the mask is plotted. Write the
     figure with ``fig.write_html(path)`` or show it with ``fig.show()``. For a PHOENIX mask::
 
-        wave, flux = get_phoenix_spectrum(params)
+        wave, flux = get_phoenix_template(params)
         fig = plot_line_mask(make_line_mask_from_template(params), wave.to_value(u.micron), flux.value, 10.0, 0.1, 0.1, 0.01)
 
     Parameters
@@ -786,7 +786,7 @@ def get_line_mask_path(params: dict) -> Path:
     ----------
     params : dict
         The PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
-        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
+        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template`.
 
     Returns
     -------
@@ -815,7 +815,7 @@ def make_line_mask_from_template(
     ----------
     params : dict
         The PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
-        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`.
+        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template`.
     use_cached : bool
         Whether to load the saved mask when there is one made by :func:`find_stellar_lines` with the
         current ``_INIT_LINE_MIN_DEPTH``, ``_WING_LINE_SIGMA``, ``_SYMMETRY_HALF_WIDTH`` and
@@ -840,7 +840,7 @@ def make_line_mask_from_template(
         ):
             return line_mask
 
-    wave, flux = get_phoenix_spectrum(params)
+    wave, flux = get_phoenix_template(params)
     wave = wave.to_value(u.micron)
     flux = flux.value
     keep = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)

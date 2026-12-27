@@ -97,7 +97,7 @@ def simulate_L0(
     template : dict, tuple or None
         The stellar template. A tuple is ``(wavelength, flux)`` as astropy Quantities, with the flux
         a flux density. A dict holds PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
-        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_spectrum`. It is required when a
+        :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template`. It is required when a
         fiber holds the star, and only then.
     mag_ab, mag_vega : float or None
         The 2MASS magnitude of the star, in AB or Vega. One of them is required with a template.

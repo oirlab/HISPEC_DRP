@@ -8,7 +8,7 @@ from scipy.signal import find_peaks
 
 from hispecdrp.datamodels.hispec_config import HISPECConfig
 from hispecdrp.primitives.utils.convolve import make_fine_uniform_grid
-from hispecdrp.primitives.utils.phoenix import get_phoenix_spectrum
+from hispecdrp.primitives.utils.phoenix import get_phoenix_template
 from hispecdrp.simulations.simulate_level1 import simulate_L1
 from hispecdrp.utils.photometry import scale_to_2mass_mag
 
@@ -28,7 +28,7 @@ def test_simulate_L1_star(zemax_cals):
 
     # Without an LSF, each pixel is the scaled template's photons per pixel times the blaze and throughput.
     wave = model_L1.wave_fib1
-    template_wave, template_flux = get_phoenix_spectrum(
+    template_wave, template_flux = get_phoenix_template(
         {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0},
     )
     template_flux = template_flux.to(u.erg / u.s / u.cm**2 / u.AA)

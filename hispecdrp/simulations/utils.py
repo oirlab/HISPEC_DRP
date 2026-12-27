@@ -6,7 +6,7 @@ import numpy as np
 import scipy.constants
 
 from ..datamodels import hispec_config
-from ..primitives.utils.phoenix import get_phoenix_spectrum
+from ..primitives.utils.phoenix import get_phoenix_template
 
 
 # Template flux density unit.
@@ -111,7 +111,7 @@ def _load_template(template) -> tuple[Quantity, Quantity]:
     wavelength is returned in microns and the flux in erg/s/cm²/Å, over 0.8 to 3 microns.
     """
     if isinstance(template, dict):
-        wave, flux = get_phoenix_spectrum(template)
+        wave, flux = get_phoenix_template(template)
     elif isinstance(template, tuple) and len(template) == 2:
         wave, flux = template
         if not isinstance(wave, Quantity) or not isinstance(flux, Quantity):
