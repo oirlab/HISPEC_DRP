@@ -1,8 +1,9 @@
 """
 Makes the schematic figures of the stellar line mask and stellar RV CCF pages of the documentation.
 
-The figures show made-up lines, spectra and CCFs, not real data, and don't use the DRP. Run it
-from the repository root with::
+Most figures show made-up lines, spectra and CCFs and don't use the DRP. The figures of steps 4
+to 7 of the line finder show a 3800 K PHOENIX model in one BSPEC order, with the quantities the
+DRP's own functions find. Run it from the repository root with::
 
     python docs/scripts/make_stellar_rv_figures.py
 
@@ -10,22 +11,63 @@ The SVG files are written to ``docs/source/_static/images/algorithms/``.
 """
 
 from pathlib import Path
-import textwrap
 
+import astropy.units as u
 import matplotlib
 
 
 matplotlib.use("Agg")
-from matplotlib.patches import ConnectionPatch, FancyArrowPatch, FancyBboxPatch
+from matplotlib.patches import ConnectionPatch
 import matplotlib.pyplot as plt
 import numpy as np
+import scipy.constants
 from scipy.interpolate import CubicSpline
+import scipy.signal
+
+from hispecdrp.primitives.utils.ccf import line_masks
+from hispecdrp.primitives.utils.phoenix import get_phoenix_template
 
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1] / "source" / "_static" / "images" / "algorithms"
 
-# The primitive's default asymmetry cut
+# The primitive's default blend, depth, asymmetry and tilt cuts
+MAX_BLEND_RATIO = 0.1
+MIN_DEPTH = 0.02
 MAX_ASYMMETRY = 0.075
+MAX_TILT = 0.5
+
+# The LSF FWHM in km/s the made-up lines are broadened by: the median FWHM of the 4409 LFC lines of
+# the Zemax BSPEC fiber-1 LSF calibration (LFC_FITPARAMS_FIB1 of the simulated lsf.fits).
+LSF_FWHM = 2.28
+
+# The FWHM of a Gaussian of sigma 1
+FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
+
+# The blend search distance in km/s, and the half width of the tilt window in observed FWHMs, as in
+# line_masks.py
+BLEND_SEARCH_DISTANCE = 30.0
+TILT_WINDOW_WIDTHS = 1.5
+
+# The farthest distance in km/s at which a line's local continuum is looked for, as in line_masks.py
+MAX_CONTINUUM_DISTANCE = 1e-3 * line_masks._MAX_CONTINUUM_DISTANCE
+
+# The PHOENIX model of the figures of the line finder's steps 4 to 7, and how far in microns past
+# a BSPEC order's ends the template is kept for them
+STEP_TEMPLATE = {"teff": 3800, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
+STEP_PAD = 0.003
+
+# The examples of those figures, in microns, found in BSPEC orders 120 and 125 (fiber 1): two
+# minima of the template 3 km/s apart that step 7 drops, and minima of the convolved template whose
+# continuum is taken at 6 km/s on one side and at a maximum on the other, whose prominence is set by
+# the highest maxima out to the first lower minimum, and with a small ripple on its red wing
+BLENDED_PAIR_ORDER = 120
+BLENDED_PAIR = (1.220066, 1.220078)
+CONTINUUM_LINE_ORDER = 125
+CONTINUUM_LINE = 1.169317
+PROMINENCE_LINE_ORDER = 120
+PROMINENCE_LINE = 1.216173
+RIPPLE_LINE_ORDER = 120
+RIPPLE_LINE = 1.218357
 
 KEPT_COLOR = "crimson"
 REJECTED_COLOR = "darkgray"
@@ -57,214 +99,270 @@ def make_gaussian_lines(x, centers, depths, sigma):
     return flux
 
 
-def get_bottom(spline, lo, hi):
+def find_bottom(spline, lo, hi):
     """Returns the velocity of the lowest point of a spline between lo and hi (km/s), on a 0.0001 km/s grid."""
     vel = np.arange(lo, hi, 1e-4)
     return vel[np.argmin(spline(vel))]
 
 
-def get_asymmetry(spline, bottom):
-    """Returns the asymmetry of a line about its bottom out to 2 km/s, as defined on the line mask page."""
-    shift = np.linspace(0.0, 2.0, 200)
-    f_red = spline(bottom + shift)
-    f_blue = spline(bottom - shift)
+def broaden_gaussian_lines(x, centers, depths, sigmas):
+    """Returns Gaussian absorption lines on a continuum of 1 convolved with a Gaussian LSF of FWHM ``LSF_FWHM``, which keeps each line's area."""
+    lsf_sigma = LSF_FWHM / FWHM_PER_SIGMA
+    flux = np.ones_like(x)
+    for center, depth, sigma in zip(centers, depths, sigmas):
+        observed_sigma = np.hypot(sigma, lsf_sigma)
+        flux -= depth * sigma / observed_sigma * np.exp(-0.5 * ((x - center) / observed_sigma) ** 2)
+    return flux
+
+
+def calc_line_values(spline, vel, bottom):
+    """
+    Returns the local continuum, depth and prominence of a line, and the left and right velocities where its continuum is taken, as steps 3 and 4 of the line mask page find them.
+
+    The prominence is the lower of the highest maxima on each side out to the first lower minimum
+    (or the end of the spectrum), minus the flux at the minimum, over the continuum.
+    """
+    left, right = calc_line_local_continuum_points(spline, bottom)
+    continuum = min(spline(left), spline(right))
+    roots = spline.derivative().roots(extrapolate=False)
+    roots = roots[np.isfinite(roots)]
+    extrema = np.concatenate([[vel[0]], roots, [vel[-1]]])
+    bottom_index = 1 + np.argmin(np.abs(roots - bottom))
+    prominence = scipy.signal.peak_prominences(-spline(extrema), [bottom_index])[0][0] / continuum
+    depth = 1.0 - spline(bottom) / continuum
+    return continuum, depth, prominence, left, right
+
+
+def calc_line_asymmetry(spline, bottom, continuum, left, right):
+    """
+    Returns the asymmetry of a line about its bottom, as defined on the line mask page, and the offset Delta lambda_A (as a velocity, km/s) out to which it is measured.
+
+    On each side, Delta lambda_A is where the flux first rises to the continuum, or the continuum point when it
+    doesn't sooner, and the nearer of the two sides is used.
+    """
+    side_widths = []
+    for end in (left, right):
+        distance = np.arange(0.0, abs(end - bottom), 1e-3)
+        reached = np.flatnonzero(spline(bottom + np.sign(end - bottom) * distance) >= continuum)
+        side_widths.append(distance[reached[0]] if len(reached) > 0 else abs(end - bottom))
+    v_a = min(side_widths)
+    shift = np.linspace(0.0, v_a, 200)
+    f_red = spline(bottom + shift) / continuum
+    f_blue = spline(bottom - shift) / continuum
     f_sym = 0.5 * (f_red + f_blue)
     f_asym = 0.5 * (f_red - f_blue)
-    return np.trapezoid(np.abs(f_asym), shift) / np.trapezoid(np.abs(1.0 - f_sym), shift)
+    asymmetry = np.trapezoid(np.abs(f_asym), shift) / np.trapezoid(np.abs(1.0 - f_sym), shift)
+    return asymmetry, v_a
 
 
-FLOW_COLOR = "#4a6fa5"
-FLOW_BOX_WIDTH = 3.5
-FLOW_BOX_HEIGHT = 2.25
+def calc_line_neighbor_absorption(centers, prominences, widths):
+    """
+    Returns the largest modeled absorption of a neighbor at each line's near half maximum, as the blend test of the line mask page models it.
+
+    The centers and the intrinsic FWHMs ``widths`` are in km/s, and each line is broadened by
+    ``LSF_FWHM``.
+    """
+    observed_widths = np.hypot(widths, LSF_FWHM)
+    observed_prominences = prominences * widths / observed_widths
+    absorption = np.zeros(len(centers))
+    for i in range(len(centers)):
+        distance = np.abs(centers - centers[i])
+        is_neighbor = (distance > 0) & (distance < BLEND_SEARCH_DISTANCE)
+        reach = np.maximum(distance[is_neighbor] - 0.5 * observed_widths[i], 0.0)
+        if np.any(is_neighbor):
+            absorption[i] = np.max(
+                observed_prominences[is_neighbor]
+                * np.exp(-4 * np.log(2) * reach**2 / observed_widths[is_neighbor] ** 2),
+            )
+    return absorption
 
 
-def draw_flowchart_box(ax, x0, y0, title, function, text):
-    """Draws one step of the flowchart as a box with a bold title, a function name and a description."""
-    box = FancyBboxPatch(
-        (x0, y0),
-        FLOW_BOX_WIDTH,
-        FLOW_BOX_HEIGHT,
-        boxstyle="round,pad=0.02,rounding_size=0.1",
-        facecolor="#eef3fa",
-        edgecolor=FLOW_COLOR,
-        linewidth=1.2,
+def calc_line_tilt(spline, center, observed_width):
+    """
+    Returns the tilt of a line in a broadened spectrum, as line_masks.calc_line_tilt measures it, the velocities of the window's two edges, and the fitted straight line at them.
+
+    A straight line is fit by least squares to the spectrum over the whole window,
+    ``TILT_WINDOW_WIDTHS`` times the line's observed FWHM on either side of its center, and the
+    tilt is the fit's change across the window over how far the center is below the window edges'
+    average.
+    """
+    half_width = TILT_WINDOW_WIDTHS * observed_width
+    edges = np.array([center - half_width, center + half_width])
+    first_integral = spline.antiderivative()
+    second_integral = first_integral.antiderivative()
+    # The fit's mean over the window, and its change across it from the integral of (v - center) * flux
+    mean = (first_integral(edges[1]) - first_integral(edges[0])) / (2.0 * half_width)
+    moment = half_width * (first_integral(edges[1]) + first_integral(edges[0])) - (
+        second_integral(edges[1]) - second_integral(edges[0])
     )
-    ax.add_patch(box)
-    top = y0 + FLOW_BOX_HEIGHT
-    ax.text(x0 + 0.12, top - 0.12, title, ha="left", va="top", fontsize=11, fontweight="bold")
-    ax.text(
-        x0 + 0.12,
-        top - 0.42,
-        function,
-        ha="left",
-        va="top",
-        fontsize=9,
-        family="monospace",
-        color=FLOW_COLOR,
-    )
-    ax.text(
-        x0 + 0.12,
-        top - 0.72,
-        textwrap.fill(text, 36),
-        ha="left",
-        va="top",
-        fontsize=9.5,
-        linespacing=1.35,
-    )
+    flux_change = 3.0 * moment / half_width**2
+    depth = 0.5 * (spline(edges[0]) + spline(edges[1])) - spline(center)
+    tilt = np.abs(flux_change) / depth if depth > 0 else np.inf
+    return tilt, edges, mean + 0.5 * flux_change * np.array([-1.0, 1.0])
 
 
-def draw_flowchart_arrow(ax, points):
-    """Draws an arrow along the straight segments joining the points, with its head at the last point."""
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    ax.plot(xs[:-1], ys[:-1], color=FLOW_COLOR, linewidth=1.2, solid_joinstyle="miter")
-    arrow = FancyArrowPatch(
-        points[-2],
-        points[-1],
-        arrowstyle="-|>",
-        mutation_scale=14,
-        color=FLOW_COLOR,
-        linewidth=1.2,
-        shrinkA=0,
-        shrinkB=0,
-        zorder=3,
-    )
-    ax.add_patch(arrow)
+def calc_line_local_continuum_points(spline, bottom):
+    """
+    Returns the velocities (km/s) on the left and right of a line where its local continuum is taken, as step 3 of the line mask page finds them.
+
+    On each side, the continuum is taken at the nearest root of the spline's slope or
+    ``MAX_CONTINUUM_DISTANCE``, whichever comes first.
+    """
+    # The bottom is a root of the slope, so the wings end at the roots before and after it. Where
+    # the slope is zero over a whole interval, roots() returns a NaN, which is dropped as the DRP does.
+    roots = spline.derivative().roots(extrapolate=False)
+    roots = roots[np.isfinite(roots)]
+    i = np.argmin(np.abs(roots - bottom))
+    left_end = max(roots[i - 1], bottom - MAX_CONTINUUM_DISTANCE)
+    right_end = min(roots[i + 1], bottom + MAX_CONTINUUM_DISTANCE)
+    return [left_end, right_end]
 
 
-def make_mask_flowchart():
-    """Makes the flowchart of how a line mask is made and how the CCF picks the lines it uses."""
-    fig, ax = plt.subplots(figsize=(12.6, 6.1))
-    ax.set_xlim(0, 12.6)
-    ax.set_ylim(0, 6.1)
-    ax.set_aspect("equal")
-    ax.axis("off")
+def run_line_finder_steps(order):
+    """
+    Runs steps 1 to 7 of find_stellar_lines on a BSPEC order of the ``STEP_TEMPLATE`` model with the DRP's own functions, and returns what each step finds in a dict.
 
-    x = [0.6, 4.65, 8.7]
-    y_top_row = 3.35
-    y_bottom_row = 0.1
+    The template is kept from ``STEP_PAD`` below the order to ``STEP_PAD`` above it, and the
+    convolved template is that order's, convolved as _measure_convolved_lines convolves it. The dict
+    holds the spline of the template (``spline``) and of the convolved template (``convolved``), the
+    ends of the convolved range (``grid_ends``), the minima of the template (``bottoms_all``), for
+    each pass of steps 3 to 5 the minima and maxima of the convolved template, their continuum, the
+    wavelengths where it is taken, and the prominence (``passes``, a list of dicts), and whether
+    step 7 keeps each minimum of the template (``found``).
+    """
+    order_values = line_masks.SPECTRAL_RESOLUTIONS[line_masks._RESOLUTION_FIBER][order]
+    wave, flux = get_phoenix_template(STEP_TEMPLATE)
+    wave = wave.to_value(u.micron)
+    flux = flux.value
+    keep = (wave > order_values["wave_min"] - STEP_PAD) & (
+        wave < order_values["wave_max"] + STEP_PAD
+    )
+    wave = wave[keep]
+    flux = flux[keep]
 
-    ax.text(
-        x[0],
-        y_top_row + FLOW_BOX_HEIGHT + 0.3,
-        "Making the mask: done once for each PHOENIX model, by make_line_mask_from_template",
-        ha="left",
-        va="center",
-        fontsize=11.5,
-        fontweight="bold",
-        color="#333333",
-    )
-    draw_flowchart_box(
-        ax,
-        x[0],
-        y_top_row,
-        "1. Pick a model spectrum",
-        "get_phoenix_template",
-        "The PHOENIX model nearest to the star's effective temperature (Teff) and surface gravity "
-        "(logg) from Gaia DR3, with solar metallicity. Without a Gaia logg, logg 4.5 is used.",
-    )
-    draw_flowchart_box(
-        ax,
-        x[1],
-        y_top_row,
-        "2. Find the absorption lines",
-        "find_stellar_lines",
-        "Finds every absorption line from 0.95 to 2.5 µm in the model at its full resolution: each "
-        "minimum of the spectrum, and each line that sits on another line's wing.",
-    )
-    draw_flowchart_box(
-        ax,
-        x[2],
-        y_top_row,
-        "3. Save the line mask",
-        "LineMask.save",
-        "Saves the center, weight (depth), prominence and asymmetry of each line in a .mask.fits "
-        "file next to the PHOENIX file. Later runs load this file.",
-    )
+    # Step 6: the minima of the template, which step 7 matches
+    spline = CubicSpline(wave, flux)
+    roots = np.unique(spline.derivative().roots(extrapolate=False))
+    roots = roots[np.isfinite(roots)]
+    bottoms = roots[spline(roots, 2) > 0]
 
-    ax.text(
-        x[0],
-        y_bottom_row + FLOW_BOX_HEIGHT + 0.3,
-        "Choosing the lines: done each time StellarRVCCFPrimitive runs, by filter_lines",
-        ha="left",
-        va="center",
-        fontsize=11.5,
-        fontweight="bold",
-        color="#333333",
+    # Steps 1 and 2: the convolved template of this order and its minima, with its maxima for step 3
+    pad = (
+        2 * line_masks._TILT_WINDOW_WIDTHS * line_masks._MAX_CONTINUUM_DISTANCE
+        + line_masks._MAX_MATCH_DISTANCE
     )
-    draw_flowchart_box(
-        ax,
-        x[0],
-        y_bottom_row,
-        "4. Reject unsuitable lines",
-        "filter_blended_lines",
-        "With the default settings, rejects lines blended with a neighbor within 10 km/s + 2 vsini, "
-        "lines shallower than 0.02, and hidden blends and lines on wings (asymmetry above 0.075).",
-    )
-    draw_flowchart_box(
-        ax,
-        x[1],
-        y_bottom_row,
-        "5. Keep lines on good pixels",
-        "drop_lines_off_usable_pixels",
-        "In each order, keeps a line only if it stays on good pixels, away from the order's ends, "
-        "at every velocity it can be seen at: the star's RV ± 31 km/s (barycentric) ± the CCF window.",
-    )
-    draw_flowchart_box(
-        ax,
-        x[2],
-        y_bottom_row,
-        "6. Lines used by the CCF",
-        "StellarRVCCFPrimitive",
-        "The CCF of each order uses the lines left in it. Every exposure of a star uses the same "
-        "lines, as long as its wavelength solution and bad pixels don't change.",
-    )
+    grid, convolved = line_masks._convolve_order(spline, wave, order_values, pad)
+    convolved_spline = CubicSpline(grid, convolved)
+    convolved_roots = np.unique(convolved_spline.derivative().roots(extrapolate=False))
+    convolved_roots = convolved_roots[np.isfinite(convolved_roots)]
+    is_bottom = convolved_spline(convolved_roots, 2) > 0
+    pass_bottoms = convolved_roots[is_bottom]
+    pass_tops = convolved_roots[~is_bottom]
 
-    for y0 in [y_top_row, y_bottom_row]:
-        y_mid = y0 + 0.5 * FLOW_BOX_HEIGHT
-        draw_flowchart_arrow(ax, [(x[0] + FLOW_BOX_WIDTH + 0.04, y_mid), (x[1] - 0.04, y_mid)])
-        draw_flowchart_arrow(ax, [(x[1] + FLOW_BOX_WIDTH + 0.04, y_mid), (x[2] - 0.04, y_mid)])
-    # From the saved mask down to the first step of choosing the lines
-    y_turn = y_top_row - 0.32
-    draw_flowchart_arrow(
-        ax,
-        [
-            (x[2] + 0.5 * FLOW_BOX_WIDTH, y_top_row - 0.04),
-            (x[2] + 0.5 * FLOW_BOX_WIDTH, y_turn),
-            (0.25, y_turn),
-            (0.25, y_bottom_row + 0.5 * FLOW_BOX_HEIGHT),
-            (x[0] - 0.04, y_bottom_row + 0.5 * FLOW_BOX_HEIGHT),
-        ],
+    # Steps 3 to 5 in the convolved template, repeated until no minimum is below min_prominence
+    passes = []
+    while True:
+        extrema = np.concatenate(
+            [[grid[0]], np.sort(np.concatenate([pass_bottoms, pass_tops])), [grid[-1]]],
+        )
+        continuum, left, right = line_masks._calc_local_continuum(
+            convolved_spline,
+            extrema,
+            pass_bottoms,
+            line_masks._MAX_CONTINUUM_DISTANCE,
+        )
+        bottom_index = np.searchsorted(extrema, pass_bottoms)
+        prominence = (
+            scipy.signal.peak_prominences(-convolved_spline(extrema), bottom_index)[0] / continuum
+        )
+        small = prominence < 0.01
+        passes.append(
+            {
+                "bottoms": pass_bottoms,
+                "tops": pass_tops,
+                "extrema": extrema,
+                "continuum": continuum,
+                "left": left,
+                "right": right,
+                "prominence": prominence,
+                "small": small,
+            },
+        )
+        if not np.any(small):
+            break
+        pass_bottoms, pass_tops = line_masks._drop_minima(
+            convolved_spline,
+            pass_bottoms,
+            pass_tops,
+            small,
+        )
+
+    # Step 7: a minimum of the template is a line when a kept minimum of the convolved template is near
+    nearest = np.clip(np.searchsorted(pass_bottoms, bottoms), 1, len(pass_bottoms) - 1)
+    match_distance = np.minimum(
+        np.abs(bottoms - pass_bottoms[nearest - 1]),
+        np.abs(bottoms - pass_bottoms[nearest]),
     )
-    save_figure(fig, "line_mask_flowchart")
+    found = match_distance / bottoms * scipy.constants.c <= line_masks._MAX_MATCH_DISTANCE
+    return {
+        "wave": wave,
+        "spline": spline,
+        "convolved": convolved_spline,
+        "grid_ends": (grid[0], grid[-1]),
+        "bottoms_all": bottoms,
+        "found": found,
+        "passes": passes,
+    }
 
 
 def make_line_mask_example():
     """Makes the figure of the lines a mask holds over its spectrum, and which ones the CCF keeps."""
     # Lines 1 km/s wide (sigma), like PHOENIX lines at their native resolution, on a velocity axis
-    vel = np.arange(-90.0, 110.0, 0.1)
-    flux = make_gaussian_lines(
-        vel,
-        [-65.0, -40.0, -8.0, -3.0, 30.0, 31.8, 55.0, 85.0],
-        [0.55, 0.30, 0.50, 0.35, 0.60, 0.40, 0.015, 0.45],
-        1.0,
-    )
+    vel = np.arange(-90.0, 110.0, 0.02)
+    centers = [-65.0, -40.0, -8.0, -4.5, 30.0, 31.8, 55.0, 85.0]
+    depths = [0.55, 0.30, 0.50, 0.35, 0.60, 0.40, 0.015, 0.45]
+    flux = make_gaussian_lines(vel, centers, depths, 1.0)
     spline = CubicSpline(vel, flux)
 
-    # The lines of the mask and why the CCF keeps or rejects each one. The lines at 30 and 31.8 km/s
-    # blend into a single minimum, which is the mask's only line there.
-    blend_bottom = get_bottom(spline, 28.0, 34.0)
-    line_vel = np.array([-65.0, -40.0, -8.0, -3.0, blend_bottom, 55.0, 85.0])
-    line_depths = 1.0 - spline(line_vel)
-    reasons = [
-        "kept",
-        "kept",
-        "blended",
-        "blended",
-        f"asymmetric\n({get_asymmetry(spline, blend_bottom):.3f})",
-        "shallow",
-        "kept",
-    ]
+    # The lines of the mask, its minima. The lines at 30 and 31.8 km/s blend into a single minimum,
+    # which is the mask's only line there.
+    line_vel = np.array(
+        [
+            find_bottom(spline, lo, hi)
+            for lo, hi in (
+                (-67, -63),
+                (-42, -38),
+                (-10, -6.3),
+                (-6.2, -2),
+                (28, 34),
+                (53, 57),
+                (83, 87),
+            )
+        ],
+    )
+    values = [calc_line_values(spline, vel, v) for v in line_vel]
+    line_depths = np.array([value[1] for value in values])
+    prominences = np.array([value[2] for value in values])
+    widths = np.full(len(line_vel), FWHM_PER_SIGMA)
+
+    # Why the CCF keeps or rejects each line, with the cuts in the order the CCF applies them
+    absorption = calc_line_neighbor_absorption(line_vel, prominences, widths)
+    observed_widths = np.hypot(widths, LSF_FWHM)
+    broadened_flux = broaden_gaussian_lines(vel, centers, depths, np.ones(len(centers)))
+    broadened_spline = CubicSpline(vel, broadened_flux)
+    reasons = []
+    for i, (v, value) in enumerate(zip(line_vel, values)):
+        asymmetry = calc_line_asymmetry(spline, v, value[0], value[3], value[4])[0]
+        if absorption[i] > MAX_BLEND_RATIO * line_depths[i] * widths[i] / observed_widths[i]:
+            reasons.append("blended")
+        elif line_depths[i] < MIN_DEPTH:
+            reasons.append("shallow")
+        elif asymmetry > MAX_ASYMMETRY:
+            reasons.append(f"asymmetric\n({asymmetry:.3f})")
+        elif calc_line_tilt(broadened_spline, v, observed_widths[i])[0] > MAX_TILT:
+            reasons.append("tilted")
+        else:
+            reasons.append("kept")
 
     fig, ax = plt.subplots(figsize=(10, 3.4))
     ax.plot(vel, flux, color="black", linewidth=1)
@@ -290,22 +388,7 @@ def make_line_mask_example():
             fontsize=8,
             color=color if is_kept else "dimgray",
         )
-    ax.annotate(
-        "",
-        xy=(-8.0 - 10.0, 1.08),
-        xytext=(-8.0 + 10.0, 1.08),
-        arrowprops={"arrowstyle": "<->", "color": "dimgray"},
-    )
-    ax.text(
-        -8.0,
-        1.10,
-        "blend separation, ±10 km/s",
-        ha="center",
-        va="bottom",
-        fontsize=8,
-        color="dimgray",
-    )
-    ax.set_ylim(0.1, 1.2)
+    ax.set_ylim(0.1, 1.1)
     ax.set_xlabel("Velocity (km/s)")
     ax.set_ylabel("Flux / continuum")
     ax.plot([], [], color=KEPT_COLOR, linewidth=2.5, label="Line used by the CCF")
@@ -319,8 +402,9 @@ def make_asymmetric_line_figure():
     vel = np.arange(-40.0, 40.0, 0.02)
     flux = make_gaussian_lines(vel, [0.0, 1.8], [0.6, 0.4], 1.0)
     spline = CubicSpline(vel, flux)
-    bottom = get_bottom(spline, -2.0, 4.0)
-    asymmetry = get_asymmetry(spline, bottom)
+    bottom = find_bottom(spline, -2.0, 4.0)
+    continuum, _, _, left, right = calc_line_values(spline, vel, bottom)
+    asymmetry, v_a = calc_line_asymmetry(spline, bottom, continuum, left, right)
 
     fig, (ax_line, ax_fold) = plt.subplots(
         1,
@@ -361,13 +445,13 @@ def make_asymmetric_line_figure():
     ax_line.legend(loc="lower left", frameon=False, fontsize=8)
     ax_line.set_title("(a) Two lines blended into one minimum", fontsize=12)
 
-    # The two sides of the minimum folded onto each other
-    shift = np.linspace(0.0, 4.0, 400)
-    f_red = spline(bottom + shift)
-    f_blue = spline(bottom - shift)
-    ax_fold.plot(shift, f_blue, color=BLUE, label=r"blue side, $f(\lambda_0 - x)$")
-    ax_fold.plot(shift, f_red, color=RED, label=r"red side, $f(\lambda_0 + x)$")
-    inside = shift <= 2.0
+    # The two sides of the minimum folded onto each other, divided by the line's local continuum
+    shift = np.linspace(0.0, 1.5 * v_a, 400)
+    f_red = spline(bottom + shift) / continuum
+    f_blue = spline(bottom - shift) / continuum
+    ax_fold.plot(shift, f_blue, color=BLUE, label=r"blue side, $f_-(\Delta\lambda)$")
+    ax_fold.plot(shift, f_red, color=RED, label=r"red side, $f_+(\Delta\lambda)$")
+    inside = shift <= v_a
     ax_fold.fill_between(
         shift[inside],
         f_blue[inside],
@@ -376,8 +460,15 @@ def make_asymmetric_line_figure():
         alpha=0.4,
         label="antisymmetric part",
     )
-    ax_fold.axvline(2.0, color="dimgray", linestyle="--", linewidth=1)
-    ax_fold.text(2.05, 0.5, "2 km/s", fontsize=8, color="dimgray")
+    ax_fold.axhline(1.0, color="dimgray", linestyle=":", linewidth=1)
+    ax_fold.axvline(v_a, color="dimgray", linestyle="--", linewidth=1)
+    ax_fold.text(
+        v_a + 0.05,
+        0.5,
+        rf"$\Delta\lambda_A$ = {v_a:.2f} km/s",
+        fontsize=8,
+        color="dimgray",
+    )
     ax_fold.text(
         0.97,
         0.05,
@@ -387,12 +478,449 @@ def make_asymmetric_line_figure():
         va="bottom",
         fontsize=8.5,
     )
-    ax_fold.set_xlabel("Distance from the minimum, x (km/s)")
+    ax_fold.set_xlabel(r"Offset from the minimum, $\Delta\lambda$ (as a velocity, km/s)")
     ax_fold.set_ylabel("Flux / continuum")
     ax_fold.legend(loc="upper left", frameon=False, fontsize=8)
     ax_fold.set_title("(b) The two sides of the minimum", fontsize=12)
     fig.tight_layout()
     save_figure(fig, "line_mask_asymmetric_blend")
+
+
+def make_tilted_line_figure():
+    """Makes the figure of a line on the wing of a broad, deeper line, whose broadened spectrum slopes under it, so the tilt cut rejects it."""
+    vel = np.arange(-40.0, 40.0, 0.02)
+    # The line at 0 km/s and a deeper, broader line 12 km/s to its red, at the mask's resolution and
+    # broadened by the LSF
+    centers = [0.0, 12.0]
+    depths = [0.3, 0.5]
+    sigmas = [1.0, 5.0]
+    flux = (
+        make_gaussian_lines(vel, centers[:1], depths[:1], sigmas[0])
+        + make_gaussian_lines(vel, centers[1:], depths[1:], sigmas[1])
+        - 1.0
+    )
+    spline = CubicSpline(vel, flux)
+    broadened_spline = CubicSpline(vel, broaden_gaussian_lines(vel, centers, depths, sigmas))
+
+    # The line's center is the minimum of the unbroadened spectrum, as the line finder finds it, and
+    # its observed FWHM is its own FWHM and the LSF FWHM added in quadrature
+    bottom = find_bottom(spline, -2.0, 2.0)
+    observed_width = np.hypot(FWHM_PER_SIGMA * sigmas[0], LSF_FWHM)
+    tilt, edges, fit = calc_line_tilt(broadened_spline, bottom, observed_width)
+    edge_flux = broadened_spline(edges)
+    edge_mean = 0.5 * (edge_flux[0] + edge_flux[1])
+    f_center = broadened_spline(bottom)
+    window_vel = vel[(vel >= edges[0]) & (vel <= edges[1])]
+
+    fig, (ax_line, ax_zoom) = plt.subplots(
+        1,
+        2,
+        figsize=(10, 3.4),
+        gridspec_kw={"width_ratios": [1.3, 1]},
+    )
+
+    # The line and its neighbor, at the mask's resolution and broadened, with the tilt window
+    ax_line.plot(
+        vel,
+        flux,
+        color="gray",
+        linestyle=":",
+        linewidth=1,
+        label="Spectrum at the mask's resolution",
+    )
+    ax_line.plot(
+        vel,
+        broadened_spline(vel),
+        color="black",
+        linewidth=1.5,
+        label=f"Broadened by a {LSF_FWHM} km/s LSF",
+    )
+    ax_line.axvspan(
+        edges[0],
+        edges[1],
+        color=BLUE,
+        alpha=0.12,
+        label=r"Tilt window, $\pm 1.5\,\mathrm{FWHM}_\mathrm{eff}$",
+    )
+    ax_line.text(
+        16.5,
+        0.5,
+        "deeper, broader\nneighbor",
+        ha="left",
+        va="center",
+        fontsize=8,
+        color="dimgray",
+    )
+    ax_line.set_xlim(-10, 28)
+    ax_line.set_ylim(0.4, 1.05)
+    ax_line.set_xlabel("Velocity (km/s)")
+    ax_line.set_ylabel("Flux / continuum")
+    ax_line.legend(loc="lower left", frameon=False, fontsize=8)
+    ax_line.set_title("(a) A line on the wing of a deeper line", fontsize=12)
+
+    # The window close up, with the straight-line fit, its edges and the line's center
+    ax_zoom.plot(
+        window_vel,
+        broadened_spline(window_vel),
+        color="black",
+        linewidth=1.5,
+        label="Broadened spectrum",
+    )
+    ax_zoom.plot(edges, fit, color=RED, linewidth=1.5, label="Straight-line fit")
+    ax_zoom.plot(
+        edges,
+        edge_flux,
+        "o",
+        color=BLUE,
+        label=r"Window edges, $\tilde F_-$ and $\tilde F_+$",
+    )
+    ax_zoom.plot(
+        bottom,
+        f_center,
+        "o",
+        color=KEPT_COLOR,
+        label=r"Line center, $\tilde F(\lambda_0)$",
+    )
+    ax_zoom.axhline(edge_mean, color=BLUE, linestyle="--", linewidth=1)
+    ax_zoom.text(
+        0.97,
+        0.05,
+        f"tilt = {abs(fit[-1] - fit[0]):.3f} / {edge_mean - f_center:.3f}\n= {tilt:.2f} > {MAX_TILT}, so the line is rejected",
+        transform=ax_zoom.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=8,
+    )
+    ax_zoom.set_ylim(0.68, 1.02)
+    ax_zoom.set_xlabel("Velocity (km/s)")
+    ax_zoom.set_ylabel("Flux / continuum")
+    ax_zoom.legend(loc="upper right", frameon=False, fontsize=7.5)
+    ax_zoom.set_title("(b) The slope across the window", fontsize=12)
+    fig.tight_layout()
+    save_figure(fig, "line_mask_tilted_line")
+
+
+def calc_velocity(wave, center):
+    """Returns the velocity in km/s of each wavelength relative to ``center`` (both in microns)."""
+    return (np.asarray(wave) / center - 1.0) * scipy.constants.c / 1e3
+
+
+def get_nearest(values, target):
+    """Returns the element of ``values`` nearest ``target``."""
+    return values[np.argmin(np.abs(values - target))]
+
+
+def make_blended_minima_figure():
+    """Makes the figure of step 7: two minima of the 3800 K template 3 km/s apart that blend into a single minimum of the convolved template, so step 7 drops both."""
+    steps = run_line_finder_steps(BLENDED_PAIR_ORDER)
+    spline = steps["spline"]
+    convolved = steps["convolved"]
+    pair = np.array([get_nearest(steps["bottoms_all"], wave) for wave in BLENDED_PAIR])
+    center = pair.mean()
+    wave = center * (1 + np.linspace(-12.0, 12.0, 2000) * 1e3 / scipy.constants.c)
+    vel = calc_velocity(wave, center)
+    scale = np.max(spline(wave))
+
+    # The kept minima of the convolved template in the window, and each minimum's distance to the nearest
+    convolved_minima = steps["passes"][-1]["bottoms"]
+    in_window = (convolved_minima > wave[0]) & (convolved_minima < wave[-1])
+    convolved_minima = convolved_minima[in_window]
+    distance = [np.min(np.abs(calc_velocity(convolved_minima, bottom))) for bottom in pair]
+
+    fig, ax = plt.subplots(figsize=(7, 3.4))
+    ax.plot(vel, spline(wave) / scale, color="black", linewidth=1.5, label=r"Template $F$")
+    ax.plot(
+        vel,
+        convolved(wave) / scale,
+        color=BLUE,
+        linewidth=1.5,
+        label=r"Convolved template $\tilde F$",
+    )
+    ax.plot(
+        calc_velocity(pair, center),
+        spline(pair) / scale,
+        "x",
+        color=RED,
+        markersize=8,
+        mew=2,
+        label=r"Minima of $F$, dropped",
+    )
+    ax.plot(
+        calc_velocity(convolved_minima, center),
+        convolved(convolved_minima) / scale,
+        "o",
+        color=BLUE,
+        label=r"Minimum of $\tilde F$",
+    )
+    for bottom, d, side in zip(pair, distance, ("right", "left")):
+        ax.annotate(
+            f"{1e3 * d:.0f} m/s from the\nminimum of $\\tilde F$",
+            (calc_velocity(bottom, center), spline(bottom) / scale),
+            xytext=(-10, 0) if side == "right" else (10, 0),
+            textcoords="offset points",
+            ha=side,
+            va="center",
+            fontsize=8,
+            color=RED,
+        )
+    ax.set_ylim(None, 1.07)
+    ax.set_xlabel(f"Velocity from {center:.5f} µm (km/s)")
+    ax.set_ylabel("Flux (normalized)")
+    ax.legend(loc="upper left", ncol=2, frameon=False, fontsize=8)
+    ax.set_title(
+        f"Two minima {abs(np.diff(calc_velocity(pair, center))[0]):.1f} km/s apart blend into one",
+        fontsize=12,
+    )
+    fig.tight_layout()
+    save_figure(fig, "line_mask_blended_minima")
+
+
+def make_local_continuum_figure():
+    """Makes the figure of step 3: a minimum of the convolved 3800 K template whose continuum is taken 6 km/s out on one side and at the nearest kept maximum on the other."""
+    steps = run_line_finder_steps(CONTINUUM_LINE_ORDER)
+    convolved = steps["convolved"]
+    last = steps["passes"][-1]
+    i = np.argmin(np.abs(last["bottoms"] - CONTINUUM_LINE))
+    bottom = last["bottoms"][i]
+    continuum = last["continuum"][i]
+    ends = [last["left"][i], last["right"][i]]
+    wave = bottom * (1 + np.linspace(-11.0, 11.0, 2000) * 1e3 / scipy.constants.c)
+    vel = calc_velocity(wave, bottom)
+    tops = last["tops"][(last["tops"] > wave[0]) & (last["tops"] < wave[-1])]
+
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    ax.axvspan(
+        -MAX_CONTINUUM_DISTANCE,
+        MAX_CONTINUUM_DISTANCE,
+        color="gray",
+        alpha=0.08,
+        label=f"Within {MAX_CONTINUUM_DISTANCE:g} km/s of the minimum",
+    )
+    ax.plot(
+        vel,
+        convolved(wave) / continuum,
+        color="black",
+        linewidth=1.5,
+        label=r"Convolved template $\tilde F$",
+    )
+    ax.plot(
+        0.0,
+        convolved(bottom) / continuum,
+        "o",
+        color=KEPT_COLOR,
+        label=r"Minimum of $\tilde F$",
+    )
+    for end in ends:
+        end_vel = calc_velocity(end, bottom)
+        reached_cap = np.isclose(abs(end_vel), MAX_CONTINUUM_DISTANCE, atol=1e-3)
+        text = (
+            f"{MAX_CONTINUUM_DISTANCE:g} km/s, no kept\nmaximum nearer"
+            if reached_cap
+            else "nearest kept\nmaximum"
+        )
+        ax.plot(end_vel, convolved(end) / continuum, "s", color=BLUE, markersize=9)
+        ax.annotate(
+            text,
+            (end_vel, convolved(end) / continuum),
+            xytext=(0, 10),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            color=BLUE,
+        )
+    ax.axhline(1.0, color=BLUE, linestyle="--", linewidth=1)
+    ax.text(
+        -10.8,
+        1.0,
+        r"$\tilde F_c$, the lower side",
+        ha="left",
+        va="bottom",
+        fontsize=8,
+        color=BLUE,
+    )
+    ax.plot([], [], "s", color=BLUE, label="Where each side's continuum is taken")
+    ax.plot(
+        calc_velocity(tops, bottom),
+        convolved(tops) / continuum,
+        "^",
+        color="white",
+        markeredgecolor="black",
+        markersize=5,
+        label="Kept maxima",
+    )
+    ax.set_xlim(-11, 11)
+    ax.set_xlabel(f"Velocity from the minimum at {bottom:.5f} µm (km/s)")
+    ax.set_ylabel(r"$\tilde F / \tilde F_c$")
+    ax.legend(loc="lower left", frameon=False, fontsize=7.5)
+    ax.set_title("The local continuum of a minimum", fontsize=12)
+    fig.tight_layout()
+    save_figure(fig, "line_mask_local_continuum")
+
+
+def make_prominence_figure():
+    """Makes the figure of step 4: the prominence of a minimum of the convolved 3800 K template, from the highest maxima on each side out to the first lower minimum."""
+    steps = run_line_finder_steps(PROMINENCE_LINE_ORDER)
+    convolved = steps["convolved"]
+    last = steps["passes"][-1]
+    i = np.argmin(np.abs(last["bottoms"] - PROMINENCE_LINE))
+    bottom = last["bottoms"][i]
+    continuum = last["continuum"][i]
+
+    # The bases of the prominence, the highest maxima on each side out to the first lower minimum
+    extrema = last["extrema"]
+    bottom_index = np.searchsorted(extrema, bottom)
+    _, left_base, right_base = scipy.signal.peak_prominences(-convolved(extrema), [bottom_index])
+    bases = extrema[[left_base[0], right_base[0]]]
+    f_top = np.min(convolved(bases))
+    prominence = (f_top - convolved(bottom)) / continuum
+    # The first minimum lower than the line on each side, which ends the search for its maximum
+    lower_minima = last["bottoms"][convolved(last["bottoms"]) < convolved(bottom)]
+    first_lower = np.array(
+        [lower_minima[lower_minima < bottom].max(), lower_minima[lower_minima > bottom].min()],
+    )
+
+    reach = np.max(np.abs(calc_velocity(first_lower, bottom))) + 2.0
+    wave = bottom * (1 + np.linspace(-reach, reach, 4000) * 1e3 / scipy.constants.c)
+    vel = calc_velocity(wave, bottom)
+
+    fig, ax = plt.subplots(figsize=(8, 3.8))
+    ax.plot(
+        vel,
+        convolved(wave) / continuum,
+        color="black",
+        linewidth=1,
+        label=r"Convolved template $\tilde F$",
+    )
+    ax.plot(
+        0.0,
+        convolved(bottom) / continuum,
+        "o",
+        color=KEPT_COLOR,
+        label=r"Minimum of $\tilde F$",
+    )
+    ax.plot(
+        calc_velocity(first_lower, bottom),
+        convolved(first_lower) / continuum,
+        "v",
+        color="dimgray",
+        label="First lower minimum on each side",
+    )
+    ax.plot(
+        calc_velocity(bases, bottom),
+        convolved(bases) / continuum,
+        "s",
+        color=BLUE,
+        markersize=7,
+        label="Highest maximum on each side",
+    )
+    ax.axhline(f_top / continuum, color=BLUE, linestyle="--", linewidth=1)
+    ax.text(
+        vel[-1],
+        f_top / continuum - 0.004,
+        r"$F_\mathrm{top}$, the lower of the two",
+        ha="right",
+        va="top",
+        fontsize=8,
+        color=BLUE,
+    )
+    x_arrow = 0.03 * reach
+    ax.annotate(
+        "",
+        xy=(x_arrow, f_top / continuum),
+        xytext=(x_arrow, convolved(bottom) / continuum),
+        arrowprops={"arrowstyle": "<->", "color": KEPT_COLOR},
+    )
+    ax.text(
+        2 * x_arrow,
+        0.5 * (f_top + convolved(bottom)) / continuum,
+        f"$P$ = {prominence:.3f}",
+        fontsize=8.5,
+        color=KEPT_COLOR,
+        va="center",
+    )
+    ax.set_xlim(vel[0], vel[-1])
+    ax.set_ylim(None, 1.01 * np.max(convolved(wave)) / continuum)
+    ax.set_xlabel(f"Velocity from the minimum at {bottom:.5f} µm (km/s)")
+    ax.set_ylabel(r"$\tilde F / \tilde F_c$")
+    ax.legend(loc="lower right", frameon=False, fontsize=7.5)
+    ax.set_title("The prominence of a minimum", fontsize=12)
+    fig.tight_layout()
+    save_figure(fig, "line_mask_prominence")
+
+
+def make_small_ripple_figure():
+    """Makes the figure of step 5: a small ripple on the wing of a minimum of the convolved template, dropped with the maximum next to it, after which the minimum's continuum is taken farther out."""
+    steps = run_line_finder_steps(RIPPLE_LINE_ORDER)
+    spline = steps["convolved"]
+    first = steps["passes"][0]
+    last = steps["passes"][-1]
+    i_last = np.argmin(np.abs(last["bottoms"] - RIPPLE_LINE))
+    bottom = last["bottoms"][i_last]
+    i_first = np.argmin(np.abs(first["bottoms"] - bottom))
+    wave = bottom * (1 + np.linspace(-11.0, 11.0, 2000) * 1e3 / scipy.constants.c)
+    vel = calc_velocity(wave, bottom)
+    scale = last["continuum"][i_last]
+    is_ripple = first["small"] & (first["bottoms"] > wave[0]) & (first["bottoms"] < wave[-1])
+    ripples = first["bottoms"][is_ripple]
+    ripple_prominence = first["prominence"][is_ripple]
+
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.6), sharey=True)
+    panels = [
+        (axes[0], first, i_first, "(a) First pass, with the ripple"),
+        (axes[1], last, i_last, "(b) After the ripple is dropped"),
+    ]
+    for ax, step_pass, i, title in panels:
+        tops = step_pass["tops"][(step_pass["tops"] > wave[0]) & (step_pass["tops"] < wave[-1])]
+        ax.plot(vel, spline(wave) / scale, color="black", linewidth=1.5)
+        ax.plot(0.0, spline(bottom) / scale, "o", color=KEPT_COLOR, label=r"Minimum of $\tilde F$")
+        ends = np.array([step_pass["left"][i], step_pass["right"][i]])
+        ax.plot(
+            calc_velocity(ends, bottom),
+            spline(ends) / scale,
+            "s",
+            color=BLUE,
+            markersize=9,
+            label="Where the continuum is taken",
+        )
+        ax.plot(
+            calc_velocity(tops, bottom),
+            spline(tops) / scale,
+            "^",
+            color="white",
+            markeredgecolor="black",
+            markersize=5,
+            label="Kept maxima",
+        )
+        ax.axhline(step_pass["continuum"][i] / scale, color=BLUE, linestyle="--", linewidth=1)
+        ax.set_xlim(-11, 11)
+        ax.set_xlabel(f"Velocity from the minimum at {bottom:.5f} µm (km/s)")
+        ax.set_title(title, fontsize=12)
+    axes[0].plot(
+        calc_velocity(ripples, bottom),
+        spline(ripples) / scale,
+        "x",
+        color=RED,
+        markersize=8,
+        mew=2,
+        label="Small ripples",
+    )
+    for ripple, prominence in zip(ripples, ripple_prominence):
+        ripple_vel = calc_velocity(ripple, bottom)
+        axes[0].annotate(
+            f"$P$ = {prominence:.3f} < 0.01",
+            (ripple_vel, spline(ripple) / scale),
+            xytext=(-6 if ripple_vel < -9.0 else 0, -14),
+            textcoords="offset points",
+            ha="left" if ripple_vel < -9.0 else "center",
+            va="top",
+            fontsize=8,
+            color=RED,
+        )
+    axes[0].set_ylabel(r"$\tilde F / \tilde F_c$")
+    axes[0].legend(loc="lower left", frameon=False, fontsize=7.5)
+    fig.tight_layout()
+    save_figure(fig, "line_mask_small_ripple")
 
 
 def make_mask_ccf_figure():
@@ -626,7 +1154,7 @@ def make_chunking_figure():
 
 
 def make_gaussian_fit_figure():
-    """Makes the figure of the Gaussian fit to a CCF and the window of its RV error."""
+    """Makes the figure of the Gaussian fit to a CCF, with its RV, FWHM and offset."""
     # A made-up CCF: a Gaussian plus noise. The "fit" drawn is the Gaussian it was made from.
     rng = np.random.default_rng(3)
     vel = np.arange(-10000.0, 10000.0 + 20.0, 40.0)
@@ -642,14 +1170,6 @@ def make_gaussian_fit_figure():
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.plot(v[::5], ccf[::5], ".", color="gray", markersize=4, label="CCF (every 5th point)")
     ax.plot(v, model, color=KEPT_COLOR, linewidth=1.8, label="Gaussian fit")
-    half = 0.5 * fwhm / 1e3
-    ax.axvspan(
-        rv / 1e3 - half,
-        rv / 1e3 + half,
-        color=BLUE,
-        alpha=0.12,
-        label="RV_ERR window, ±0.5 FWHM",
-    )
     ax.axhline(offset, color="dimgray", linestyle="--", linewidth=1)
     ax.text(-9.8, offset + 0.01, "offset", fontsize=8, color="dimgray")
     ax.axvline(rv / 1e3, color="black", linewidth=1)
@@ -790,11 +1310,16 @@ def make_bisector_figure():
     save_figure(fig, "stellar_rv_bisector")
 
 
-make_mask_flowchart()
-make_line_mask_example()
-make_asymmetric_line_figure()
-make_mask_ccf_figure()
-make_line_sampling_figure()
-make_chunking_figure()
-make_gaussian_fit_figure()
-make_bisector_figure()
+if __name__ == "__main__":
+    make_line_mask_example()
+    make_blended_minima_figure()
+    make_local_continuum_figure()
+    make_prominence_figure()
+    make_small_ripple_figure()
+    make_asymmetric_line_figure()
+    make_tilted_line_figure()
+    make_mask_ccf_figure()
+    make_line_sampling_figure()
+    make_chunking_figure()
+    make_gaussian_fit_figure()
+    make_bisector_figure()

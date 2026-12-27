@@ -21,7 +21,7 @@ where :math:`v_\mathrm{BERV}` is the barycentric velocity. The CCF of a chunk is
 
    CCF(v) = \frac{\sum_j w_j F_j(v)}{\sum_j w_j},
 
-with the mask weights :math:`w_j`, which are the line depths relative to the global continuum. The weights are not divided by the flux variance, so a line has the same weight at every signal-to-noise.
+with the mask weights :math:`w_j`, which are the line depths relative to each line's local continuum. The weights are not divided by the flux variance, so a line has the same weight at every signal-to-noise.
 
 .. figure:: /_static/images/algorithms/stellar_rv_ccf_mask_shift.svg
    :width: 100%
@@ -35,7 +35,7 @@ Line Width
 
 - ``"delta"`` (the default) makes each line a delta function. :math:`F_j(v)` is the spectrum at the line's shifted center.
 
-- If ``mask_line_width`` is a number, it is the full width in km/s of a tophat centered on each line. :math:`F_j(v)` is the mean of the spectrum over the line's shifted edges, from the exact integral of the interpolated spectrum. ``mask_line_width`` is typically the size of a detector pixel to mitigate aliasing from discretely sampling the spectrum and produces a smoother, but wider CCF. The pixel sizes for HISPEC are approximately 0.75 km/s for BSPEC, and 1.0 km/s for RSPEC.
+- If ``mask_line_width`` is a number, it is the full width in km/s of a tophat centered on each line. :math:`F_j(v)` is the mean of the spectrum over the line's shifted edges, from the exact integral of the interpolated spectrum. ``mask_line_width`` is typically the size of a detector pixel to mitigate aliasing from discretely sampling the spectrum and produces a smoother, but wider CCF. The median pixel sizes for HISPEC are approximately 0.6 km/s for BSPEC and 1 km/s for RSPEC.
 
 Interpolation
 ^^^^^^^^^^^^^
@@ -46,7 +46,7 @@ A line falls between pixels, so the spectrum is interpolated to read it at sub-p
 - ``"linear"``: linear interpolation between the chunk's own pixels.
 - ``"lanczos"``: renormalized Lanczos-3 interpolation of the chunk's own pixels.
 
-For every ``mask_interp``, the variance of a line's flux, :math:`\sigma_j^2`, is the pixel variance linearly interpolated at the line's shifted center, for tophat lines too. The CCF error is :math:`\sigma_C = \sqrt{\sum_j w_j^2 \sigma_j^2} / \sum_j w_j`. It does not change the CCF or the Gaussian fit. It only sets the RV error (see `RV Error from CCF`_) and ``BIS_ERR`` (see `CCF Metrics`_).
+For every ``mask_interp``, the variance of a line's flux, :math:`\sigma_j^2`, is the pixel variance linearly interpolated at the line's shifted center, for tophat lines too. The CCF error is :math:`\sigma_C = \sqrt{\sum_j w_j^2 \sigma_j^2} / \sum_j w_j`. It does not change the CCF or the Gaussian fit. It only sets the RV and FWHM errors (see `RV and FWHM Errors from CCF`_) and ``BIS_ERR`` (see `CCF Metrics`_).
 
 .. figure:: /_static/images/algorithms/stellar_rv_line_sampling.svg
    :width: 100%
@@ -69,34 +69,37 @@ The window of a line is the wavelength range it covers over the velocity grid. I
 Fitting the CCF
 ---------------
 
-The CCF of each chunk is fit once with a Gaussian plus a constant offset to determine the CCF's center and FWHM (:func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`) The fit is unweighted.
-
-RV Error from CCF
-^^^^^^^^^^^^^^^^^
-
-The RV error of a chunk comes from the Fisher information of its CCF, which gives the Cramér-Rao lower bound on the RV error, following the photon-noise limit of `Bouchy et al. (2001) <https://www.aanda.org/articles/aa/pdf/2001/29/aa1316.pdf>`_. Over the points within :math:`\pm 0.5` FWHM of the fitted RV, the DRP computes
-
-.. math::
-
-   \sigma_\mathrm{RV}^{-2} = \sum_i \frac{(\mathrm{d}CCF/\mathrm{d}v)_i^2}{N_\mathrm{sp}\, \sigma_{CCF,i}^2}, \qquad N_\mathrm{sp} = \max\left(\frac{\Delta v_\mathrm{pix}}{\Delta v_\mathrm{grid}},\ 1\right),
-
-where :math:`\mathrm{d}CCF/\mathrm{d}v` is the finite-difference slope of the CCF, :math:`\sigma_{CCF,i}` is the CCF error (see `Interpolation`_), :math:`\Delta v_\mathrm{pix}` is the median pixel width of the chunk in velocity and :math:`\Delta v_\mathrm{grid}` is ``vel_step``. The factor :math:`N_\mathrm{sp}` is the number of CCF grid points per detector pixel (at least 1), and accounts for the CCF points being correlated when the grid is finer than a pixel.
+The CCF of each chunk is fit once with a Gaussian plus a constant offset to determine the CCF's center and FWHM (:func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`). The fit is unweighted. It starts at the center of the velocity grid, and the center is bounded to within 20% of the grid's span of it. The FWHM starts at the mean :math:`\mathrm{FWHM}_\mathrm{obs} = \sqrt{\mathrm{FWHM}_\mathrm{eff}^2 + (v \sin i)^2}` of the chunk's lines, with :math:`\mathrm{FWHM}_\mathrm{eff}` from ``LINE_WIDTH``, and is bounded between 0.5 and 4 times it. When the mask has no ``LINE_WIDTH``, the FWHM is bounded between 1 km/s and 80% of the grid's span and starts in the middle of those bounds.
 
 .. figure:: /_static/images/algorithms/stellar_rv_gaussian_fit.svg
    :width: 90%
 
-   The RV is the center of the Gaussian. Only the shaded points are used to estimate the RV error.
+   The RV is the center of the Gaussian and the FWHM is its full width at half maximum.
 
-FWHM Error from CCF
-^^^^^^^^^^^^^^^^^^^
+RV and FWHM Errors from CCF
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The FWHM error of a chunk is also a Cramér-Rao bound, from the Fisher matrix of the four parameters of the fitted model :math:`G` (amplitude, center, FWHM and offset),
+The RV and FWHM errors of a chunk come from the Fisher information of its CCF, which gives the Cramér-Rao lower bound on each error, following the photon-noise limit of `Bouchy et al. (2001) <https://www.aanda.org/articles/aa/pdf/2001/29/aa1316.pdf>`_. The fitted model is
 
 .. math::
 
-   F_{ab} = \sum_i \frac{(\partial G/\partial a)_i\, (\partial G/\partial b)_i}{N_\mathrm{sp}\, \sigma_{CCF,i}^2}, \qquad \sigma_\mathrm{FWHM} = \sqrt{(F^{-1})_{\mathrm{FWHM},\mathrm{FWHM}}},
+   G(v) = A \exp\left(-4 \ln 2\, \frac{(v - v_0)^2}{w^2}\right) + c,
 
-over every point of the velocity grid, with :math:`N_\mathrm{sp}` and :math:`\sigma_{CCF,i}` as for the RV error. Unlike the RV error, it uses the derivatives of the fitted Gaussian, not of the CCF itself, and the whole grid, because the width is set by the flanks of the CCF. Inverting the full matrix includes the correlations of the FWHM with the amplitude and the offset.
+with amplitude :math:`A`, center :math:`v_0`, FWHM :math:`w` and offset :math:`c`. The Fisher information matrix :math:`\mathcal{I}` of these four parameters measures how strongly the CCF constrains each parameter and each pair of parameters. It has one row and one column per parameter, with elements
+
+.. math::
+
+   \mathcal{I}_{pq} = \sum_i \frac{(\partial G/\partial p)_i\, (\partial G/\partial q)_i}{N_\mathrm{sp}\, \sigma_{CCF,i}^2}, \qquad p, q \in \{A, v_0, w, c\}, \qquad N_\mathrm{sp} = \frac{\Delta v_\mathrm{pix}}{\Delta v_\mathrm{grid}},
+
+summed over every point of the velocity grid. Here :math:`\sigma_{CCF,i}` is the CCF error (see `Interpolation`_), :math:`\Delta v_\mathrm{pix}` is the median pixel width of the chunk in velocity and :math:`\Delta v_\mathrm{grid}` is ``vel_step``. The factor :math:`N_\mathrm{sp}` is the number of CCF grid points per detector pixel. It accounts for the CCF points being correlated when the grid is finer than a pixel (:math:`N_\mathrm{sp} > 1`), and for each point standing for more than one pixel when the grid is coarser (:math:`N_\mathrm{sp} < 1`), so the errors don't depend on ``vel_step``. Like the KPF pipeline, the DRP doesn't limit :math:`N_\mathrm{sp}` to at least 1, which would make the errors grow with ``vel_step`` on grids coarser than a pixel.
+
+The inverse :math:`\mathcal{I}^{-1}` is the covariance matrix of the parameters, so the RV and FWHM errors are the square roots of its :math:`(v_0, v_0)` and :math:`(w, w)` elements, the variances of :math:`v_0` and :math:`w`:
+
+.. math::
+
+   \sigma_\mathrm{RV} = \sqrt{(\mathcal{I}^{-1})_{v_0 v_0}}, \qquad \sigma_\mathrm{FWHM} = \sqrt{(\mathcal{I}^{-1})_{ww}}.
+
+Inverting the full matrix includes the correlations of the RV and FWHM with the other parameters.
 
 Combining the Chunks
 --------------------
@@ -105,18 +108,18 @@ The RV of the exposure is the mean of the chunk RVs :math:`v_i`, weighted by eac
 
 .. math::
 
-   v = \frac{\sum_i W_i v_i}{\sum_i W_i}, \qquad \sigma_v = \max\left( \frac{\sqrt{\sum_i W_i^2 \sigma_i^2}}{\sum_i W_i},\ \frac{\mathrm{MAD}(v_i)}{\sqrt{N}} \right),
+   v = \frac{\sum_i W_i v_i}{\sum_i W_i}, \qquad \sigma_v = \frac{\sqrt{\sum_i W_i^2 \sigma_i^2}}{\sum_i W_i},
 
-over the :math:`N` chunks with a finite RV and RV error and a positive weight. Here MAD is the median absolute deviation scaled to a standard deviation. In ``"order"`` mode the chunks are the orders, and in ``"lbl"`` mode they are the individual lines.
+over the :math:`N` chunks with a finite RV and RV error and a positive weight. In ``"order"`` mode the chunks are the orders, and in ``"lbl"`` mode they are the individual lines.
 
-With ``rv_outlier_sigma`` set, a chunk is also rejected when :math:`|v_i - \mathrm{median}(v)| > k \max(\mathrm{MAD}, \sigma_i)`, with :math:`k` = ``rv_outlier_sigma``. The default, None, rejects none. The chunks used have ``INLIER`` = 1.
+With ``rv_outlier_sigma`` set, a chunk is also rejected when :math:`|v_i - \mathrm{median}(v)| > k \max(\mathrm{MAD}, \sigma_i)`, with :math:`k` = ``rv_outlier_sigma`` and MAD the median absolute deviation of the chunk RVs scaled to a standard deviation. The default is ``None`` and keeps all chunks. The chunks used have ``INLIER`` = 1.
 
-Over the same chunks, the FWHM of the exposure is the plain mean of the chunk FWHMs, and its error is the standard error of that mean, :math:`s / \sqrt{N}` with :math:`s` the sample standard deviation (NaN for one chunk). The CCF of the exposure is the mean of the chunk CCFs weighted by ``WEIGHT``, like the RV.
+Every combined value uses only the chunks with ``INLIER`` = 1, so no outlier enters any of them. The FWHM and BIS of the exposure and their errors are combined like the RV, from each chunk's ``FWHM`` and ``FWHM_ERR`` or ``BIS`` and ``BIS_ERR`` in place of :math:`v_i` and :math:`\sigma_i`. The BIS uses only the chunks whose ``BIS`` and ``BIS_ERR`` could be measured, so its :math:`N` can be smaller, and it is NaN when there are none. The CCF of the exposure is the mean of the chunk CCFs weighted by ``WEIGHT``.
 
 CCF Metrics
 -----------
 
-The DRP will also compute several metrics from the CCF of each chunk
+The DRP will also compute several metrics from the CCF of each chunk and an average across chunks.
 
 Bisector Inverse Slope
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -150,10 +153,10 @@ The primitive writes two tables to the output L2 model for the star's fiber.
 - **FWHM**, **FWHM_ERR**: the FWHM of the Gaussian fit to the chunk's CCF and its Cramér-Rao error, in m/s.
 - **BIS**, **BIS_ERR**: the bisector inverse slope of the chunk's CCF and its error, in m/s.
 - **INLIER**: 1 if the chunk was used in the combined RV, else 0.
-- **CHUNK_ID**: the index of the chunk in the exposure.
+- **CHUNK_ID**: the number of the chunk in the exposure, starting at 1.
 - **N_GOOD**: the number of good pixels in the chunk.
 - **VEL_MIN**, **VEL_MAX**, **VEL_STEP**: the first and last velocity of the CCF grid and its step, in m/s.
-- **CCF**: the negated CCF of the chunk, which peaks at the RV.
+- **CCF**: the CCF of the chunk, which dips at the RV.
 
 **To be implemented**:
 
@@ -164,9 +167,10 @@ The schema of the table also has ``MBJDW``, ``BERVW``, ``RESOLUTION``, ``TELL_AB
 
 - **RV**, **RV_ERR**: the combined RV and its error, in m/s.
 - **WAVECENTER**: the mean ``WAVECENTER`` of the chunks, in µm.
-- **FWHM**, **FWHM_ERR**: the mean FWHM of the chunks and its standard error, in m/s.
+- **FWHM**, **FWHM_ERR**: the combined FWHM and its error, in m/s.
+- **BIS**, **BIS_ERR**: the combined bisector inverse slope and its error, in m/s.
 - **VEL_MIN**, **VEL_MAX**, **VEL_STEP**: the first and last velocity of the CCF grid and its step, in m/s.
-- **CCF**: the mean of the chunks' negated CCFs, weighted by ``WEIGHT``.
+- **CCF**: the mean of the chunks' CCFs, weighted by ``WEIGHT``.
 
 **To be implemented**:
 
@@ -177,7 +181,9 @@ Its ``MBJDW``, ``BERVW``, ``RESOLUTION``, ``TELL_ABS``, ``RV_ABS`` and ``RV_ABS_
 Documentation
 -------------
 
-The RVs are measured by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`. The figures on this page are made by ``docs/scripts/make_stellar_rv_figures.py``.
+The RVs are measured by :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`.
+
+**The figures on this page are made by docs/scripts/make_stellar_rv_figures.py.**
 
 References
 ----------

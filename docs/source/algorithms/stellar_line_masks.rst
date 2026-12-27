@@ -2,86 +2,72 @@
 Stellar Line Masks
 ==================
 
-A stellar line mask is a list of absorption lines, each with a vacuum center in microns and a weight. The stellar RV CCF (see :doc:`stellar_rvs_ccf`) uses it to find the RV of a star. The masks are :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` objects, saved as ``.mask.fits`` files. The HISPEC line mask generation and cross-correlation routines draw on the heritage of the KPF and SPIRou pipelines.
+A stellar line mask is a list of absorption lines, each with a center in microns, weight (typically the line depth), and other optional line dependent parameters. The stellar RV CCF (see :doc:`stellar_rvs_ccf`) uses a line mask to measure the RV of a star.
 
-.. figure:: /_static/images/algorithms/line_mask_flowchart.svg
-   :width: 100%
-
-   How a line mask is made and which of its lines the CCF uses in each order.
+In Python, masks are represented by :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` objects and saved as ``.mask.fits`` files. The HISPEC line mask generation and cross-correlation routines draw on the heritage of the KPF and SPIRou pipelines.
 
 Making a Mask
 -------------
 
-A mask is made from the PHOENIX model nearest to the star's Gaia DR3 GSP-Phot Teff and logg, with solar metallicity and no alpha enhancement (:func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template`). Without a Gaia logg, logg 4.5 is used. The mask is saved next to the PHOENIX download and loaded from there the next time.
+A line mask is derived from a PHOENIX model with :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template`. The PHOENIX template is chosen according to the nearest :math:`T_\mathrm{eff}` and :math:`\log g` based on stellar parameters from Gaia DR3 GSP-Phot, with solar metallicity and no alpha enhancement.  Without a Gaia :math:`\log g`, :math:`\log g = 4.5` is used. PHOENIX templates are saved in ``<HISPECDRP_CACHE>/phoenix/``, and line masks are saved in ``<HISPECDRP_CACHE>/line_masks/stars/``.
 
-:func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines` finds the lines in the PHOENIX spectrum from 0.95 to 2.5 µm at its native resolution. It passes a cubic spline through the spectrum and looks between the spline's inflection points, where an absorption line bends the spectrum upward:
+The method :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines` finds the lines in the PHOENIX spectrum :math:`F(\lambda)` from 0.95 to 2.5 µm. The SED is left in, because the observed spectrum is not corrected for it. The steps are:
 
-- A **line bottom** is a minimum of the spline. Its center is the minimum.
-- A **line on a wing** bends another line's wing upward without making a minimum of its own. Its center is the point of largest curvature.
+1. **Convolved template:** The template :math:`F` is convolved with a Gaussian kernel that approximately matches the instrumental resolution of HISPEC to create :math:`\tilde F`.
 
-For each line the mask stores four values:
+2. **Convolved line centers:** An initial set of absorption line centers :math:`\{\tilde\lambda_{0}\}` are identified in :math:`\tilde F` with the criteria :math:`\tilde F' = 0` and :math:`\tilde F'' > 0` based on a spline representation.
 
-- **weight**: the line's depth, :math:`1 - F/F_c`, where the continuum :math:`F_c` is a polynomial in wavelength, of degree 6 by default, fit with ``np.polyfit`` to the whole spectrum from 0.95 to 2.5 µm, BSPEC and RSPEC together. Every line's depth is relative to this one continuum.
-- **prominence**: the line's own depth, without the wing it may sit on.
-- **asymmetry**: how much the two sides of a line bottom differ, out to 2 km/s from the bottom (see below). It is 0 for a symmetric line. A line on a wing has an asymmetry of 1.
-- **center**: the vacuum wavelength of the line.
+3. **Local continuum.** The maxima of :math:`\tilde F` are found with the criteria :math:`\tilde F' = 0` and :math:`\tilde F'' < 0`. Each minimum :math:`\tilde\lambda_{0}` of :math:`\tilde F` has its own local continuum :math:`\tilde F_c`. On each side, the continuum is taken at whichever comes first going out from :math:`\tilde\lambda_{0}`: the nearest maximum of :math:`\tilde F` that is still kept (see step 5) or ``max_continuum_distance`` (default 8 km/s). :math:`\tilde F_c` is the lower of the two sides.
 
-The asymmetry of a line bottom at :math:`\lambda_0` compares the flux on its red and blue sides at the same velocity :math:`v` from the bottom. With :math:`f = F/F_c` the flux divided by the continuum at the bottom, and :math:`f_\pm(v) = f(\lambda_0 (1 \pm v/c))` the flux on either side, the profile splits into a symmetric part :math:`f_\mathrm{sym} = (f_+ + f_-)/2` and an antisymmetric part :math:`f_\mathrm{asym} = (f_+ - f_-)/2`. The asymmetry is
+   .. figure:: /_static/images/algorithms/line_mask_local_continuum.svg
+      :width: 100%
 
-.. math::
+4. **Prominence:** The prominence :math:`P` of a minimum :math:`\tilde\lambda_{0}` is its depth without the wing of a deeper line it may sit on, :math:`P = (F_\mathrm{top} - \tilde F(\tilde\lambda_{0}))/\tilde F_c`. On each side of :math:`\tilde\lambda_{0}`, the search runs past shallower minima and takes the highest maximum of :math:`\tilde F` before a deeper minimum (or the end of :math:`\tilde F`). :math:`F_\mathrm{top}` is the lower of those two maxima.
 
-   A = \frac{\int_0^{2\,\mathrm{km/s}} |f_\mathrm{asym}(v)| \, dv}{\int_0^{2\,\mathrm{km/s}} |1 - f_\mathrm{sym}(v)| \, dv}
+   .. figure:: /_static/images/algorithms/line_mask_prominence.svg
+      :width: 100%
 
-with both integrals taken with the trapezoid rule at 200 velocities. It is 0 for a symmetric line and at most 1 while the flux on both sides stays below the continuum.
+5. **Small ripples:** A minimum :math:`\tilde\lambda_{0}` whose prominence is below ``min_prominence`` (default 0.01) is considered only a small ripple, not a line, and is dropped. The two maxima on either side of it are replaced by the higher of the two. Dropping a ripple can change the continuum and prominence of the minima next to it, so steps 3 and 4 are repeated with the minima and maxima left, and ripples are dropped again until none are left. Each minimum keeps its continuum and prominence from this last pass, so small ripples on a line's wing don't stop the continuum search of step 3. Lines with large ripples on the wings can still be flagged by step 11 (asymmetry).
 
-The mask keeps every line, blended or not. Lines with a prominence below 0.01 are left out, because no CCF would use them.
+   .. figure:: /_static/images/algorithms/line_mask_small_ripple.svg
+      :width: 100%
 
-.. figure:: /_static/images/algorithms/line_mask_example.svg
-   :width: 100%
+6. **Unconvolved line centers:** The absorption line centers :math:`\{\lambda_0\}` are identified in the unconvolved template :math:`F` with the criteria :math:`F' = 0` and :math:`F'' > 0` based on a spline representation.
 
-   A made-up spectrum with lines 1 km/s wide, and the lines of its mask. Each stick runs from the continuum down to the line's weight. With the default parameters below, the CCF uses the red lines and rejects the gray ones.
+7. **Unresolved lines:** A line center :math:`\lambda_0` is kept only if a convolved line center :math:`\tilde\lambda_{0}` left after step 5 is within ``max_match_distance`` (default 0.1 km/s) of it. This drops the lines that blend with a neighbor at the HISPEC resolution.
 
-Mask Files
-----------
+   .. figure:: /_static/images/algorithms/line_mask_blended_minima.svg
+      :width: 100%
 
-A :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` holds one value per line in each of four arrays, and a dict of metadata that records how the mask was made. Masks are saved as FITS files ending in ``.mask.fits`` (:meth:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask.save` and :meth:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask.load`). The primary HDU has no data, and its header holds the metadata. The ``LINES`` table holds the lines:
+8. **Line continuum:** Each line center :math:`\lambda_0` has its own local continuum :math:`F_c`. On each side, the continuum is taken at whichever comes first going out from :math:`\lambda_0`: the nearest maximum of :math:`\tilde F` left after step 5 or ``max_continuum_distance``. :math:`F_c` is the lower of the two sides.
 
-.. list-table::
-   :header-rows: 1
+9. **Depth:** The line's depth is :math:`d = 1 - \tilde F(\lambda_0)/F_c`. It is the line's weight in the mask.
 
-   * - ``LineMask`` attribute
-     - FITS
-     - Contents
-   * - ``centers``
-     - ``CENTER`` column
-     - The vacuum line centers in microns.
-   * - ``weights``
-     - ``WEIGHT`` column
-     - The line depths, :math:`1 - F/F_c`.
-   * - ``asymmetry``
-     - ``ASYMMETRY`` column
-     - The line asymmetries, 0 for a symmetric line.
-   * - ``prominence``
-     - ``PROMINENCE`` column
-     - The line prominences, relative to a continuum of 1.
-   * - ``metadata``
-     - primary header
-     - How the mask was made: the generator, the PHOENIX file, the wavelength range, the continuum degree and the line finder's settings.
+10. **Width:** The line width is its effective FWHM, :math:`\mathrm{FWHM}_\mathrm{eff} = c (\lambda_+ - \lambda_-)/\lambda_0` in km/s, where :math:`\lambda_-` and :math:`\lambda_+` are the first wavelengths on either side of :math:`\lambda_0` where :math:`\tilde F` rises to :math:`[\tilde F(\lambda_0) + F_c]/2`, halfway between the line center and the continuum. On each side, the search stops where that side's continuum was taken.
 
-A file without ``ASYMMETRY`` loads with an asymmetry of 0 for every line, and a file without ``PROMINENCE`` loads with each line's weight as its prominence. Indexing a mask with an integer returns a dict of that line's values, and indexing it with a slice, a boolean array or an array of indices returns a new mask with those lines.
+11. **Asymmetry:** The asymmetry :math:`A` measures how much the two sides of the line differ in :math:`\tilde F`. With :math:`f = \tilde F/F_c`, and :math:`f_\pm(\Delta\lambda) = f(\lambda_0 \pm \Delta\lambda)` the flux at a wavelength offset :math:`\Delta\lambda` on either side of :math:`\lambda_0`, the profile splits into a symmetric part :math:`f_\mathrm{sym} = (f_+ + f_-)/2` and an antisymmetric part :math:`f_\mathrm{asym} = (f_+ - f_-)/2`. :math:`\Delta\lambda_A` is the nearer of the two offsets, one on each side, where :math:`f` first rises to 1. The asymmetry is
 
-The mask of a PHOENIX model is saved as ``<PHOENIX file stem>.mask.fits``, in the same folder as the PHOENIX spectrum (:func:`~hispecdrp.primitives.utils.ccf.line_masks.get_line_mask_path`). :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template` loads that file when it exists, unless its metadata shows that it was made with other line finder settings, in which case the mask is made again.
+    .. math::
 
-Retrieving Line Masks
----------------------
+       A = \frac{\int_0^{\Delta\lambda_A} |f_\mathrm{asym}(\Delta\lambda)| \, d\Delta\lambda}{\int_0^{\Delta\lambda_A} |1 - f_\mathrm{sym}(\Delta\lambda)| \, d\Delta\lambda}
 
-:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive` takes its mask from its ``mask`` parameter:
+    Out to :math:`\Delta\lambda_A`, both sides stay at or below the continuum, so :math:`A` ranges from 0 (perfectly symmetric line) up to 1.
 
-- ``None`` (the default): the PHOENIX mask for the target's Gaia Teff and logg (:meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_target_line_mask`), made as described above. It raises an error when the target has no Gaia Teff.
-- The path of a ``.mask.fits`` file, which is loaded with :meth:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask.load`.
-- A :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask`. ``LineMask(centers, weights)`` makes a mask from a custom line list, with an asymmetry of 0 and each line's weight as its prominence.
+    .. figure:: /_static/images/algorithms/line_mask_asymmetric_blend.svg
+       :width: 100%
 
-Outside the primitive, :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template` returns the mask of any PHOENIX model:
+12. **Tilt:** The tilt :math:`T` measures how much :math:`\tilde F` slopes under the line. :func:`~hispecdrp.primitives.utils.ccf.line_masks.calc_line_tilt` fits a straight line by least squares to :math:`\tilde F` over the whole window :math:`\lambda_0 (1 \pm 1.5 \, \mathrm{FWHM}_\mathrm{eff}/c)`. With :math:`s` the fit's change in flux across the window, and :math:`\tilde F_-` and :math:`\tilde F_+` the flux at the window's two edges,
+
+    .. math::
+
+       T = \frac{|s|}{(\tilde F_- + \tilde F_+)/2 - \tilde F(\lambda_0)},
+
+    the slope across the window relative to how far :math:`\tilde F(\lambda_0)` is below the edges' average. A symmetric line doesn't change the fit's slope, so :math:`T` measures only what slopes under the line, such as the wing of a neighbor, which the CCF's Gaussian fit can't follow. :math:`T` is infinite when :math:`\tilde F(\lambda_0)` isn't below the edges' average.
+
+    .. figure:: /_static/images/algorithms/line_mask_tilted_line.svg
+       :width: 100%
+
+Every line left after step 7 is kept in the initial mask and saved to disk. To make the mask of any PHOENIX model:
 
 .. code-block:: python
 
@@ -90,53 +76,101 @@ Outside the primitive, :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_li
    params = {"teff": 3800, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
    line_mask = make_line_mask_from_template(params)
 
+The next section describes line mask files (``.mask.fits``) and the :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` class.
+
+Mask Files
+----------
+
+A :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` is an astropy ``Table`` with one row per line. Its ``meta`` attribute is a ``dict`` that records how the mask was made.
+
+Masks are saved as FITS files ending in ``.mask.fits`` (:meth:`LineMask.save <hispecdrp.primitives.utils.ccf.line_masks.LineMask.save>` and :meth:`LineMask.load <hispecdrp.primitives.utils.ccf.line_masks.LineMask.load>`). The mask metadata is stored in the primary HDU's header. The ``LINES`` extension holds the lines as a FITS table, with the same column names as the ``LineMask``:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Column
+     - Contents
+   * - ``CENTER``
+     - The vacuum line center :math:`\lambda_0` in microns, a minimum of the unconvolved template :math:`F` (step 6).
+   * - ``WEIGHT``
+     - The line depth :math:`d = 1 - \tilde F(\lambda_0)/F_c` in :math:`\tilde F`, from step 9.
+   * - ``PROMINENCE``
+     - The line prominence :math:`P` in :math:`\tilde F`: as in step 4, of the kept minimum :math:`\tilde\lambda_{0}` nearest :math:`\lambda_0`, but divided by the line's :math:`F_c` from step 8.
+   * - ``LINE_WIDTH``
+     - The line's :math:`\mathrm{FWHM}_\mathrm{eff}` in km/s in :math:`\tilde F`, from step 10.
+   * - ``ASYMMETRY``
+     - The line asymmetry :math:`A` in :math:`\tilde F`. :math:`A=0` for a symmetric line, and at most 1.
+   * - ``TILT``
+     - The line tilt :math:`T` in :math:`\tilde F`. Infinite where it can't be measured.
+   * - ``CONTINUUM``
+     - The line's local continuum :math:`F_c` in :math:`\tilde F`, from step 8, in the unit of the PHOENIX flux. Only :func:`~hispecdrp.primitives.utils.ccf.line_masks.plot_line_mask` uses it.
+
+Only ``CENTER`` and ``WEIGHT`` are required. The CCF skips each filtering step whose column is missing (see `Choosing the Lines`_). A mask is indexed like an astropy ``Table``, except that column names are case-insensitive, a column is also an attribute, and a single integer returns a dict with the uppercase names as its keys:
+
+.. code-block:: python
+
+   mask["CENTER"]    # The column of line centers (case insensitive)
+   mask.center       # The same column (case insensitive)
+   mask[0]           # A dict of the first line's values
+   mask[[0, 5, 10]]  # A new LineMask with only those lines
+
+The mask of a PHOENIX model is saved as ``<PHOENIX file stem>.mask.fits``, in ``<HISPECDRP_CACHE>/line_masks/stars/`` (:func:`~hispecdrp.primitives.utils.ccf.line_masks.get_line_mask_path`). :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template` loads that file when it exists, unless its metadata indicates it was made from other PHOENIX parameters or it has no ``CONTINUUM`` column, in which case the mask is made again. The metadata also holds the PHOENIX file stem and parameters as ``phoenix_file``, ``phoenix_teff``, ``phoenix_logg``, ``phoenix_metallicity`` and ``phoenix_alpha``.
+
 Choosing the Lines
 ------------------
 
-Whether a line is blended depends on how broad the observed lines are, so the CCF picks the lines it uses each time it runs (:func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`). These parameters of :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive` control which lines are used:
+A mask made from a PHOENIX model holds every line found in `Making a Mask`_, and many of them can't give a reliable RV. Before computing the CCF, the CCF primitive therefore filters the mask with :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, and uses only the lines that pass. The filtering is done each time the primitive runs.
 
-- ``mask_blend_separation`` (default 10 km/s) and ``vsini`` (default None, the Gaia ``vbroad``, or 0 when unset): A line is **blended** when another line within ``mask_blend_separation`` + 2 ``vsini`` has a prominence above ``mask_max_blend_ratio`` times the line's depth. Both lines of a blended pair of similar depth are rejected.
-- ``mask_max_blend_ratio`` (default 0.1): the largest prominence of a neighbor, as a fraction of the line's depth, that still leaves the line unblended.
-- ``mask_min_depth`` (default 0.02): **shallow** lines, with a depth below this, are rejected.
-- ``mask_max_asymmetry`` (default 0.075): **asymmetric** lines, with an asymmetry above this, are rejected. These are several lines blended into one minimum, and lines on wings.
-- ``rvsys`` (default None, the Gaia RV, or 0 when unset): In each order, a line is kept only if it stays on the order's usable pixels at every velocity within ``rvsys`` ± (31 km/s + the CCF half window + one velocity step). The usable pixels are the good pixels without the 8 pixels at each end of the order. The 31 km/s is the largest barycentric correction at Maunakea.
-- ``mask_line_width`` (default ``"delta"``): a tophat line must stay on usable pixels across its whole width.
+The lines are filtered in each order, with the cuts in the order below. Each cut is set by a parameter of :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`. A cut is skipped when the mask doesn't have the relevant column(s). A mask with only centers and weights gets only the separation cut, the depth cut and the cut on order edges and bad pixels. A line's observed wavelength is approximately :math:`\lambda_0 (1 + v_\mathrm{sys}/c)`.
 
-The blend test runs on the whole mask before the depth and asymmetry cuts, so a line that is too shallow or too asymmetric to be used still rejects its neighbors.
+1. **Prominence.** Lines with :math:`P <` ``mask_min_prominence`` (default 0.01) are dropped. This comes before the separation cut and the blend test, so small ripples on the wings of other lines don't count as neighbors. A PHOENIX mask made with the default ``min_prominence`` of 0.01 already has no such lines, so this cut matters only for a larger ``mask_min_prominence`` or a mask made another way. ``None`` or 0 turns this cut off.
 
-.. figure:: /_static/images/algorithms/line_mask_asymmetric_blend.svg
-   :width: 100%
+2. **Separation.** When two neighboring lines are closer than ``mask_min_line_sep`` (in km/s, default 0), both are rejected, whatever their depths. ``None`` uses ``vel_half_window``, and 0 turns the cut off. This cut runs on every line that passes the prominence cut, so a line rejected by a later cut still rejects its neighbors.
 
-   Two lines 1.8 km/s apart blend into a single minimum, so the line finder finds only one line. Left: the red side of the minimum almost levels off. Right: folded about the minimum, the two sides differ. Their asymmetry, measured out to 2 km/s, is above ``mask_max_asymmetry``, so the line is rejected.
+3. **Blends.** Each line is broadened by :math:`v \sin i`, which is added in quadrature to its :math:`\mathrm{FWHM}_\mathrm{eff}` to give its observed :math:`\mathrm{FWHM}_\mathrm{obs}`. The broadening keeps the line's area, so its depth drops by the ratio :math:`\mathrm{FWHM}_\mathrm{eff} / \mathrm{FWHM}_\mathrm{obs}`. A neighbor within 30 km/s blends the line when, broadened the same way and modeled as a Gaussian, it absorbs more than ``mask_max_blend_ratio`` (default 0.1) of the line's broadened depth at the line's half maximum on the neighbor's side. The neighbor's absorption is set by its prominence rather than its depth, so a small line on the wing of a deep one doesn't count as deep. When the mask has no prominences, the depth is used. Two lines of similar depth that blend each other are both rejected. Like the separation cut, this test runs on every line that passes the prominence cut. ``None`` or ``np.inf`` turns the test off.
 
-The ``rvsys`` range doesn't depend on the exposure's barycentric velocity, so every exposure of a star uses the same lines as long as its wavelength solution and bad pixels don't change.
+4. **Depth.** Lines with :math:`d <` ``mask_min_depth`` (default 0.02) are rejected. ``None`` or 0 turns this cut off.
+
+5. **Asymmetry.** Lines with :math:`A >` ``mask_max_asymmetry`` (default 0.075) are rejected. These are typically several lines blended into one minimum. ``None`` or ``np.inf`` turns this cut off.
+
+6. **Width.** Lines with :math:`\mathrm{FWHM}_\mathrm{eff} >` ``mask_max_line_width`` (default 5 km/s) are rejected. ``None`` or ``np.inf`` turns this cut off.
+
+7. **Tilt.** Lines with :math:`T >` ``mask_max_tilt`` (default 0.5) are rejected. A line with a large tilt sits on the sloping wing of a neighbor. ``None`` or ``np.inf`` turns the cut off.
+
+8. **Order edges and bad pixels.** In each order, a line is kept only if :math:`\lambda_0 (1 + v/c)` falls on the order's usable pixels for every
+
+   .. math::
+
+      v \in v_\mathrm{sys} \pm (31\,\mathrm{km/s} + \mathrm{vel\_half\_window} + v \sin i + \mathrm{vel\_step})
+
+   The 31 km/s spans the largest possible barycentric corrections at Maunakea. The usable pixels are the order's good pixels, without the pixels at each end. A pixel with any DQ flag is bad. If a line has any bad pixels over the velocity range of the CCF, it is dropped from the CCF calculation.
 
 Viewing Line Masks
 ------------------
 
-:func:`~hispecdrp.primitives.utils.ccf.line_masks.plot_line_mask` plots a mask over its template as an interactive Plotly figure. The template is divided by the same polynomial continuum, fit from 0.95 to 2.5 µm, and each line is a stick from 1 down to 1 minus its weight. A line is red when :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines` keeps it with the given blend, depth and asymmetry settings, and gray when it is rejected. Hovering over the bottom of a stick shows the line's center and weight. The plot doesn't apply the usable-pixel cut, which depends on the observed orders.
+:func:`~hispecdrp.primitives.utils.ccf.line_masks.plot_line_mask` plots a mask over its template as an interactive Plotly figure. The template is plotted in its own flux unit with no continuum divided out: as :math:`\tilde F` with ``convolved=True`` (the default), and as :math:`F` with ``convolved=False``. Each line is a stick from its ``CONTINUUM`` :math:`F_c` down to :math:`F_c (1 - d)`. :math:`d` and :math:`F_c` are measured in :math:`\tilde F`, so a stick ends at its line's center in :math:`\tilde F`, and is shorter than its line in :math:`F`. Hovering over the bottom of a stick shows the line's center and weight.
+
+The mask can be a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` or the path of a ``.mask.fits`` file, filtered or not. The template can be arrays, with the wavelengths in microns, or the Quantities that :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template` returns. The plot does no filtering of its own. Without ``filtered_mask``, every line is red. With ``filtered_mask``, a filtered copy of the mask, the lines in it are red and the others are gray. To see the lines that pass the prominence, separation, blend, depth, asymmetry and width cuts, filter the mask with :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`:
 
 .. code-block:: python
 
-   import astropy.units as u
-
-   from hispecdrp.primitives.utils.ccf.line_masks import make_line_mask_from_template, plot_line_mask
+   from hispecdrp.primitives.utils.ccf.line_masks import filter_blended_lines, make_line_mask_from_template, plot_line_mask
    from hispecdrp.primitives.utils.phoenix import get_phoenix_template
 
    params = {"teff": 3800, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
    wave, flux = get_phoenix_template(params)
-   fig = plot_line_mask(
-       make_line_mask_from_template(params),
-       wave.to_value(u.micron),
-       flux.value,
-       mask_blend_separation=10.0,
-       mask_max_blend_ratio=0.1,
-       mask_min_depth=0.02,
-       mask_max_asymmetry=0.075,
+   line_mask = make_line_mask_from_template(params)
+   filtered_mask = filter_blended_lines(
+       line_mask,
+       vsini=0.0,
+       max_blend_ratio=0.1,
+       min_depth=0.02,
+       max_asymmetry=0.075,
+       max_line_width=5.0,
+       min_prominence=0.01,
    )
+   fig = plot_line_mask(line_mask, wave, flux, filtered_mask)
    fig.write_html("line_mask.html")
 
-Documentation
--------------
 
-Masks are made by :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template`, saved and loaded by :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask`, filtered by :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines` and plotted by :func:`~hispecdrp.primitives.utils.ccf.line_masks.plot_line_mask`. The figures on this page are made by ``docs/scripts/make_stellar_rv_figures.py``.
+**The figures on this page are made by docs/scripts/make_stellar_rv_figures.py.**
