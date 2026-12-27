@@ -7,7 +7,6 @@ import scipy.constants
 from scipy.signal import find_peaks
 
 from hispecdrp.datamodels.hispec_config import HISPECConfig
-from hispecdrp.primitives.utils.convolve import make_fine_uniform_grid
 from hispecdrp.primitives.utils.phoenix import get_phoenix_template
 from hispecdrp.simulations.simulate_level1 import simulate_L1
 from hispecdrp.utils.photometry import scale_to_2mass_mag
@@ -26,7 +25,8 @@ def test_simulate_L1_star(zemax_cals):
     assert cals["wavesol"].meta.cal_type == "zemax_wavesol"
     spec = model_L1.spec_uncal_fib1.astype(np.float64)
 
-    # Without an LSF, each pixel is the scaled template's photons per pixel times the blaze and throughput.
+    # Without an LSF, each order's photons, divided by the blaze and throughput, are the scaled
+    # template's photons integrated over the order's pixels, on the template's own samples.
     wave = model_L1.wave_fib1
     template_wave, template_flux = get_phoenix_template(
         {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0},
@@ -38,27 +38,26 @@ def test_simulate_L1_star(zemax_cals):
         mag_ab=8.0 + 0.910,
         filter_band="J",
     )
-    # simulate_L1 samples the template on a fine grid in each order, then interpolates to the pixels.
-    flux = np.zeros_like(wave)
-    for row in range(wave.shape[0]):
-        w_fine = make_fine_uniform_grid(wave[row])
-        flux_fine = np.interp(
-            w_fine,
-            template_wave.to_value(u.micron),
-            template_flux.to_value(u.erg / u.s / u.cm**2 / u.AA),
-        )
-        flux[row] = np.interp(wave[row], w_fine, flux_fine)
+    template_wave = template_wave.to_value(u.micron)
+    template_flux = template_flux.to_value(u.erg / u.s / u.cm**2 / u.AA)
     area_cm2 = (np.pi * (HISPECConfig.telescope_primary_diameter / 2) ** 2).to_value(u.cm**2)
-    photon_energy = scipy.constants.h * 1.0e7 * scipy.constants.c * 1.0e2 / (wave * 1.0e-4)  # erg
-    expected = (
-        flux
-        * area_cm2
-        * 1.0e4
-        / photon_energy
-        * np.abs(np.gradient(wave, axis=1))
-        * cals["fiberflat"].spec_fib1
-    )
-    np.testing.assert_allclose(spec, expected, rtol=2.0e-3)
+    photon_energy = (
+        scipy.constants.h * 1.0e7 * scipy.constants.c * 1.0e2 / (template_wave * 1.0e-4)
+    )  # erg
+    # Photons per second per micron (the flux is per Angstrom)
+    photon_density = template_flux * area_cm2 * 1.0e4 / photon_energy
+    Norders = wave.shape[0]
+    measured = np.zeros(Norders)
+    expected = np.zeros(Norders)
+    for row in range(Norders):
+        measured[row] = np.sum(spec[row] / cals["fiberflat"].spec_fib1[row])
+        # The order's pixels reach half a pixel past its first and last pixel centers
+        order_wave = np.sort(wave[row])
+        lo = order_wave[0] - 0.5 * (order_wave[1] - order_wave[0])
+        hi = order_wave[-1] + 0.5 * (order_wave[-1] - order_wave[-2])
+        in_order = (template_wave >= lo) & (template_wave <= hi)
+        expected[row] = np.trapezoid(photon_density[in_order], template_wave[in_order])
+    np.testing.assert_allclose(measured, expected, rtol=1.0e-3)
 
     # The throughput (on by default above) passes only a few percent of the flux. The BSPEC
     # throughput curve runs from 3.4% to 7.6% over the band, so the passed fraction lies inside it.
@@ -99,7 +98,7 @@ def test_simulate_L1_star(zemax_cals):
         mag_vega=8.0,
         filter_band="J",
         wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
-        lsf="zemax_epsf",
+        lsf="zemax",
     )
     np.testing.assert_allclose(
         model_epsf.spec_uncal_fib1.astype(np.float64).sum(axis=1),

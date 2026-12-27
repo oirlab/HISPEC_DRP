@@ -1,19 +1,27 @@
 """LSF helpers for the simulations.
 
-:func:`sigma_pix_from_gaussian_lsf_model` converts the widths of an empirical LFC LSF
-(:class:`~hispecdrp.datamodels.gausslsf.GaussianLSFModel`) to Gaussian σ in pixels.
+:func:`make_zemax_elsf` gives the Zemax effective LSF at each wavelength of a wavelength grid: the
+Zemax effective PSFs of ``simulate_rate_map`` summed over their rows, interpolated in wavelength,
+and sampled at the grid's local step.
 
-:func:`make_zemax_epsf_lsfs`, :func:`make_epsf_fine_grid` and :func:`convolve_epsf_lsf` give the
-1D effective LSF of the Zemax model (``lsf="zemax_epsf"`` in
-:func:`~hispecdrp.simulations.simulate_level1.simulate_L1`): the Zemax effective PSFs of
-``simulate_rate_map`` summed over all their rows, applied in detector pixels.
+The private helpers ``_make_zemax_epsf_lsfs``, ``_make_epsf_fine_grid`` and ``_convolve_epsf_lsf``
+apply the same effective LSF in detector pixels (``lsf="zemax"`` in
+:func:`~hispecdrp.simulations.simulate_level1.simulate_L1`), and
+``_sigma_pix_from_gaussian_lsf_model`` converts the widths of an empirical LFC LSF
+(:class:`~hispecdrp.datamodels.gausslsf.GaussianLSFModel`) to Gaussian σ in pixels.
 """
 
 from numba import njit
 import numpy as np
 
 from ..primitives.utils.cubic_spline import cubic_spline_build, cubic_spline_eval
-from .simulate_rate_map import _BAD_ZEMAX_PSFS, _crop_psfs_to_odd, create_zemax_epsfs
+from .simulate_rate_map import (
+    _BAD_ZEMAX_PSFS,
+    _crop_psfs_to_odd,
+    _get_order_wavelengths,
+    create_zemax_epsfs,
+    get_zemax_hdf_data,
+)
 
 
 _SIGMA_TO_FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))
@@ -27,7 +35,7 @@ def _fwhm_wave_from_lsf_params(lsf_params) -> np.ndarray:
     return arr
 
 
-def sigma_pix_from_gaussian_lsf_model(
+def _sigma_pix_from_gaussian_lsf_model(
     lsf_model,
     wave_2d: np.ndarray,
     fiber: int,
@@ -62,7 +70,7 @@ def sigma_pix_from_gaussian_lsf_model(
     return sigma_pix
 
 
-def make_zemax_epsf_lsfs(
+def _make_zemax_epsf_lsfs(
     zemax_data: dict,
     fiber: int,
     order: int,
@@ -111,7 +119,115 @@ def make_zemax_epsf_lsfs(
     return psf_wavelengths[keep], lsfs, oversample
 
 
-def make_epsf_fine_grid(
+def _get_epsf_segments(
+    psf_wavelengths: np.ndarray,
+    wave: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Returns, for each wavelength, the index of the first of the two LSFs that bracket it and its
+    linear interpolation weight, as the rate map does with the effective PSFs.
+
+    Beyond the first and last PSF wavelengths, the end pair is used and the weight extrapolates.
+
+    Parameters
+    ----------
+    psf_wavelengths : ndarray
+        The wavelength of each LSF in microns, increasing, with shape (Npsf,).
+    wave : ndarray
+        The wavelengths in microns.
+
+    Returns
+    -------
+    segment : ndarray
+        The index of the first LSF of the pair at each wavelength.
+    t : ndarray
+        The weight of the second LSF of the pair at each wavelength.
+    """
+    segment = np.clip(np.searchsorted(psf_wavelengths, wave) - 1, 0, psf_wavelengths.size - 2)
+    t = (wave - psf_wavelengths[segment]) / (
+        psf_wavelengths[segment + 1] - psf_wavelengths[segment]
+    )
+    return segment, t
+
+
+def make_zemax_elsf(
+    fiber: int,
+    order: int,
+    wave: np.ndarray | None = None,
+    spectrograph: str = "BSPEC",
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Returns the Zemax effective LSF of one fiber and order at each wavelength of a wavelength grid,
+    sampled in wavelength at the grid's local step.
+
+    The grid is the given wavelengths, or the Zemax wavelength solution at each detector column of
+    the order if none are given. The LSF at each wavelength is linearly interpolated between the two
+    LSFs of ``_make_zemax_epsf_lsfs`` that bracket it, and extrapolated from the end pair beyond
+    them, and padded with one sample of zeros. Its pixel offsets are turned into wavelength
+    offsets with the local dispersion of the Zemax wavelength solution (``_get_order_wavelengths``),
+    keeping its sign, and it is linearly interpolated onto offsets that are multiples of the grid's
+    local step (``np.gradient(wave)``). On the Zemax wavelength solution these are whole-pixel
+    offsets. The kernel is wide enough to hold the whole LSF at every wavelength, and each kernel is
+    normalized to sum to 1, so it can be convolved with a spectrum sampled on the grid.
+
+    Parameters
+    ----------
+    fiber : int
+        The fiber.
+    order : int
+        The echelle order. It must contain the wavelengths.
+    wave : ndarray or None, optional
+        The wavelengths in microns, with shape (Nwave,). Default is None, which uses the Zemax
+        wavelength solution of the order at each detector column.
+    spectrograph : str, optional
+        'BSPEC' or 'RSPEC'. Default is 'BSPEC'.
+
+    Returns
+    -------
+    wave : ndarray
+        The wavelength of each LSF in microns, with shape (Nwave,).
+    elsfs : ndarray
+        The effective LSF at each wavelength, with shape (Nwave, Nkernel). Each row sums to 1.
+        Row i is the LSF of a line at wave[i], centred on its middle sample, with its samples one
+        grid step apart, where the step at wave[i] is np.gradient(wave)[i].
+    """
+    zemax_data = get_zemax_hdf_data(spectrograph)
+    psf_wavelengths, lsfs, oversample = _make_zemax_epsf_lsfs(zemax_data, fiber, order)
+    Nlsf = lsfs.shape[1] + 2
+    pixel_offsets = (np.arange(Nlsf) - Nlsf // 2) / oversample
+
+    # Zemax wavelength solution, in the HDF's x direction like the PSFs.
+    pixels = np.arange(zemax_data["Ncols"])
+    wave_pix = _get_order_wavelengths(zemax_data, spectrograph, fiber, order, pixels)
+    if wave is None:
+        wave = wave_pix
+
+    # Local dispersion (µm per pixel) at each wavelength.
+    dwave_dpix = np.gradient(wave_pix)
+    increasing = np.argsort(wave_pix)
+    dwave_dpix = np.interp(wave, wave_pix[increasing], dwave_dpix[increasing])
+
+    # LSF at each wavelength, interpolated between the bracketing LSFs and padded with one zero on
+    # each side.
+    segment, t = _get_epsf_segments(psf_wavelengths, wave)
+    lsf_wave = np.zeros((wave.size, Nlsf))
+    lsf_wave[:, 1:-1] = (1.0 - t)[:, None] * lsfs[segment] + t[:, None] * lsfs[segment + 1]
+
+    # Kernel samples at multiples of the grid's local step, reaching the LSF's last sample at every
+    # wavelength.
+    step = np.gradient(wave)
+    half_width = int(np.ceil(np.max(np.abs(dwave_dpix / step)) * pixel_offsets[-1]))
+    kernel_steps = np.arange(-half_width, half_width + 1)
+
+    elsfs = np.empty((wave.size, kernel_steps.size))
+    for i in range(wave.size):
+        x = kernel_steps * step[i] / dwave_dpix[i]
+        elsfs[i] = np.interp(x, pixel_offsets, lsf_wave[i], left=0.0, right=0.0)
+    elsfs /= elsfs.sum(axis=1, keepdims=True)
+    return wave, elsfs
+
+
+def _make_epsf_fine_grid(
     wave_pix: np.ndarray,
     oversample: int,
     Nlsf: int,
@@ -131,7 +247,7 @@ def make_epsf_fine_grid(
     oversample : int
         The number of grid samples per pixel.
     Nlsf : int
-        The number of LSF samples, from ``make_zemax_epsf_lsfs``.
+        The number of LSF samples, from ``_make_zemax_epsf_lsfs``.
 
     Returns
     -------
@@ -149,7 +265,7 @@ def make_epsf_fine_grid(
     return x_fine, wave_fine
 
 
-def convolve_epsf_lsf(
+def _convolve_epsf_lsf(
     x_fine: np.ndarray,
     wave_fine: np.ndarray,
     density: np.ndarray,
@@ -160,7 +276,7 @@ def convolve_epsf_lsf(
 ) -> np.ndarray:
     """
     Returns the photon rate in each pixel of one order for a photon rate density on the grid of
-    ``make_epsf_fine_grid``, spread over the pixels with the effective LSFs.
+    ``_make_epsf_fine_grid``, spread over the pixels with the Zemax effective LSFs.
 
     Each grid sample holds the density times its width in wavelength, which is ``|dλ/dx|`` over
     oversample. Its LSF is linearly interpolated in wavelength between the two LSFs that bracket
@@ -171,15 +287,15 @@ def convolve_epsf_lsf(
     Parameters
     ----------
     x_fine : ndarray
-        The grid in pixels from ``make_epsf_fine_grid``.
+        The grid in pixels from ``_make_epsf_fine_grid``.
     wave_fine : ndarray
         The wavelength of each grid sample in microns.
     density : ndarray
         The photon rate density at each grid sample, in ph/s/µm.
     psf_wavelengths : ndarray
-        The wavelength of each LSF in microns, from ``make_zemax_epsf_lsfs``.
+        The wavelength of each LSF in microns, from ``_make_zemax_epsf_lsfs``.
     lsfs : ndarray
-        The LSFs, with shape (Npsf, Nlsf), from ``make_zemax_epsf_lsfs``.
+        The LSFs, with shape (Npsf, Nlsf), from ``_make_zemax_epsf_lsfs``.
     oversample : int
         The number of LSF and grid samples per pixel.
     Npix : int
@@ -191,10 +307,7 @@ def convolve_epsf_lsf(
         The photon rate in each pixel in ph/s, with shape (Npix,).
     """
     photons = density * np.abs(np.gradient(wave_fine, x_fine)) / oversample
-    segment = np.clip(np.searchsorted(psf_wavelengths, wave_fine) - 1, 0, psf_wavelengths.size - 2)
-    t = (wave_fine - psf_wavelengths[segment]) / (
-        psf_wavelengths[segment + 1] - psf_wavelengths[segment]
-    )
+    segment, t = _get_epsf_segments(psf_wavelengths, wave_fine)
     x_fine_index = np.round(x_fine * oversample).astype(np.int64)
     rate = np.zeros(Npix)
     _deposit_epsf_lsf_numba(rate, x_fine_index, photons, segment, t, lsfs, oversample)
@@ -224,9 +337,7 @@ def _deposit_epsf_lsf_numba(
             continue
         j = segment[k]
         offset = x_fine_index[k] - Nlsf // 2
-        for m in range(Nlsf):
-            if (offset + m) % oversample != 0:
-                continue
+        for m in range((-offset) % oversample, Nlsf, oversample):
             p = (offset + m) // oversample
             if p < 0 or p >= Npix:
                 continue

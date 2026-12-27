@@ -33,6 +33,7 @@ from ..primitives.line_fitting.fit_hcl_lines_primitive import HCL_LINELIST_FILEN
 from ..primitives.line_fitting.fit_lfc_lines_primitive import gen_lfc_modes
 from ..primitives.wavesol.gascell_utils import read_gascell_fts
 from ..utils.resources import get_resource_path
+from .simulate_level1 import simulate_L1
 from .simulate_rate_map import SimulateRateMap, get_zemax_wavelength_solution
 
 
@@ -46,6 +47,8 @@ __all__ = [
     "make_gascell_L0",
     "make_lfc_L0",
     "make_lfc_cals",
+    "make_lfc_wavesol_L1",
+    "make_pixel_width_fiberflat",
     "make_stage0_cals",
     "make_hcl_L0",
     "make_hcl_cals",
@@ -521,10 +524,67 @@ def make_lfc_cals(
     (wavesol,) = result["wavesol"]
     (lsf,) = result["lsf"]
     paths = {}
-    for name, model in (("lfc_wavesol", wavesol), ("lsf", lsf)):
+    for name, model in (("lfc_wavesol_L0", wavesol), ("lsf", lsf)):
         model.meta.origin = "KECK"
         paths[name] = _register(model, register)
     return paths
+
+
+def make_pixel_width_fiberflat(wavesol) -> datamodels.FiberflatModel:
+    """
+    Returns a fiberflat cal whose spectrum in each fiber is the width in microns of each pixel of
+    the wavelength solution ``wavesol`` (a model or path), with its wavelengths, zero errors and no
+    DQ flags.
+
+    Blaze correction with it divides a spectrum by the pixel widths. It turns an L1 that
+    `simulate_L1` made with ``wavesol`` and without the blaze and the throughput, in e-/s per
+    pixel, into e-/s per micron.
+    """
+    wavesol = datamodels.open(wavesol)
+    model = datamodels.FiberflatModel(
+        meta={
+            "spectrograph": wavesol.meta.spectrograph,
+            "datetime_obs": DATETIME_OBS,
+            "origin": "KECK",
+        },
+    )
+    for fiber in FIBERS:
+        wave = getattr(wavesol, f"wave_fib{fiber}")
+        spec = np.abs(np.gradient(wave, axis=1)).astype(np.float32)
+        setattr(model, f"spec_fib{fiber}", spec)
+        setattr(model, f"spec_err_fib{fiber}", np.zeros_like(spec))
+        setattr(model, f"spec_dq_fib{fiber}", np.zeros(spec.shape, dtype=np.uint32))
+        setattr(model, f"wave_fib{fiber}", wave.copy())
+    return model
+
+
+def make_lfc_wavesol_L1(spectrograph: str, wavesol, fiberflat) -> datamodels.LFCWavesolModel:
+    """
+    Simulates a noiseless LFC L1 and returns the wavelength solution ProcessLFCPipeline fits to it.
+
+    The L1 is made with `simulate_L1`, with the LFC in all three fibers, the light placed with
+    ``wavesol`` (a model or path), the Zemax effective LSF, and no blaze or throughput, as the
+    stars of an L1 test are. ProcessLFCPipeline fails when only one fiber carries the LFC, because
+    its fiber group is then an int, which blaze correction can't iterate. The pipeline runs with its
+    default settings and blaze correction by ``fiberflat`` (a model or path), such as the cal of
+    `make_pixel_width_fiberflat`. Nothing is registered.
+    """
+    lfc_L1, _ = simulate_L1(
+        spectrograph,
+        fibers=dict.fromkeys(FIBERS, "lfc"),
+        wavesol=wavesol,
+        blaze=False,
+        throughput=False,
+    )
+    primitives = {
+        "blaze_corr": {"fiberflat": fiberflat},
+        "register_wave_cal": {"run": False},
+        "register_lsf_cal": {"run": False},
+    }
+    result = ProcessLFCPipeline.call([lfc_L1], primitives=primitives, save_result=False)
+    (model,) = result["wavesol"]
+    model.meta.origin = "KECK"
+    return model
 
 
 #####################################
@@ -657,11 +717,16 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
     detector size with the reference pixels flagged in the DQ and a straight-line nonlinearity cal,
     the ``'zemax_wavesol'``, and the ``'tracepos'``, ``'traceprof'`` and
     ``'fiberflat'`` cals made from one fiberflat per fiber rendered with the Zemax wavelengths
-    (``wavesol=None``) and given the ``zemax_wavesol``. They also hold the ``'lfc_wavesol'`` and
+    (``wavesol=None``) and given the ``zemax_wavesol``. They also hold the ``'lfc_wavesol_L0'`` and
     ``'lsf'`` cals of `make_lfc_cals`, made from one noiseless LFC rate map rendered with the Zemax
     wavelengths, extracted with those fiberflat cals and given the ``zemax_wavesol`` as its initial
-    wavesol. None of them, nor the fiberflat L0 frames they are made from, is saved or registered
-    in a cal DB.
+    wavesol. These go with stars simulated as L0s.
+
+    For stars simulated as L1s there are the ``'pixel_width_fiberflat'`` of
+    `make_pixel_width_fiberflat`, made from the ``zemax_wavesol``, and the ``'lfc_wavesol_L1'`` of
+    `make_lfc_wavesol_L1`, fitted to a noiseless LFC L1 placed with the ``zemax_wavesol`` and
+    blaze-corrected with the ``pixel_width_fiberflat``. None of the cals, nor the frames they are
+    made from, is saved or registered in a cal DB.
 
     Parameters
     ----------
@@ -694,6 +759,12 @@ def get_zemax_sim_cals(spectrograph: str) -> dict[str, datamodels.CalibrationMod
             register=False,
             wavesol=cals["zemax_wavesol"],
         ),
+    )
+    cals["pixel_width_fiberflat"] = make_pixel_width_fiberflat(cals["zemax_wavesol"])
+    cals["lfc_wavesol_L1"] = make_lfc_wavesol_L1(
+        spectrograph,
+        cals["zemax_wavesol"],
+        cals["pixel_width_fiberflat"],
     )
     return cals
 
@@ -737,8 +808,10 @@ def get_zemax_sim_cal_paths(spectrograph: str, remake: bool = False) -> dict[str
         "tracepos",
         "traceprof",
         "fiberflat",
-        "lfc_wavesol",
+        "lfc_wavesol_L0",
         "lsf",
+        "pixel_width_fiberflat",
+        "lfc_wavesol_L1",
     )
     paths = {}
     for name in names:

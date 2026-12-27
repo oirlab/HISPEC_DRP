@@ -46,7 +46,7 @@ def _cleanup_repo_root_stray_fits() -> None:
 def zemax_cals(pytestconfig):
     """Returns the file paths of the simulated calibrations of `get_zemax_sim_cal_paths` for BSPEC
     and RSPEC, keyed by spectrograph and then by name (``'tracepos'``, ``'traceprof'``,
-    ``'fiberflat'``, ``'zemax_wavesol'``, ``'lfc_wavesol'``, ``'lsf'`` and the stage 0 cals), as in ``zemax_cals['BSPEC']['tracepos']``.
+    ``'fiberflat'``, ``'zemax_wavesol'``, ``'lfc_wavesol_L0'``, ``'lsf'`` and the stage 0 cals), as in ``zemax_cals['BSPEC']['tracepos']``.
 
     They are built and saved in ``test_calibrations/<spectrograph>/`` of the HISPEC DRP cache the
     first time, and reused in later sessions unless one is missing or --remake-test-cals is given.

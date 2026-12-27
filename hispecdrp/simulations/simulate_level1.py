@@ -21,12 +21,13 @@ from .. import datamodels
 from ..datamodels import hispec_config
 from ..datamodels.dqflags import DQ_FLAGS
 from ..primitives.telluric_correction.telluric_models import get_telluric_transmission
-from ..primitives.utils.convolve import make_fine_uniform_grid
+from ..primitives.utils.convolve import convolve_numba_1d_chromatic, make_fine_uniform_grid
+from ..primitives.utils.cubic_spline import cubic_spline_build, cubic_spline_eval
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
 from ..utils.sky import get_sky_spectrum
 from .etalon import make_etalon_transmission
-from .lsf import convolve_epsf_lsf, make_epsf_fine_grid, make_zemax_epsf_lsfs
+from .lsf import _convolve_epsf_lsf, _make_epsf_fine_grid, _make_zemax_epsf_lsfs, make_zemax_elsf
 from .simulate_rate_map import _line_flux_to_photon_rate, get_zemax_hdf_data
 from .throughput import blaze_efficiency_sinc, get_total_throughput
 from .utils import (
@@ -62,7 +63,7 @@ def simulate_L1(
     exposure_time: float | None = None,
     max_snr: float | None = None,
     wavesol: Any = "lfc",
-    lsf: Any = None,
+    lsf: Any = "zemax",
     blaze: bool = True,
     throughput: bool = True,
     fibers: dict | None = None,
@@ -134,13 +135,16 @@ def simulate_L1(
         The wavelength solution. 'lfc' selects the ``lfc_wavesol`` from the calibration DB and
         'zemax' selects the ``zemax_wavesol``. A cal ID, a path or a calibration model is used as
         given.
-    lsf : float, str, GaussianLSFModel, False or None
-        The effective LSF. None selects the LSF from the calibration DB. A cal ID, a path or a
-        GaussianLSFModel is used as given. A float is a resolving power R and gives a Gaussian
-        with FWHM = λ / R. 'zemax_epsf' uses the Zemax effective PSFs of the rate map summed over
-        all their rows (see :func:`~hispecdrp.simulations.lsf.make_zemax_epsf_lsfs`): the spectrum
-        is put on a grid with one sample per Zemax PSF sample (10 per pixel for BSPEC), aligned
-        with the pixel centres, and each sample's light is spread over the pixels with that LSF. False skips the convolution.
+    lsf : float, str, GaussianLSFModel or False
+        The effective LSF. A cal ID, a path or a GaussianLSFModel is used as given. A float is a
+        resolving power R and gives a Gaussian with FWHM = λ / R. 'zemax' and 'zemax_elsf' use the
+        Zemax effective PSFs of the rate map, summed over all their rows and linearly interpolated
+        in wavelength. With 'zemax', the spectrum is put on a grid with one sample per Zemax PSF
+        sample (10 per pixel for BSPEC), aligned with the pixel centres, and each sample's light is
+        spread over the pixels with its LSF. With 'zemax_elsf', the spectrum is convolved on the
+        same uniform grid as the other LSFs with the LSFs of
+        :func:`~hispecdrp.simulations.lsf.make_zemax_elsf` and sampled at the pixel centres. False
+        skips the convolution.
     blaze : bool
         Whether to apply the sinc² blaze of the HDF model.
     throughput : bool
@@ -227,12 +231,9 @@ def simulate_L1(
 
     # ---------------- Calibrations ----------------
     wavesol_model = _get_wavesol(wavesol, l1)
-    use_zemax_epsf = isinstance(lsf, str) and lsf == "zemax_epsf"
-    if lsf is None:
-        from ..calibrations import LSFSelector
-
-        lsf_model = _select_calibration(l1, LSFSelector())
-    elif lsf is False or isinstance(lsf, (int, float)) or use_zemax_epsf:
+    use_zemax_epsf = isinstance(lsf, str) and lsf == "zemax"
+    use_zemax_elsf = isinstance(lsf, str) and lsf == "zemax_elsf"
+    if lsf is False or isinstance(lsf, (int, float)) or use_zemax_epsf or use_zemax_elsf:
         lsf_model = None
     else:
         lsf_model = _get_calibration(lsf, l1)
@@ -290,14 +291,19 @@ def simulate_L1(
             i = all_orders.index(order)
             w_pix = wave[fiber][i]
             if use_zemax_epsf:
-                psf_wavelengths, epsf_lsfs, oversample = make_zemax_epsf_lsfs(
+                psf_wavelengths, epsf_lsfs, oversample = _make_zemax_epsf_lsfs(
                     zemax_data,
                     fiber,
                     order,
                 )
-                x_fine, w_fine = make_epsf_fine_grid(w_pix, oversample, epsf_lsfs.shape[1])
+                x_fine, w_fine = _make_epsf_fine_grid(w_pix, oversample, epsf_lsfs.shape[1])
             else:
                 w_fine = make_fine_uniform_grid(w_pix)
+            if use_zemax_elsf:
+                # Row i of make_zemax_elsf is the light of a line at w_fine[i] landing at each
+                # offset; the convolution gathers the light at w_fine[i], so it takes the reverse.
+                _, elsfs = make_zemax_elsf(fiber, order, wave=w_fine, spectrograph=spectrograph)
+                elsfs = elsfs[:, ::-1]
 
             # Response applied on the fine grid and at the pixels.
             blaze_fine = np.ones_like(w_fine)
@@ -315,7 +321,12 @@ def simulate_L1(
                     density = _make_line_density(w_fine, lines[source][0], lines[source][1])
                 else:
                     if source == "star":
-                        flux = np.interp(w_fine, star[0], star[1], left=0.0, right=0.0)
+                        # The not-a-knot cubic spline of the template, as for the line centres
+                        # of the masks, through the template samples around the grid.
+                        i0 = np.searchsorted(star[0], w_fine[0]) - 1
+                        i1 = np.searchsorted(star[0], w_fine[-1]) + 2
+                        star_spline = cubic_spline_build(star[0][i0:i1], star[1][i0:i1])
+                        flux = cubic_spline_eval(star_spline, w_fine)
                         if telluric is not None:
                             flux = flux * np.interp(w_fine, telluric[0], telluric[1])
                     elif source == "sky":
@@ -335,7 +346,7 @@ def simulate_L1(
                 # Convolved with the LSF and sampled at the pixels (e-/s per pixel).
                 if use_zemax_epsf:
                     # Spread over the pixels with the Zemax effective LSF.
-                    source_rate[fiber][source][i] = convolve_epsf_lsf(
+                    source_rate[fiber][source][i] = _convolve_epsf_lsf(
                         x_fine,
                         w_fine,
                         density,
@@ -345,7 +356,9 @@ def simulate_L1(
                         w_pix.size,
                     )
                 else:
-                    if lsf_model is not None:
+                    if use_zemax_elsf:
+                        density = convolve_numba_1d_chromatic(density, elsfs)
+                    elif lsf_model is not None:
                         density = lsf_model.convolve_spectrum(
                             w_fine,
                             density,
@@ -447,7 +460,7 @@ def _select_calibration(l1, selector) -> datamodels.CalibrationModel:
     """Selects a calibration for the L1 from the calibration DB with the given selector and returns it opened."""
     from ..calibrations import HISPECCalibrationStore
 
-    with HISPECCalibrationStore(instrument_name=l1.meta.instrument_name) as store:
+    with HISPECCalibrationStore() as store:
         path, record = store.select_and_get_calibration(l1, selector)
     logger.info("Selected %s from the calibration DB.", record.get("filename"))
     return datamodels.open(path)
@@ -462,7 +475,7 @@ def _get_calibration(value, l1) -> datamodels.CalibrationModel:
     if isinstance(value, datamodels.CalibrationModel):
         return value
     if isinstance(value, (str, os.PathLike)) and is_valid_uuid(str(value)):
-        with HISPECCalibrationStore(instrument_name=l1.meta.instrument_name) as store:
+        with HISPECCalibrationStore() as store:
             path, _ = store.get_calibration(str(value))
         return datamodels.open(path)
     if isinstance(value, (str, os.PathLike)):
@@ -603,7 +616,6 @@ def _convolve_gaussian(wave: np.ndarray, spec: np.ndarray, fwhm: np.ndarray) -> 
     units as ``wave``.
     """
     from ..datamodels.gausslsf import _make_gaussians_chromatic, _make_kernel_grid
-    from ..primitives.utils.convolve import convolve_numba_1d_chromatic
 
     step = float(wave[1] - wave[0])
     kernel_grid = _make_kernel_grid(step, fwhm, 5.0)

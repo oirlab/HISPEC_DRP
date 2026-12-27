@@ -39,8 +39,9 @@ def run_e2e_sim_stellar_rv(
     Each ``stage*_params`` is the ``primitives`` dict of that pipeline, such as
     ``{'dark_sub': {'dark': path}}``. Its parameters go to the primitives as given, on top of the
     default calibrations from :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cal_paths`: the
-    stage 0 detector cals, the Zemax trace position and trace profile cals, the ``zemax_wavesol``
-    and the Zemax fiberflat. A calibration given in the params replaces only that default. To
+    stage 0 detector cals, the Zemax trace position and trace profile cals, the ``zemax_wavesol``,
+    and the Zemax fiberflat. A
+    calibration given in the params replaces only that default. To
     select a calibration from the cal DB that ``KOA_CALIBRATION_CACHE`` points at instead, give it
     as None, for example ``{'blaze_corr': {'fiberflat': None}}``.
 

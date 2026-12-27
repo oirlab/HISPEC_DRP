@@ -31,6 +31,11 @@ from hispecdrp.primitives.utils.cubic_spline import (
     cubic_spline_eval_unsorted,
 )
 from hispecdrp.primitives.utils.linear_interp import linear_interp2d_eval_cell
+from hispecdrp.primitives.wavesol.wavesol_cheb2d_primitive import (
+    _build_wavesol_poly2d_unstructured,
+    fit_wavesol_chebyshev2d,
+    wavesol_norm_bounds,
+)
 
 from .throughput import blaze_efficiency_sinc
 
@@ -150,7 +155,7 @@ class SimulateRateMap:
 
         See `get_zemax_wavelength_solution`.
         """
-        return _make_zemax_wavelength_solution(self.zemax_data, self._get_orders())
+        return _make_zemax_wavelength_solution(self.zemax_data, self.spectrograph)
 
     def create_pyechelle_rate_map(
         self,
@@ -325,7 +330,13 @@ class SimulateRateMap:
                 if wavesol is not None:
                     wavelengths = np.asarray(wave_fib[wavesol.order_index(order)], dtype=np.float64)
                 else:
-                    wavelengths = _get_order_wavelengths(order_data, x)
+                    wavelengths = _get_order_wavelengths(
+                        self.zemax_data,
+                        self.spectrograph,
+                        fiber,
+                        order,
+                        x,
+                    )
                 trace_geom[order] = {
                     "x": x,
                     "y": _get_order_trace_rows(order_data, x),
@@ -502,8 +513,9 @@ def psf_prf_convolution_rate_map(
 
     - Trace positions x(lambda), y(lambda) use a cubic spline through the order's trace samples in
       trace_geom. `SimulateRateMap.create_native_rate_map` gives one sample per detector column, with
-      rows and (by default) wavelengths from the degree-6 polynomials of `_get_order_trace_rows` and
-      `_get_order_wavelengths`; the splines through those samples match the polynomials to ~1e-10 pixel.
+      rows from the degree-6 polynomials of `_get_order_trace_rows` and (by default) wavelengths from
+      the 2D Chebyshev of `_get_order_wavelengths`; the splines through those samples match the
+      polynomials to ~1e-10 pixel.
     - The Zemax PSFs are cropped to an odd size (`_crop_psfs_to_odd`) and summed over a detector pixel
       centred on each sample (`create_zemax_epsfs`), so the effective PSFs are odd-sized and centred
       on a sample.
@@ -693,12 +705,20 @@ def resample_order_spectrum(
 #### Wavelength solution and trace rows ####
 ###########################################
 
-# Degree of the polynomials of wavelength vs. x and y vs. x fitted to each order's Zemax trace samples.
-# The HDF stores the samples as float32, which rounds the wavelengths by 5-10 m/s rms and the rows by
-# up to 0.07 millipixels rms, so the samples don't lie on a smooth curve. For BSPEC (orders 110, 120,
-# 129, 138 and 148, all 3 fibers), degree 6 is the lowest degree that leaves only that rounding in the
-# residuals of both fits (2026-12-11).
+# Degree of the polynomial of y vs. x fitted to each order's Zemax trace samples. The HDF stores the
+# samples as float32, which rounds the rows by up to 0.07 millipixels rms, so the samples don't lie on
+# a smooth curve. For BSPEC (orders 110, 120, 129, 138 and 148, all 3 fibers), degree 6 is the lowest
+# degree that leaves only that rounding in the residuals (2026-12-11).
 _ZEMAX_TRACE_POLY_DEG = 6
+
+# Degrees (within an order, across orders) of the 2D Chebyshev of m * wavelength vs. x and order fitted
+# to the Zemax trace samples of all the orders of a fiber. The float32 samples are rounded by about
+# 8.7 m/s rms (a float32 step near 1.2 microns is about 30 m/s). Separate fits to each order follow
+# that rounding differently in each order, so the orders were not smooth with each other at the m/s
+# level, and no 2D LFC wavelength solution could follow them. For BSPEC fiber 1, every degree from
+# (6, 6) to (9, 9) leaves 8.73-8.85 m/s rms, the rounding, so (6, 6) is used (2026-12-23).
+_ZEMAX_WAVE_DEG_INTRA_ORDER = 6
+_ZEMAX_WAVE_DEG_INTER_ORDER = 6
 
 
 def get_zemax_wavelength_solution(
@@ -707,8 +727,8 @@ def get_zemax_wavelength_solution(
     """
     Returns the wavelength at each detector column of each order and fiber in the Zemax HDF model.
 
-    The wavelength at each column comes from a degree-6 polynomial of wavelength vs. x fitted to
-    the order's HDF trace samples (see `_get_order_wavelengths`). The orders are those of
+    The wavelength at each column comes from a 2D Chebyshev fitted to the HDF trace samples of all
+    the orders of the fiber (see `_get_order_wavelengths`). The orders are those of
     ``HISPECConfig.get_order_list``, and the columns are in the HDF's x direction, not reversed.
 
     Parameters
@@ -724,26 +744,24 @@ def get_zemax_wavelength_solution(
         with integer fibers 1, 2 and 3, and wavelengths in microns.
     """
     spectrograph = _validate_spectrograph(spectrograph)
-    return _make_zemax_wavelength_solution(
-        get_zemax_hdf_data(spectrograph),
-        HISPECConfig.get_order_list(spectrograph),
-    )
+    return _make_zemax_wavelength_solution(get_zemax_hdf_data(spectrograph), spectrograph)
 
 
 def _make_zemax_wavelength_solution(
     zemax_data: dict,
-    orders: list[int],
+    spectrograph: str,
 ) -> dict[int, dict[int, dict[str, np.ndarray]]]:
     """
-    Returns the wavelength at each detector column of the given orders, for every fiber in the loaded
-    Zemax HDF data, as {fiber: {order: {'pixel': columns, 'wavelength': wavelengths}}}.
+    Returns the wavelength at each detector column of each order of the spectrograph
+    (``HISPECConfig.get_order_list``), for every fiber in the loaded Zemax HDF data, as
+    {fiber: {order: {'pixel': columns, 'wavelength': wavelengths}}}.
 
     Parameters
     ----------
     zemax_data : dict
-        The Zemax HDF data, as returned by `get_zemax_hdf_data`.
-    orders : list of int
-        The echelle orders to include.
+        The Zemax HDF data of the spectrograph, as returned by `get_zemax_hdf_data`.
+    spectrograph : str
+        'BSPEC' or 'RSPEC'.
 
     Returns
     -------
@@ -754,8 +772,8 @@ def _make_zemax_wavelength_solution(
     wavelength_solution = {}
     for fiber in range(1, HISPECConfig.num_fibers + 1):
         wavelength_solution[fiber] = {}
-        for order in orders:
-            wavelength = _get_order_wavelengths(zemax_data[fiber][order], pixels)
+        for order in HISPECConfig.get_order_list(spectrograph):
+            wavelength = _get_order_wavelengths(zemax_data, spectrograph, fiber, order, pixels)
             wavelength_solution[fiber][order] = {"pixel": pixels, "wavelength": wavelength}
     return wavelength_solution
 
@@ -795,18 +813,33 @@ def get_zemax_trace_positions(
     return trace_positions
 
 
-def _get_order_wavelengths(order_data: dict, pixels: np.ndarray) -> np.ndarray:
+def _get_order_wavelengths(
+    zemax_data: dict,
+    spectrograph: str,
+    fiber: int,
+    order: int,
+    pixels: np.ndarray,
+) -> np.ndarray:
     """
-    Returns the wavelength of one order at each of the given detector columns, from a degree-6
-    polynomial of wavelength vs. x fitted to the order's Zemax trace samples.
+    Returns the wavelength of one order of one fiber at each of the given detector columns, from a
+    2D Chebyshev of m * wavelength vs. x and order fitted to the Zemax trace samples of every order
+    of the spectrograph (``HISPECConfig.get_order_list``) in that fiber.
 
-    The fit smooths out the float32 rounding of the samples (see `_ZEMAX_TRACE_POLY_DEG`).
+    The fit is the pipeline's `fit_wavesol_chebyshev2d`, with the degrees `_ZEMAX_WAVE_DEG_INTRA_ORDER`
+    and `_ZEMAX_WAVE_DEG_INTER_ORDER`, the normalization of `wavesol_norm_bounds`, and no weights or
+    clipping. It smooths out the float32 rounding of the samples, and the orders are smooth with
+    each other, as a 2D wavelength solution fitted to the simulated data can be.
 
     Parameters
     ----------
-    order_data : dict
-        One order of one fiber in the Zemax HDF data, with its trace samples in "x" and
-        "xy_wavelengths".
+    zemax_data : dict
+        The Zemax HDF data of the spectrograph, as returned by `get_zemax_hdf_data`.
+    spectrograph : str
+        'BSPEC' or 'RSPEC'.
+    fiber : int
+        The fiber.
+    order : int
+        The echelle order.
     pixels : ndarray
         The detector columns.
 
@@ -815,10 +848,38 @@ def _get_order_wavelengths(order_data: dict, pixels: np.ndarray) -> np.ndarray:
     ndarray
         The wavelength at each column, in microns.
     """
-    ox = np.asarray(order_data["x"], dtype=np.float64)
-    ow = np.asarray(order_data["xy_wavelengths"], dtype=np.float64)
-    poly = np.polynomial.Polynomial.fit(ox, ow, _ZEMAX_TRACE_POLY_DEG)
-    return poly(np.asarray(pixels, dtype=np.float64))
+    fit_orders = HISPECConfig.get_order_list(spectrograph)
+    sample_x = np.concatenate(
+        [np.asarray(zemax_data[fiber][o]["x"], dtype=np.float64) for o in fit_orders],
+    )
+    sample_wave = np.concatenate(
+        [np.asarray(zemax_data[fiber][o]["xy_wavelengths"], dtype=np.float64) for o in fit_orders],
+    )
+    sample_order = np.concatenate(
+        [np.full(len(zemax_data[fiber][o]["x"]), o, dtype=np.float64) for o in fit_orders],
+    )
+    pixel_bounds, order_bounds = wavesol_norm_bounds(zemax_data["Ncols"], fit_orders)
+    fit = fit_wavesol_chebyshev2d(
+        sample_x,
+        sample_order,
+        sample_wave,
+        deg_intra_order=_ZEMAX_WAVE_DEG_INTRA_ORDER,
+        deg_inter_order=_ZEMAX_WAVE_DEG_INTER_ORDER,
+        pixel_bounds=pixel_bounds,
+        order_bounds=order_bounds,
+        max_iters=1,
+        sigma_cut=None,
+        max_vel_cut=None,
+        weights=None,
+    )
+    pixels = np.asarray(pixels, dtype=np.float64)
+    return _build_wavesol_poly2d_unstructured(
+        fit["coeffs"],
+        pixels,
+        np.full(pixels.shape, order, dtype=np.float64),
+        fit["pixel_bounds"],
+        fit["order_bounds"],
+    )
 
 
 def _get_order_trace_rows(order_data: dict, pixels: np.ndarray) -> np.ndarray:
