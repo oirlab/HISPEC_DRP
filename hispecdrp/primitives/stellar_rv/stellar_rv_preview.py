@@ -2,7 +2,8 @@
 Preview of the stellar RV primitive (:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`).
 
 :func:`create_stellar_rv_preview` makes one HTML page from the fiber's ``RVCCF_FIB*`` table. The
-top panel shows the RV of every chunk against its wavelength. A slider picks one chunk, whose
+top panel shows the RV of every chunk against its wavelength. A click on a chunk in that panel or
+the arrow keys pick one chunk, whose
 spectrum (with the mask lines at the chunk's RV), CCF and CCF bisector are shown below.
 """
 
@@ -13,8 +14,10 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from ...utils.plotly_utils import show_figure
-from ..line_fitting.fit_lines import _gauss_emission_model, fit_line_gauss
+from ..line_fitting.fit_lines import _gauss_emission_model
 from ..utils.ccf.ccf_bisector import calc_bisector_inverse_slope
+from ..utils.ccf.ccf_fitting import calc_ccf_metrics
+from ..utils.ccf.rv_combine_utils import combine_rvs_median_mad
 from ..utils.spectral_utils import doppler_shift_wave, get_fiber_spectrum
 
 
@@ -22,47 +25,93 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["create_stellar_rv_preview"]
 
-# Plotly can't angle slider labels, so this script adds a style that rotates the tick labels by
-# 45 degrees about their tick. The current-value text has the same class but is not in a label group.
-_ANGLE_SLIDER_LABELS_JS = """
-var style = document.createElement("style");
-style.textContent = "g.slider-label-group text.slider-label { text-anchor: end; transform-box: fill-box; transform-origin: right center; transform: rotate(-45deg); }";
-document.head.appendChild(style);
+# The script that the page is written and shown with, which picks the active chunk. Clicking a
+# chunk in the RV panel (traces 0 to 2, whose last customdata column is the chunk's row in the
+# table) or pressing the left and right arrow keys puts that chunk's data into traces 3 to 10 and
+# its line into the title, from the layout's meta. The arrow keys step to the chunk at the next
+# shorter or longer wavelength, from the rows of the table in increasing WAVECENTER in the layout's
+# meta. Plotly fills in {plot_id}.
+_PREVIEW_JS = """
+var gd = document.getElementById("{plot_id}");
+var active = 0;
+function selectChunk(i) {
+    var updates = gd.layout.meta.chunk_updates;
+    active = i;
+    Plotly.update(gd, updates[i][0], updates[i][1], [3, 4, 5, 6, 7, 8, 9, 10]);
+}
+function stepChunk(step) {
+    var byWave = gd.layout.meta.rows_by_wavelength;
+    var position = byWave.indexOf(active) + step;
+    if (position < 0 || position >= byWave.length) {
+        return;
+    }
+    selectChunk(byWave[position]);
+}
+gd.on("plotly_click", function (data) {
+    var point = data.points[0];
+    if (point.curveNumber <= 2) {
+        selectChunk(point.customdata[point.customdata.length - 1]);
+    }
+});
+document.addEventListener("keydown", function (event) {
+    if (event.key === "ArrowRight") {
+        stepChunk(1);
+    } else if (event.key === "ArrowLeft") {
+        stepChunk(-1);
+    }
+});
 """
 
 
 def create_stellar_rv_preview(primitive) -> None:
     """
-    Makes the preview page of the fiber with the starlight: the RV of every chunk, and the CCF, spectrum and bisector of the active chunk, which a slider picks.
+    Makes the preview page of the fiber with the starlight: the RV of every chunk, and the CCF, spectrum and bisector of the active chunk, which a click on the chunk or the arrow keys pick.
 
     The page is built from the fiber's ``rvccf_fib{fiber}`` and ``rvccfavg_fib{fiber}`` tables on
     the output model. With ``primitive.save_preview`` it is written next to the output file as
     ``*_preview.html``. With ``primitive.show_preview`` it is opened in the browser. The path and
     the figure are stored in ``primitive._output['preview']``.
 
-    The top left panel shows the RV of every chunk against its wavelength, relative to the fiber's
-    RV. The chunks used in the fiber's RV (INLIER 1) are filled blue circles and the others are open
-    grey circles; the dashed line is the fiber's RV and the shaded band is its error. The active
-    chunk is always drawn on top as a red diamond.
+    The top left panel shows the RV of every chunk against its wavelength, with its RV error
+    as an error bar. The chunks used in the fiber's RV (INLIER 1) are filled
+    blue circles and the others are grey X markers; the dashed line is the fiber's RV and the
+    shaded band is its error. When ``primitive.rv_outlier_sigma`` is finite (not None or
+    ``np.inf``), the chunks rejected as outliers are orange X markers instead, and two dotted
+    orange lines are drawn at the median RV plus and minus ``rv_outlier_sigma`` times the MAD, both
+    from :func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.combine_rvs_median_mad`. A chunk
+    is rejected when it is more than ``rv_outlier_sigma`` times the larger of the MAD and its own
+    RV error from the median, so a chunk with a large error can lie outside the lines and still be
+    used. An outlier is a chunk the primitive could combine (finite RV and RV error and a positive
+    WEIGHT) that isn't used. The active chunk is always drawn on top as a red diamond.
 
     The other panels show the active chunk. To the right of the RV panel, the CCF panel shows the
     chunk's CCF from the table, the Gaussian fit that gave its RV, and a vertical line at that RV,
     and the small panel below it shows the CCF minus the fit. The fit is redone here as the pipeline
     does it (:func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`): one Gaussian on a
-    constant, fit unweighted to the CCF of the table, which the pipeline negated so that it peaks at
-    the RV, and started at the center of the velocity grid.
+    constant, fit unweighted to the negative of the CCF of the table, which peaks at the RV,
+    started at the center of the velocity grid, with its FWHM bounded by the chunk's LINE_FWHM.
+    The CCF panel also shows the CCF of
+    ``rvccfavg_fib{fiber}``, the mean of the CCFs of the chunks used weighted by WEIGHT, which stays
+    the same for every chunk. Nothing is measured from it. Each CCF, and the chunk's fit and
+    residuals, are plotted divided by the continuum of that CCF, the mean of its first and last
+    points, so every continuum is at 1. The table keeps the CCFs as they were computed.
     Below the RV panel, the spectrum panel shows the chunk's good pixels (data-quality flag 0)
     between WAVEMIN and WAVEMAX in the star's rest frame, with a vertical line at the center of each mask
-    line. The rest frame removes the systemic RV (the primitive's ``rvsys``, else the target's Gaia
-    RV, else 0) and the barycentric velocity, so the lines are off their features only by the star's
-    RV relative to its systemic RV. The mask lines are those of
+    line. The rest frame removes the fiber's RV (``RV`` of ``rvccfavg_fib{fiber}``) and the
+    barycentric velocity, so the lines sit on their features at any RV, and a chunk whose RV is
+    off from the fiber's shows its lines off their features. The mask lines are those of
     :meth:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive.get_line_mask`.
     To its right, the bisector panel shows the bisector of the CCF, from
     :func:`~hispecdrp.primitives.utils.ccf.ccf_bisector.calc_bisector_inverse_slope`, which is
     the function that computed the BIS in the table.
 
-    Each slider position is labeled with the chunk's order (``m=``) and wavelength in microns.
-    The labels are angled by a script that the page is written and shown with.
+    The first chunk of the table is active at first. A script that the page is written and shown
+    with makes a chunk active when its point in the RV panel is clicked, and steps the active chunk
+    to the next shorter or longer wavelength with the left and right arrow keys. The title gives the number of mask lines
+    of all the orders in the table, and the active chunk's order, number, wavelength, RV and BIS,
+    and, when ``chunk_mode`` is ``"order"``, its number of lines, or, when it is ``"lbl"``, the
+    ``WEIGHT`` (its depth), ``ASYMMETRY`` and ``TILT`` of its line from the mask, when the lines
+    have those columns.
 
     Parameters
     ----------
@@ -97,10 +146,8 @@ def create_stellar_rv_preview(primitive) -> None:
     vel_bc = primitive.get_barycentric_velocity(model)
 
     # The spectrum panel is in the star's rest frame: the observed wavelengths are divided by the
-    # Doppler factor of the systemic RV and the barycentric velocity. The systemic RV in m/s is the
-    # one filter_lines uses.
-    rvsys = primitive.get_rvsys(model)
-    rest_factor = doppler_shift_wave(1.0, rvsys, vel_bc)
+    # Doppler factor of the fiber's RV and the barycentric velocity.
+    rest_factor = doppler_shift_wave(1.0, rv_fiber, vel_bc)
 
     # Left: the RV panel over two rows, then the spectrum. Right: the CCF, its residuals, then the bisector.
     fig = make_subplots(
@@ -120,12 +167,20 @@ def create_stellar_rv_preview(primitive) -> None:
         vertical_spacing=0.09,
     )
 
-    # The RV of each chunk against wavelength (traces 0 and 1). Arrays read from a FITS file are
+    # The RV of each chunk against wavelength (traces 0 to 2). Arrays read from a FITS file are
     # big-endian, which plotly can't write, so every plotted array is converted to native float64.
     wave_chunks = table["WAVECENTER"].astype(np.float64)
     rv = table["RV"].astype(np.float64)
     rv_err = table["RV_ERR"].astype(np.float64)
     inlier = np.asarray(table["INLIER"]) == 1
+
+    # The outliers: the chunks the primitive could combine that the outlier test rejected. Trace 2
+    # is always added, empty without an outlier test, so the traces after it keep their numbers.
+    outlier_sigma = primitive.rv_outlier_sigma
+    has_outlier_test = outlier_sigma is not None and outlier_sigma != np.inf
+    valid = np.isfinite(rv) & np.isfinite(rv_err) & (table["WEIGHT"].astype(np.float64) > 0)
+    outlier = valid & ~inlier & has_outlier_test
+    not_used = ~inlier & ~outlier
     customdata = np.column_stack(
         [
             table["ORDER"],
@@ -134,19 +189,20 @@ def create_stellar_rv_preview(primitive) -> None:
             rv_err,
             table["WEIGHT"],
             table["N_GOOD"],
+            # The chunk's row in the table, for the click in _PREVIEW_JS
+            np.arange(len(table)),
         ],
     )
     hovertemplate = (
         "Order %{customdata[0]:d}, chunk %{customdata[1]:d}<br>"
         "λ = %{x:.5f} µm<br>"
         "RV = %{customdata[2]:.2f} ± %{customdata[3]:.2f} m/s<br>"
-        "RV − ⟨RV⟩ = %{y:.2f} m/s<br>"
         "Weight = %{customdata[4]:.3g}, good pixels = %{customdata[5]:d}<extra></extra>"
     )
     fig.add_trace(
         go.Scatter(
             x=wave_chunks[inlier],
-            y=rv[inlier] - rv_fiber,
+            y=rv[inlier],
             error_y=dict(type="data", array=rv_err[inlier], width=0),
             mode="markers",
             name=f"Used ({np.sum(inlier)})",
@@ -159,23 +215,47 @@ def create_stellar_rv_preview(primitive) -> None:
     )
     fig.add_trace(
         go.Scatter(
-            x=wave_chunks[~inlier],
-            y=rv[~inlier] - rv_fiber,
-            error_y=dict(type="data", array=rv_err[~inlier], width=0),
+            x=wave_chunks[not_used],
+            y=rv[not_used],
+            error_y=dict(type="data", array=rv_err[not_used], width=0),
             mode="markers",
-            name=f"Not used ({np.sum(~inlier)})",
-            marker=dict(size=6, color="grey", symbol="circle-open"),
-            customdata=customdata[~inlier],
+            name=f"Not used ({np.sum(not_used)})",
+            marker=dict(size=7, color="grey", symbol="x"),
+            customdata=customdata[not_used],
             hovertemplate=hovertemplate,
         ),
         row=1,
         col=1,
     )
-    fig.add_hline(y=0.0, line=dict(color="crimson", dash="dash", width=2), row=1, col=1)
+    fig.add_trace(
+        go.Scatter(
+            x=wave_chunks[outlier],
+            y=rv[outlier],
+            error_y=dict(type="data", array=rv_err[outlier], width=0),
+            mode="markers",
+            name=f"Outliers ({np.sum(outlier)})",
+            marker=dict(size=8, color="darkorange", symbol="x"),
+            customdata=customdata[outlier],
+            hovertemplate=hovertemplate,
+            showlegend=has_outlier_test,
+        ),
+        row=1,
+        col=1,
+    )
+    if has_outlier_test:
+        # The MAD part of the outlier threshold, around the median, as the primitive computes them
+        _, median_rv, mad_rv = combine_rvs_median_mad(
+            rv,
+            np.where(valid, rv_err, np.nan),
+            outlier_sigma,
+        )
+        for y in (median_rv - outlier_sigma * mad_rv, median_rv + outlier_sigma * mad_rv):
+            fig.add_hline(y=y, line=dict(color="darkorange", dash="dot", width=1.5), row=1, col=1)
+    fig.add_hline(y=rv_fiber, line=dict(color="crimson", dash="dash", width=2), row=1, col=1)
     if np.isfinite(rv_fiber_err):
         fig.add_hrect(
-            y0=-rv_fiber_err,
-            y1=rv_fiber_err,
+            y0=rv_fiber - rv_fiber_err,
+            y1=rv_fiber + rv_fiber_err,
             fillcolor="crimson",
             opacity=0.15,
             line_width=0,
@@ -183,7 +263,9 @@ def create_stellar_rv_preview(primitive) -> None:
             col=1,
         )
 
-    # The data of each chunk, which the slider puts into traces 2 to 9
+    # The data of each chunk, which _PREVIEW_JS puts into traces 3 to 10. In "order" mode a chunk is
+    # its whole order, so its lines are those of the order.
+    is_order_mode = primitive.get_chunk_mode() == "order"
     chunks = []
     for row in table:
         order = row["ORDER"]
@@ -196,29 +278,50 @@ def create_stellar_rv_preview(primitive) -> None:
         spec = s["spec"][in_chunk][ii].astype(np.float64)
 
         # The mask lines in the chunk at their rest centers, drawn as vertical lines over the spectrum's range
-        centers = lines_by_order[order].centers
-        centers = centers[
-            (centers >= row["WAVEMIN"] / rest_factor) & (centers <= row["WAVEMAX"] / rest_factor)
-        ]
+        order_lines = lines_by_order[order]
+        centers = order_lines["CENTER"].data
+        in_chunk_lines = (centers >= row["WAVEMIN"] / rest_factor) & (
+            centers <= row["WAVEMAX"] / rest_factor
+        )
+        chunk_lines = order_lines[in_chunk_lines]
+        centers = centers[in_chunk_lines]
         spec_lo = np.nanmin(spec)
         spec_hi = np.nanmax(spec)
         line_x = np.repeat(centers, 3)
         line_x[2::3] = np.nan
         line_y = np.tile([spec_lo, spec_hi, np.nan], len(centers))
 
-        # The CCF, its Gaussian fit and its bisector. The table holds the CCF the pipeline fit,
-        # which it negated so that it peaks at the star's RV.
+        # The CCF, its Gaussian fit and its bisector. The CCF in the table dips at the star's RV,
+        # and the pipeline fit its negative, which peaks there.
         ccf = row["CCF"].astype(np.float64)
-        fit = fit_line_gauss(
-            vel_grid,
-            ccf,
-            None,
-            mu_guess=vel_center,
-            background_poly_deg=0,
-            absorption=False,
-        )
-        ccf_fit = _gauss_emission_model(fit.popt, vel_grid)
+        fit = calc_ccf_metrics(vel_grid, -ccf, vel_center, row["LINE_FWHM"], calc_bis=False)
+        ccf_fit = -_gauss_emission_model(fit.popt, vel_grid)
         _, _, _, _, _, _, levels, bisector = calc_bisector_inverse_slope(vel_grid, ccf)
+
+        # The CCF, fit and residuals are plotted divided by the CCF's continuum, the mean of its
+        # first and last points, as for the bisector, so the continuum is at 1
+        continuum = 0.5 * (ccf[0] + ccf[-1])
+        ccf = ccf / continuum
+        ccf_fit = ccf_fit / continuum
+
+        # The chunk's part of the title: a bold heading, its RV and BIS, then its number of lines
+        # in "order" mode or, in "lbl" mode, its line's depth (the mask WEIGHT), asymmetry and tilt
+        chunk_items = [
+            f"<b>RV</b> {row['RV']:.2f} ± {row['RV_ERR']:.2f} m/s",
+            f"<b>BIS</b> {row['BIS']:.2f} ± {row['BIS_ERR']:.2f} m/s",
+        ]
+        if is_order_mode:
+            chunk_items.append(f"<b>Lines</b> {len(lines_by_order[order])}")
+        else:
+            for name, label in (("WEIGHT", "Depth"), ("ASYMMETRY", "Asymmetry"), ("TILT", "Tilt")):
+                if name in chunk_lines.colnames:
+                    values = ", ".join(f"{v:.3f}" for v in chunk_lines[name])
+                    chunk_items.append(f"<b>{label}</b> {values}")
+        chunk_title = (
+            f"<span style='font-size:17px'><b>Order {order} · chunk {row['CHUNK_ID']} · "
+            f"{row['WAVECENTER']:.5f} µm</b></span><br>"
+            f"<span style='font-size:14px'>{'    ·    '.join(chunk_items)}</span>"
+        )
 
         chunks.append(
             {
@@ -233,7 +336,7 @@ def create_stellar_rv_preview(primitive) -> None:
                     bisector,
                 ],
                 "y": [
-                    [row["RV"] - rv_fiber],
+                    [row["RV"]],
                     spec,
                     line_y,
                     ccf,
@@ -242,15 +345,11 @@ def create_stellar_rv_preview(primitive) -> None:
                     ccf - ccf_fit,
                     levels,
                 ],
-                "title": (
-                    f"Order {order}, chunk {row['CHUNK_ID']}: RV = {row['RV']:.2f} ± {row['RV_ERR']:.2f} m/s, "
-                    f"BIS = {row['BIS']:.2f} ± {row['BIS_ERR']:.2f} m/s"
-                ),
-                "label": f"m={order} | {row['WAVECENTER']:.4f}",
+                "title": chunk_title,
             },
         )
 
-    # The active chunk (traces 2 to 9), starting with the first
+    # The active chunk (traces 3 to 10), starting with the first
     first = chunks[0]
     fig.add_trace(
         go.Scatter(
@@ -296,7 +395,7 @@ def create_stellar_rv_preview(primitive) -> None:
             x=first["x"][3],
             y=first["y"][3],
             mode="markers",
-            name="CCF",
+            name="Chunk CCF",
             marker=dict(size=3, color="#2c3e50"),
         ),
         row=1,
@@ -349,50 +448,60 @@ def create_stellar_rv_preview(primitive) -> None:
     )
     fig.add_hline(y=0.0, line=dict(color="grey", width=1), row=2, col=2)
 
-    # One slider position per chunk, labeled with its order and wavelength
-    title_top = f"{title}<br>⟨RV⟩ = {rv_fiber:.2f} ± {rv_fiber_err:.2f} m/s from {np.sum(inlier)}/{len(table)} chunks"
-    steps = []
-    for chunk in chunks:
-        steps.append(
-            dict(
-                method="update",
-                label=chunk["label"],
-                args=[
-                    {"x": chunk["x"], "y": chunk["y"]},
-                    {"title.text": f"{title_top}<br>{chunk['title']}"},
-                    [2, 3, 4, 5, 6, 7, 8, 9],
-                ],
-            ),
-        )
+    # The mean CCF of the chunks used, from the avg table (trace 11), which _PREVIEW_JS leaves alone,
+    # divided by its own continuum like the chunk's CCF
+    ccf_mean = avg_table["CCF"][0].astype(np.float64)
+    ccf_mean = ccf_mean / (0.5 * (ccf_mean[0] + ccf_mean[-1]))
+    fig.add_trace(
+        go.Scatter(
+            x=vel_grid,
+            y=ccf_mean,
+            mode="lines",
+            name=f"Mean CCF of the {np.sum(inlier)} chunks used",
+            line=dict(color="mediumpurple", width=1.5),
+        ),
+        row=1,
+        col=2,
+    )
+
+    # The update of traces 3 to 10 and the title for each chunk, in table order, which _PREVIEW_JS
+    # reads from the layout's meta
+    # The mask lines of every order in the table
+    n_lines_total = sum(len(lines_by_order[order]) for order in orders)
+    # The fiber's part of the title: the title in bold, then its RV and line counts in grey, above
+    # the active chunk's part
+    title_top = (
+        f"<b>{title}</b><br>"
+        f"<span style='font-size:13px;color:grey'>⟨RV⟩ {rv_fiber:.2f} ± {rv_fiber_err:.2f} m/s"
+        f"    ·    {np.sum(inlier)}/{len(table)} chunks used    ·    {n_lines_total} lines</span>"
+    )
+    chunk_updates = [
+        [
+            {"x": chunk["x"], "y": chunk["y"]},
+            {"title.text": f"{title_top}<br><br>{chunk['title']}"},
+        ]
+        for chunk in chunks
+    ]
+    # The rows of the table in increasing wavelength, which the arrow keys step through
+    rows_by_wavelength = np.argsort(wave_chunks, kind="stable").tolist()
 
     fig.update_layout(
         title=dict(
-            text=f"{title_top}<br>{first['title']}",
+            text=f"{title_top}<br><br>{first['title']}",
             yref="container",
-            y=0.99,
+            y=0.975,
             yanchor="top",
         ),
-        sliders=[
-            dict(
-                active=0,
-                steps=steps,
-                currentvalue=dict(prefix="Active chunk: ", suffix=" µm"),
-                # Above the top panel. Plotly makes room only for horizontal labels, so the bottom pad
-                # leaves room for the angled labels and the panel's title.
-                y=1.0,
-                yanchor="bottom",
-                pad=dict(t=0, b=110),
-            ),
-        ],
+        meta={"chunk_updates": chunk_updates, "rows_by_wavelength": rows_by_wavelength},
         hovermode="closest",
         width=1400,
         height=1250,
-        margin=dict(t=260, b=60),
+        margin=dict(t=180, b=60),
     )
     fig.update_xaxes(title_text="Wavelength (µm)", row=1, col=1)
-    fig.update_yaxes(title_text="RV − ⟨RV⟩ (m/s)", row=1, col=1)
+    fig.update_yaxes(title_text="RV (m/s)", row=1, col=1)
     fig.update_xaxes(showticklabels=False, row=1, col=2)
-    fig.update_yaxes(title_text="CCF", row=1, col=2)
+    fig.update_yaxes(title_text="CCF / continuum", row=1, col=2)
     fig.update_xaxes(title_text="Velocity (m/s)", matches="x2", row=2, col=2)
     fig.update_yaxes(title_text="Residual", row=2, col=2)
     fig.update_xaxes(title_text="Rest wavelength (µm)", row=3, col=1)
@@ -407,12 +516,12 @@ def create_stellar_rv_preview(primitive) -> None:
         fig.write_html(
             output_path_html,
             include_plotlyjs="cdn",
-            post_script=_ANGLE_SLIDER_LABELS_JS,
+            post_script=_PREVIEW_JS,
         )
         logger.info(f"Wrote the stellar RV preview {output_path_html}")
 
     if primitive.show_preview:
-        show_figure(fig, post_script=_ANGLE_SLIDER_LABELS_JS)
+        show_figure(fig, post_script=_PREVIEW_JS)
 
     primitive._output["preview"] = {
         "html": output_path_html,

@@ -161,6 +161,7 @@ def fit_line_gauss(
     y_err: np.ndarray | None = None,
     dq: np.ndarray | None = None,
     fwhm_bounds: tuple[float, float] | None = None,
+    fwhm_guess: float | None = None,
     mu_guess: float | None = None,
     mu_bounds: tuple[float, float] | None = None,
     background_poly_deg: int = 0,
@@ -188,6 +189,9 @@ def fit_line_gauss(
         Data quality mask for data.
     fwhm_bounds : tuple | None
         Bounds on the FWHM parameter.
+    fwhm_guess : float | None
+        Initial guess for the FWHM. If None, it is estimated from the second moment of the data
+        about ``mu_guess``. A guess outside ``fwhm_bounds`` is replaced by the middle of the bounds.
     mu_guess : float | None
         Initial guess for line center.
     mu_bounds : tuple | None
@@ -296,9 +300,11 @@ def fit_line_gauss(
     if mu_bounds is None:
         mu_bounds = (x_fit[-1] - x_fit[0]) * np.array([-0.1, 0.1])
 
-    # Estimate initial FWHM from data
+    # Initial FWHM: fwhm_guess when given, else estimated from data
     sigma_equiv = np.sqrt(np.average((x_fit - mu_guess) ** 2, weights=w_seed))
     fwhm0 = sigma_equiv * SIGMA_TO_FWHM  # Convert sigma-equivalent to FWHM
+    if fwhm_guess is not None:
+        fwhm0 = fwhm_guess
     if fwhm_bounds is not None:
         if fwhm0 < fwhm_bounds[0] or fwhm0 > fwhm_bounds[1]:
             fwhm0 = np.mean(fwhm_bounds)

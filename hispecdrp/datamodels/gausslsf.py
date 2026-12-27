@@ -1,5 +1,6 @@
 from numba import njit
 import numpy as np
+import scipy.constants
 
 from .base_model import CalibrationModel
 from .extensions import (
@@ -72,12 +73,59 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
                 return f"spec_fib{fiber}"
         return None
 
+    def get_fwhm(self, wave: np.ndarray, fiber: int, order: int) -> np.ndarray:
+        """
+        Returns the FWHM of the Gaussian LSF in microns at each wavelength of one fiber and order.
+
+        The FWHM comes from the fiber's Chebyshev coefficients at the pixel of each wavelength in
+        the order. A wavelength off the order takes the FWHM of the order's nearest end pixel.
+
+        Parameters
+        ----------
+        wave : np.ndarray
+            The wavelengths in microns.
+        fiber : int
+            The fiber, 1, 2 or 3.
+        order : int
+            The echelle order.
+
+        Returns
+        -------
+        np.ndarray
+            The FWHM in microns at each wavelength, of the shape of ``wave``.
+        """
+        from ..primitives.lsf.lsf_gauss_primitive import _build_lsf_poly2d_unstructured
+        from ..primitives.wavesol.wavesol_cheb2d_primitive import wavesol_norm_bounds
+
+        coeffs = self.cheb_coeffs[fiber]
+        if coeffs is None:
+            raise ValueError(
+                f"GaussianLSFModel has no cheb_coeffs_fib{fiber}; "
+                "run CalculateGaussianLSFPrimitive or load an LFC LSF cal.",
+            )
+        idx_ord = self.order_index(order)
+        w_ord = np.asarray(self.wave[fiber][idx_ord], dtype=np.float64)
+        pixel_bounds, order_bounds = wavesol_norm_bounds(w_ord.size, self.make_order_vec())
+        pixels = _interp_pixel_from_wave(wave, w_ord)
+        orders = np.full(wave.shape, int(order), dtype=np.float64)
+        return np.asarray(
+            _build_lsf_poly2d_unstructured(
+                coeffs,
+                pixels,
+                orders,
+                pixel_bounds,
+                order_bounds,
+            ),
+            dtype=np.float64,
+        )
+
     def make_kernels(
         self,
         wave: np.ndarray,
         fiber: int,
         order: int,
         kernel_size_sigma: float = 5.0,
+        vsini: float = 0.0,
     ) -> tuple[np.ndarray, np.ndarray]:
         """
         Gaussian LSF kernels on a uniform wavelength grid.
@@ -92,6 +140,9 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
             Echelle order.
         kernel_size_sigma
             Half-width of each kernel in units of Gaussian σ.
+        vsini
+            A projected rotation velocity in m/s, treated as a Gaussian of that FWHM and added to the
+            LSF FWHM (:meth:`get_fwhm`) in quadrature. 0 gives the LSF alone.
 
         Returns
         -------
@@ -99,36 +150,14 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
             ``kernel_grid`` is the shared wavelength-offset axis; ``kernels``
             has shape ``(len(wave), n_kernel)`` and is row-normalized.
         """
-        from ..primitives.lsf.lsf_gauss_primitive import _build_lsf_poly2d_unstructured
-        from ..primitives.wavesol.wavesol_cheb2d_primitive import wavesol_norm_bounds
-
         wave = np.asarray(wave, dtype=np.float64).ravel()
         if wave.size < 2:
             raise ValueError("wave must have at least two samples")
         if not np.all(np.isfinite(wave)):
             raise ValueError("wave must be finite")
 
-        coeffs = self.cheb_coeffs[fiber]
-        if coeffs is None:
-            raise ValueError(
-                f"GaussianLSFModel has no cheb_coeffs_fib{fiber}; "
-                "run CalculateGaussianLSFPrimitive or load an LFC LSF cal.",
-            )
-        idx_ord = self.order_index(order)
-        w_ord = np.asarray(self.wave[fiber][idx_ord], dtype=np.float64)
-        pixel_bounds, order_bounds = wavesol_norm_bounds(w_ord.size, self.make_order_vec())
-        pixels = _interp_pixel_from_wave(wave, w_ord)
-        orders = np.full(wave.shape, int(order), dtype=np.float64)
-        fwhms = np.asarray(
-            _build_lsf_poly2d_unstructured(
-                coeffs,
-                pixels,
-                orders,
-                pixel_bounds,
-                order_bounds,
-            ),
-            dtype=np.float64,
-        )
+        fwhms = self.get_fwhm(wave, fiber, order)
+        fwhms = np.sqrt(fwhms**2 + (vsini / scipy.constants.c * wave) ** 2)
         dw = float(np.median(np.abs(np.diff(wave))))
         if not np.isfinite(dw) or dw <= 0.0:
             raise ValueError("wave must be a uniform grid with nonzero spacing")
@@ -147,8 +176,9 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
         fiber: int,
         order: int,
         kernel_size_sigma: float = 5.0,
+        vsini: float = 0.0,
     ) -> np.ndarray:
-        """Convolve ``spec`` on uniform ``wave`` with this fiber/order LSF."""
+        """Convolve ``spec`` on uniform ``wave`` with this fiber/order LSF, broadened by ``vsini`` (m/s) as in :meth:`make_kernels`."""
         from ..primitives.utils.convolve import convolve_numba_1d_chromatic
 
         _, kernels = self.make_kernels(
@@ -156,6 +186,7 @@ class GaussianLSFModel(FiberAttributeProxyMixin, CalibrationModel):
             fiber=fiber,
             order=order,
             kernel_size_sigma=kernel_size_sigma,
+            vsini=vsini,
         )
         return convolve_numba_1d_chromatic(spec, kernels)
 

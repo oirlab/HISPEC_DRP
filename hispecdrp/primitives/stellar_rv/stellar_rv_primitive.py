@@ -5,7 +5,6 @@ Algorithm overview and references live in ``docs/source/algorithms/stellar_rvs_c
 
 import logging
 
-from astropy.stats import mad_std
 import astropy.table
 import numpy as np
 
@@ -13,13 +12,14 @@ from ... import datamodels
 from ..base_primitive import BasePrimitive
 from ..utils.ccf.ccf_utils import run_ccf_line_mask_for_fiber
 from ..utils.ccf.line_masks import LineMask, filter_lines, make_line_mask_from_template
-from ..utils.ccf.rv_combine_utils import combine_rvs_median_mad
+from ..utils.ccf.rv_combine_utils import calc_weighted_mean, combine_rvs_median_mad
 from ..utils.spectral_utils import get_fiber_spectrum
 from .stellar_rv_preview import create_stellar_rv_preview
 
 
 __all__ = [
     "StellarRVCCFPrimitive",
+    "get_target_line_mask",
 ]
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,13 @@ class StellarRVCCFPrimitive(BasePrimitive):
     mask : str, LineMask or None
         **Default:** ``None``. The line mask for ``line_mask``: the path of a ``.mask.fits`` file
         or a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask`. A mask made from a custom
-        line list in memory is ``LineMask(centers, weights)``. ``None`` uses the intrinsic PHOENIX
+        line list in memory is ``LineMask({"CENTER": centers, "WEIGHT": weights})``, optionally
+        with the columns ``LINE_WIDTH`` (each line's FWHM in km/s), ``ASYMMETRY`` and
+        ``PROMINENCE``. The mean observed FWHM of each chunk's lines, each line's ``LINE_WIDTH``
+        and ``vsini`` added in quadrature, bounds the FWHM of its Gaussian fit between 0.5 and 4
+        times that width; without ``LINE_WIDTH``, the FWHM is bounded between
+        1 km/s and 80% of the velocity grid's span. The cuts below that need a column the mask
+        doesn't have are skipped. ``None`` uses the intrinsic PHOENIX
         mask for the target's Gaia Teff and logg, from :meth:`get_target_line_mask`.
     mask_line_width : str or float
         **Default:** ``"delta"``. **Mask algorithm only:** the width given to every mask line.
@@ -88,40 +94,76 @@ class StellarRVCCFPrimitive(BasePrimitive):
         integral of the interpolant. With
         all three, the RV of each chunk comes from one Gaussian fit to its CCF with
         :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`.
-    mask_blend_separation : float
-        **Default:** ``10.0``. **Mask algorithm only:** the distance in km/s within which another
-        mask line can blend a line, before ``2 vsini`` is added. A line is rejected when a line
-        within ``mask_blend_separation + 2 vsini`` is deeper than ``mask_max_blend_ratio`` times its
-        own depth (its weight). The CCF picks the lines it uses in each order with
+    mask_min_prominence : float or None
+        **Default:** ``0.01``. **Mask algorithm only:** the smallest prominence of a mask line that is
+        used. It is applied before the blend test, so a small ripple on another line's wing doesn't
+        count as a neighbor. ``None`` or ``0`` turns the cut off, and it is skipped for a mask without
+        prominences. A PHOENIX mask made by
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template` with its
+        default ``min_prominence`` of 0.01 has no less prominent lines, so the cut matters only
+        above 0.01 or for a mask made another way.
+    mask_min_line_sep : float or None
+        **Default:** ``0.0``. **Mask algorithm only:** the smallest distance in km/s from a mask
+        line to its nearest neighbor for which the line is used. Both lines of a closer pair are
+        rejected, whatever their depths. ``None`` uses ``vel_half_window``, and ``0`` turns the cut
+        off. It is applied after the prominence cut, so a small ripple doesn't count as a neighbor,
+        and before the other cuts, so a neighbor that can't be used itself still rejects a line.
+    mask_max_blend_ratio : float or None
+        **Default:** ``0.1``. **Mask algorithm only:** the blend test. Each mask line is modeled as
+        a Gaussian of its FWHM in the mask, which a PHOENIX mask measures at the HISPEC resolution,
+        broadened by ``vsini`` in quadrature. A line is rejected when a neighbor's
+        modeled absorption at the line's near half maximum is more than this fraction of the line's
+        observed depth (see :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`).
+        The CCF picks the lines it uses in each order with
         :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies this blend
-        test, the depth and asymmetry cuts below, and the order-edge and bad-pixel cut described
-        under ``rvsys``. ``0`` (with ``vsini`` 0) turns the blend test off. Masks from :mod:`~hispecdrp.primitives.utils.ccf.line_masks` keep every
-        line, blended or not, so set this, ``mask_max_blend_ratio`` and ``mask_min_depth`` for them.
-    mask_max_blend_ratio : float
-        **Default:** ``0.1``. **Mask algorithm only:** the largest depth of a neighbor within
-        ``mask_blend_separation``, as a fraction of a line's depth, for which the line is kept.
-    mask_min_depth : float
+        test, the depth, asymmetry, line width and tilt cuts below, and the order-edge and bad-pixel
+        cut described under ``rvsys``. ``None`` or ``np.inf`` turns the blend test off, and it is skipped for a mask without widths. Masks from
+        :mod:`~hispecdrp.primitives.utils.ccf.line_masks` keep every line, blended or not, so set
+        this and ``mask_min_depth`` for them.
+    mask_min_depth : float or None
         **Default:** ``0.02``. **Mask algorithm only:** the smallest weight of a mask line that is
         used. It is applied after the blend test, so a line too shallow to be used still rejects
-        its neighbors.
-    mask_max_asymmetry : float
+        its neighbors. ``None`` or ``0`` turns the cut off.
+    mask_max_asymmetry : float or None
         **Default:** ``0.075``. **Mask algorithm only:** the largest asymmetry of a mask line that is
         used, 0 for a symmetric line. The asymmetry is stored in PHOENIX masks from
-        :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`: a line whose two sides
-        differ is several lines blended into one minimum, and a line on another line's wing has 1.
-        Masks without asymmetries give every line 0. It is applied after the blend test, so an
-        asymmetric line still rejects its neighbors. ``np.inf`` turns the cut off.
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`, measured in the
+        PHOENIX spectrum convolved with a Gaussian of the median Zemax resolution of the line's
+        order: a line whose two sides differ is several lines blended into one minimum, or sits on
+        a neighbor's wing.
+        The cut is skipped for a mask without asymmetries. It is applied after the blend test, so an
+        asymmetric line still rejects its neighbors. ``None`` or ``np.inf`` turns the cut off.
+    mask_max_line_width : float or None
+        **Default:** ``5.0``. **Mask algorithm only:** the largest FWHM in km/s of a mask line that
+        is used. The FWHM is stored in PHOENIX masks from
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`, measured in the
+        PHOENIX spectrum convolved with a Gaussian of the median Zemax resolution of the line's
+        order. ``None`` or ``np.inf`` turns the cut off, and it is
+        skipped for a mask without widths. It is applied after the blend test, so a wide line still
+        rejects its neighbors.
+    mask_max_tilt : float or None
+        **Default:** ``0.5``. **Mask algorithm only:** the largest tilt of a mask line that is
+        used. The tilt is stored in PHOENIX masks from
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`, measured in the
+        PHOENIX spectrum convolved with a Gaussian of the median Zemax resolution of the line's
+        order, without ``vsini``: the change across the window of a straight line fit by least
+        squares to the flux over 1.5 times the line's FWHM in that spectrum on either side of it,
+        relative to how far the flux at the line's center is below the average of the window's
+        edges (:func:`~hispecdrp.primitives.utils.ccf.line_masks.calc_line_tilt`). The cut is
+        skipped for a mask without ``TILT``. ``None`` or ``np.inf`` turns the cut off.
     vsini : float or None
-        **Default:** ``None``. The projected rotation velocity of the star in km/s. It widens the
-        blend distance by ``2 vsini`` and the half width of the CCF velocity grid by ``vsini``.
+        **Default:** ``None``. The projected rotation velocity of the star in km/s. It is added in
+        quadrature to each line's FWHM, as a Gaussian of FWHM ``vsini``, in the blend test and in
+        the FWHM bounds of the CCF's Gaussian fits, and it widens the half width of the CCF
+        velocity grid by ``vsini``.
         ``None`` uses the target's Gaia ``vbroad``, ``meta.target_gaia_vbroad``, or 0 when that
         isn't set.
     rvsys : float or None
         **Default:** ``None``. **Mask algorithm only:** the systemic RV of the star in km/s. Each
         order uses only the lines that stay on its usable pixels (its good pixels, without
         ``ORDER_EDGE_PIXELS`` at each end) at every observed velocity within ``rvsys`` plus or minus
-        :data:`~hispecdrp.primitives.utils.ccf.line_masks.MAX_BERV_M_S` (31 km/s) and the CCF half
-        window. The range doesn't depend on the exposure, so every exposure of a star uses the same
+        :data:`~hispecdrp.primitives.utils.ccf.line_masks.MAX_BERV_M_S` (31 km/s),
+        ``vel_half_window``, ``vsini`` and ``vel_step``. The range doesn't depend on the exposure, so every exposure of a star uses the same
         lines. ``None`` uses the target's Gaia RV, ``meta.target_gaia_rvsys``, or 0 when that isn't
         set.
     chunk_mode : str or None
@@ -148,7 +190,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         of ``vel_step``. ``None`` uses the Gaia RV of the input model, ``meta.target_gaia_rvsys``
         (stored in km/s), or 0 when that isn't set. See :meth:`get_initial_velocity`.
     vel_half_window : float
-        **Default:** ``10000.0``. The half width (m/s) of the CCF velocity grid about the center
+        **Default:** ``10.0``. The half width (km/s) of the CCF velocity grid about the center
         velocity, before ``vsini`` is added (see :meth:`get_vel_half_window`).
     vel_bc : float or None
         **Default:** ``None``. **Both algorithms:** the barycentric velocity (m/s). ``None`` uses
@@ -183,10 +225,13 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "mask": None,  # path or LineMask; None -> PHOENIX mask for the Gaia Teff and logg
         "mask_line_width": "delta",  # "delta" or a tophat full width in km/s
         "mask_interp": "spline",  # "lanczos" (Lanczos-3), "linear" or "spline"
-        "mask_blend_separation": 10.0,  # km/s; 0 -> no blend test
-        "mask_max_blend_ratio": 0.1,
-        "mask_min_depth": 0.02,  # 0 -> no depth cut
-        "mask_max_asymmetry": 0.075,  # np.inf -> no asymmetry cut
+        "mask_min_prominence": 0.01,  # None or 0 -> no prominence cut
+        "mask_min_line_sep": 0.0,  # km/s; None -> vel_half_window, 0 -> no separation cut
+        "mask_max_blend_ratio": 0.1,  # None or np.inf -> no blend test
+        "mask_min_depth": 0.02,  # None or 0 -> no depth cut
+        "mask_max_asymmetry": 0.075,  # None or np.inf -> no asymmetry cut
+        "mask_max_line_width": 5.0,  # FWHM in km/s; None or np.inf -> no line width cut
+        "mask_max_tilt": 0.5,  # None or np.inf -> no tilt cut
         "vsini": None,  # km/s; None -> meta.target_gaia_vbroad (0 if unset)
         "rvsys": None,  # km/s; None -> meta.target_gaia_rvsys (0 if unset)
         # --- Shared chunking & chunk RV aggregation (both algorithms) ---
@@ -195,7 +240,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
         "vel_step": 40.0,  # m/s; step of the CCF velocity grid
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
-        "vel_half_window": 10000.0,  # m/s; half width of the CCF velocity grid, before vsini is added
+        "vel_half_window": 10.0,  # km/s; half width of the CCF velocity grid, before vsini is added
         "vel_bc": None,  # m/s; None -> meta.target_barycentric_velocity
         # --- Output & compute ---
         "output_model": "L2Model",
@@ -341,10 +386,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
         time it is needed.
 
         With ``split_orders`` True, the mask is passed through
-        :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies the blend,
-        depth and asymmetry cuts (``mask_blend_separation``, ``mask_max_blend_ratio``,
-        ``mask_min_depth``, ``mask_max_asymmetry`` and ``vsini``) and keeps in each order only the
-        lines that stay on its usable pixels around ``rvsys``.
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies the prominence, separation, blend, depth, asymmetry, line width and tilt
+        cuts (``mask_min_prominence``, ``mask_min_line_sep``, ``mask_max_blend_ratio``, ``mask_min_depth``,
+        ``mask_max_asymmetry``, ``mask_max_line_width``, ``mask_max_tilt`` and ``vsini``) and keeps
+        in each order only the lines that stay on its usable pixels around ``rvsys``.
 
         Parameters
         ----------
@@ -389,6 +434,12 @@ class StellarRVCCFPrimitive(BasePrimitive):
         # The last point of a centered velocity grid can pass its half window by up to half a
         # step, so the lines are kept on usable pixels over one more step.
         vel_half_window = self.get_vel_half_window(model)
+
+        # The separation cut, which is vel_half_window when it is unset
+        min_line_sep = self.mask_min_line_sep
+        if min_line_sep is None:
+            min_line_sep = self.vel_half_window
+
         return filter_lines(
             line_mask,
             model,
@@ -396,10 +447,13 @@ class StellarRVCCFPrimitive(BasePrimitive):
             orders,
             vel_half_window=vel_half_window + self.vel_step,
             line_width=line_width,
-            blend_separation=1000.0 * self.mask_blend_separation,
             max_blend_ratio=self.mask_max_blend_ratio,
             min_depth=self.mask_min_depth,
             max_asymmetry=self.mask_max_asymmetry,
+            max_tilt=self.mask_max_tilt,
+            max_line_width=self.mask_max_line_width,
+            min_prominence=self.mask_min_prominence,
+            min_line_sep=1000.0 * min_line_sep,
             vsini=vsini,
             rvsys=rvsys,
         )
@@ -479,10 +533,11 @@ class StellarRVCCFPrimitive(BasePrimitive):
         """
         Returns the half width (m/s) of the CCF velocity grid for ``model``.
 
-        It is ``vel_half_window`` plus the star's projected rotation velocity from
-        :meth:`get_vsini`, so the grid covers the wings of a rotationally broadened CCF.
+        It is ``vel_half_window``, converted from km/s, plus the star's projected rotation
+        velocity from :meth:`get_vsini`, so the grid covers the wings of a rotationally broadened
+        CCF.
         """
-        return self.vel_half_window + self.get_vsini(model)
+        return 1000.0 * self.vel_half_window + self.get_vsini(model)
 
     def get_velocity_grid(self, model) -> np.ndarray:
         """
@@ -550,9 +605,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
         vel_grid = self.get_velocity_grid(model)
         vel_bc = self.get_barycentric_velocity(model)
 
-        # Chunking and line width
+        # Chunking, line width and vsini in m/s
         chunk_mode = self.get_chunk_mode()
         line_width = self.get_line_width()
+        vsini = self.get_vsini(model)
 
         # Per-chunk RVs and CCFs
         rvccf_table = run_ccf_line_mask_for_fiber(
@@ -562,6 +618,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
             vel_bc=vel_bc,
             chunk_mode=chunk_mode,
             line_width=line_width,
+            vsini=vsini,
             interp=self.mask_interp,
             max_cores=self.max_cores,
         )
@@ -581,14 +638,16 @@ class StellarRVCCFPrimitive(BasePrimitive):
         lines, which is the same at every RV and signal-to-noise; the RV errors are not used as
         weights. Every chunk with a finite RV, a finite RV_ERR and a positive weight is used,
         except the chunks rejected by ``rv_outlier_sigma`` (``None`` rejects none). The error is
-        the propagated error of the weighted mean, :math:`\\sqrt{\\sum w_i^2 \\sigma_i^2} / \\sum w_i`,
-        or the MAD of the chunk RVs over :math:`\\sqrt{N}` when that is larger.
+        the propagated error of the weighted mean, :math:`\\sqrt{\\sum w_i^2 \\sigma_i^2} / \\sum w_i`.
 
         The INLIER column of ``rvccf_fib{fiber}`` is set to 1 for the chunks used and 0 for the
         others, and ``rvccfavg_fib{fiber}`` is set to a one-row table with the RV and its error,
-        and these values over the chunks used: WAVECENTER, the mean WAVECENTER; FWHM, the mean
-        FWHM, and FWHM_ERR, its standard error (NaN for one chunk); and CCF, the mean of the CCFs
-        weighted by WEIGHT, on the grid of VEL_MIN, VEL_MAX and VEL_STEP. MBJDW, BERVW, RESOLUTION,
+        and these values over the chunks used, so no outlier enters any of them: FWHM and
+        FWHM_ERR, and BIS and BIS_ERR, combined like the RV
+        (:func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.calc_weighted_mean`), the BIS over
+        the chunks used whose BIS and BIS_ERR are finite (NaN if none); WAVECENTER, the mean
+        WAVECENTER; and CCF, the mean of the CCFs weighted by WEIGHT, on the grid of VEL_MIN,
+        VEL_MAX and VEL_STEP. MBJDW, BERVW, RESOLUTION,
         TELL_ABS, RV_ABS and RV_ABS_ERR are not computed yet and are NaN.
 
         Parameters
@@ -617,18 +676,26 @@ class StellarRVCCFPrimitive(BasePrimitive):
             inlier &= not_outlier
         table["INLIER"] = inlier.astype(np.uint8)
 
-        # The weighted mean RV and its error, the mean FWHM and its standard error, and the
-        # weighted mean CCF
+        # Over the chunks used only: the RV, FWHM and BIS, each the WEIGHT-weighted mean with its
+        # error (calc_weighted_mean), the mean WAVECENTER and the weighted mean CCF. The BIS uses
+        # the chunks used whose BIS and BIS_ERR could be measured.
+        fwhms = np.asarray(table["FWHM"], dtype=np.float64)
+        fwhm_errs = np.asarray(table["FWHM_ERR"], dtype=np.float64)
+        bises = np.asarray(table["BIS"], dtype=np.float64)
+        bis_errs = np.asarray(table["BIS_ERR"], dtype=np.float64)
+        bis_used = inlier & np.isfinite(bises) & np.isfinite(bis_errs)
+        bis, bis_err = np.nan, np.nan
+        if np.any(bis_used):
+            bis, bis_err = calc_weighted_mean(
+                bises[bis_used],
+                bis_errs[bis_used],
+                weights[bis_used],
+            )
         if np.any(inlier):
             w = weights[inlier]
-            rv = np.sum(w * rvs[inlier]) / np.sum(w)
-            rv_err_formal = np.sqrt(np.sum(w**2 * rv_errs[inlier] ** 2)) / np.sum(w)
-            rv_err_scatter = mad_std(rvs[inlier]) / np.sqrt(np.sum(inlier))
-            rv_err = max(rv_err_formal, rv_err_scatter)
+            rv, rv_err = calc_weighted_mean(rvs[inlier], rv_errs[inlier], w)
+            fwhm, fwhm_err = calc_weighted_mean(fwhms[inlier], fwhm_errs[inlier], w)
             wavelength = np.mean(wavelengths[inlier])
-            fwhms = np.asarray(table["FWHM"], dtype=np.float64)[inlier]
-            fwhm = np.mean(fwhms)
-            fwhm_err = np.std(fwhms, ddof=1) / np.sqrt(len(fwhms))
             ccfs = np.stack(table["CCF"][inlier])
             ccf = np.sum(w[:, None] * ccfs, axis=0) / np.sum(w)
             vel_min, vel_max, vel_step = (
@@ -658,6 +725,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
                 "WAVECENTER": [wavelength],
                 "FWHM": [fwhm],
                 "FWHM_ERR": [fwhm_err],
+                "BIS": [bis],
+                "BIS_ERR": [bis_err],
                 "RESOLUTION": [np.nan],
                 "TELL_ABS": [np.nan],
                 "RV_ABS": [np.nan],
@@ -686,7 +755,7 @@ def get_target_line_mask(model) -> LineMask:
     metallicity is solar, because GSP-Phot metallicities are biased for individual stars. The
     mask comes from
     :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template`, which uses
-    the nearest PHOENIX grid model and caches the mask next to its download.
+    the nearest PHOENIX grid model and caches the mask in ``line_masks/stars/`` under ``HISPECDRP_CACHE``.
 
     Raises
     ------

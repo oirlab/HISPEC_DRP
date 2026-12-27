@@ -2,35 +2,44 @@
 Holds stellar line masks for the line-mask CCF and builds them from PHOENIX spectra.
 
 A line mask is a :class:`LineMask`: the vacuum center of each line in microns and its weight, the
-line's depth relative to a continuum of 1. The line-mask CCF of
+line's depth relative to its local continuum. The line-mask CCF of
 :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive` sets the width of
-every line with its ``mask_line_width`` parameter, so a mask stores no widths.
+every line in the CCF with its ``mask_line_width`` parameter.
 
-Whether a line is blended depends on how broad the lines are in the observed spectrum, which only
-the CCF knows. So a mask keeps every line, blended or not, and the CCF picks the lines it uses in
-each order with :func:`filter_lines` before it uses the mask. :func:`filter_lines` rejects the
-blended, shallow and asymmetric lines with :func:`filter_blended_lines`, and the lines that run off
-their order or onto a bad pixel with :func:`drop_lines_off_usable_pixels`. :func:`plot_line_mask`
-plots a mask over its template and shows which lines :func:`filter_blended_lines` keeps.
+A PHOENIX mask's centers come from the PHOENIX spectrum at its native resolution. Its weight,
+prominence, FWHM, asymmetry and tilt (:func:`calc_line_tilt`) are measured in the PHOENIX spectrum
+convolved with a Gaussian of the median Zemax resolution of the line's order, as the CCF sees the
+line (see :func:`find_stellar_lines`).
+Whether a line is blended also depends on the star's vsini, which only the CCF knows. So a mask
+keeps every line, blended or not, and the CCF picks the lines it uses in each order with
+:func:`filter_lines` before it uses the mask. :func:`filter_lines` rejects the small ripples and
+the blended, shallow, asymmetric and wide lines with :func:`filter_blended_lines`, the lines that
+run off their order or onto a bad pixel with :func:`drop_lines_off_usable_pixels`, and the tilted
+lines. :func:`plot_line_mask` plots a mask over its template and, given a filtered copy of it,
+shows which lines are kept.
 
 The mask of a PHOENIX model is its **intrinsic** mask: every absorption line that
 :func:`find_stellar_lines` finds directly in the PHOENIX spectrum at its native, very high
-resolution, the line bottoms and the lines on another line's wing that have no bottom of their own.
-:func:`make_line_mask_from_template` makes it and saves it as a ``.mask.fits`` file next to the
-PHOENIX download.
+resolution, each a minimum of the spectrum within ``max_match_distance`` of a minimum at least
+``min_prominence`` prominent of the spectrum at the median Zemax resolution of its HISPEC order.
+:func:`make_line_mask_from_template` makes it and saves it as a ``.mask.fits`` file in
+``line_masks/stars/`` under the HISPEC DRP cache.
 """
 
 from pathlib import Path
 
 from astropy.io import fits
+from astropy.table import Table
 import astropy.units as u
 import numpy as np
 import plotly.graph_objects as go
 import scipy.constants
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, PPoly
 import scipy.signal
 
-from ....datamodels.dqflags import DQ_FLAGS
+from ....resources.spectral_resolutions import SPECTRAL_RESOLUTIONS
+from ....utils.cache import get_cache_dir
+from ..phoenix import _DEFAULT_PARAMS as _DEFAULT_PHOENIX_PARAMS
 from ..phoenix import download_phoenix, get_phoenix_template
 from ..stats import get_noiseless_errors
 
@@ -39,6 +48,7 @@ __all__ = [
     "MAX_BERV_M_S",
     "ORDER_EDGE_PIXELS",
     "LineMask",
+    "calc_line_tilt",
     "drop_lines_off_usable_pixels",
     "drop_order_edge_lines",
     "filter_blended_lines",
@@ -65,92 +75,132 @@ ORDER_EDGE_PIXELS = 8
 _WAVE_MIN = 0.95
 _WAVE_MAX = 2.5
 
-# Line bottoms whose prominence (see find_stellar_lines) is smaller than this fraction of the
-# continuum are left out of the intrinsic mask, because no CCF would use a line that shallow and a
-# small ripple on another line's wing would otherwise count as a neighbor in the blend test. A line
-# on another line's wing is left out when its curvature times _WING_LINE_SIGMA squared, the depth of
-# a Gaussian line of that width and curvature, is smaller than this. This cut is made when the mask
-# is built and is separate from the CCF's mask_min_depth.
-_INIT_LINE_MIN_DEPTH = 0.01
+# How find_stellar_lines takes a line's local continuum, saved in the mask's meta so that a cached
+# mask with another definition is made again.
+_CONTINUUM_DEFINITION = (
+    "lower convolved F at the nearest kept maximum of the convolved F or max_continuum_distance"
+)
 
-# Gaussian sigma in m/s of a typical line in a PHOENIX spectrum at its native resolution (the median
-# is 1.06 km/s for the lines deeper than 0.1 of the 4000 K, log g 4.5 model in BSPEC).
-_WING_LINE_SIGMA = 1.0e3
+# The fiber whose median Zemax resolution in each order (SPECTRAL_RESOLUTIONS) sets the Gaussian
+# that _measure_convolved_lines convolves the PHOENIX spectrum with.
+_RESOLUTION_FIBER = 1
 
-# The asymmetry of a line bottom compares the continuum-normalized flux on its red and blue sides
-# out to this distance in m/s from the bottom (see find_stellar_lines).
-_SYMMETRY_HALF_WIDTH = 2.0e3
+# The half width of the Gaussian kernel of _measure_convolved_lines, in Gaussian sigmas, as in
+# GaussianLSFModel's kernels (kernel_size_sigma of datamodels/gausslsf.py).
+_KERNEL_HALF_WIDTH_SIGMAS = 5.0
 
-# Primary header keywords that FITS writes itself, and so aren't line mask metadata.
+# The default farthest distance in m/s between a minimum of the PHOENIX spectrum at its native
+# resolution and a kept minimum of the convolved spectrum for the minimum to be a line (see
+# find_stellar_lines). Set by the user on 2026-12-24 from 250 m/s. For the 4000 K,
+# log g 4.5 PHOENIX model, 2% of the BSPEC lines that passed the prominence 0.04, depth 0.05,
+# asymmetry 0.075, width 4 km/s and tilt 0.5 cuts were more than 100 m/s from a convolved minimum.
+_MAX_MATCH_DISTANCE = 100.0
+
+# How find_stellar_lines defines a line's asymmetry, saved in the mask's meta so that a cached mask
+# with another definition is made again.
+_ASYMMETRY_DEFINITION = "antisymmetric over symmetric part of the convolved F / F_c, out to F_c"
+
+# The default farthest distance in m/s from a line's center at which find_stellar_lines looks for
+# its local continuum on each side. Set by the user on 2026-12-24 from 6 km/s, as a compromise with
+# 10 km/s, which made the lines wider and more asymmetric and left 7-13% fewer lines of the 3000 K
+# and 4000 K, log g 4.5 PHOENIX masks after the primitive's default cuts.
+_MAX_CONTINUUM_DISTANCE = 8.0e3
+
+# The step in m/s at which find_stellar_lines evaluates the spline on each side of a line to look for
+# its half depth and where its flux first rises to its continuum. The PHOENIX samples are 300 to
+# 600 m/s apart from 0.95 to 2.5 microns.
+_CONTINUUM_STEP = 100.0
+
+# How find_stellar_lines defines a line's width, saved in the mask's meta so that a cached mask
+# with another definition is made again.
+_LINE_WIDTH_DEFINITION = "FWHM in km/s at half the depth of the convolved F, with its own F_c"
+
+# How far in m/s from a line filter_blended_lines looks for the neighbors that may blend it. It is no
+# cut: a neighbor's modeled absorption falls off with its observed width, and twice this distance
+# keeps the same lines of the 3000 K, log g 4.5 PHOENIX mask with the BSPEC Zemax LSF.
+_BLEND_SEARCH_DISTANCE = 30.0e3
+
+# The half width of the window calc_line_tilt measures a line's tilt over, in units of the line's
+# observed FWHM. 1.5 separates the BSPEC lines of the 3000 K, log g 4.5 PHOENIX mask whose lbl CCF
+# fits hit the velocity bound, with a 4 km/s CCF half window, best of 0.75 to 3.
+_TILT_WINDOW_WIDTHS = 1.5
+
+# How calc_line_tilt fits the straight line to a line's window, saved in the mask's meta so that a
+# cached mask with another definition is made again.
+_TILT_DEFINITION = (
+    "least-squares straight line to the spline of the convolved F over the whole window"
+)
+
+# The PHOENIX parameters a mask made by make_line_mask_from_template keeps in its meta, each under
+# "phoenix_<name>".
+_PHOENIX_PARAMS = ("teff", "logg", "metallicity", "alpha")
+
+# Primary header keywords that FITS writes itself, and so aren't part of a line mask's meta.
 _STRUCTURAL_KEYWORDS = ("SIMPLE", "BITPIX", "NAXIS", "EXTEND")
 
 
-class LineMask:
+class LineMask(Table):
     """
-    Holds a stellar line mask: the vacuum center of each line in microns and its weight.
+    Holds a stellar line mask as an astropy ``Table`` with one row per line.
 
-    The weight of a line is its depth relative to a continuum of 1. It only matters relative to the
-    other lines, so identical lines may all have weight 1. Each line also has an asymmetry, 0 for
-    a symmetric line, and a prominence, its depth below the flux on either side of it rather than
-    below the continuum (see :func:`find_stellar_lines`). The CCF can reject the asymmetric
-    lines, but every line counts as a neighbor in the blend test, with its prominence as its depth.
+    It is made like any astropy ``Table``, for example
+    ``LineMask({"CENTER": centers, "WEIGHT": weights}, meta=meta)``. The columns are:
 
-    Indexing with an integer returns a dict of that line's values. Indexing with a slice, a boolean
-    array or an array of indices returns a new mask with those lines and the same metadata.
+    - ``CENTER``: the vacuum center of the line in microns.
+    - ``WEIGHT``: the line's depth relative to its local continuum. It only matters relative to the
+      other lines, so identical lines may all have weight 1.
+    - ``ASYMMETRY`` (optional): how much the line's two sides differ, 0 for a symmetric line.
+    - ``PROMINENCE`` (optional): the line's depth below the flux on either side of it rather than
+      below the continuum. The blend test uses it as the line's depth when the line is a neighbor.
+    - ``LINE_WIDTH`` (optional): the line's FWHM in km/s, NaN when it can't be measured.
+    - ``TILT`` (optional): how much the flux slopes under the line (:func:`calc_line_tilt`), NaN
+      when it can't be measured.
+    - ``CONTINUUM`` (optional): the line's local continuum, the flux its depth is measured from, in
+      the unit of the template's flux.
+
+    :func:`find_stellar_lines` describes how the values are measured. :func:`filter_lines` skips each
+    cut when the mask doesn't have the column it needs.
+
+    The column names are stored in uppercase, and are case-insensitive when the mask is made or
+    indexed: ``mask["CENTER"]``, ``mask["center"]`` and ``mask.center`` all return the ``CENTER``
+    column. Indexing with an integer returns a dict of that line's values, whose keys are the
+    uppercase names. Indexing with a slice, a boolean array or an array of integers returns a new mask
+    with those lines and the same ``meta``.
+
+    ``meta`` is a dict of values that describe how the mask was made. They are saved in a FITS
+    header, so they must be numbers, strings, booleans or None.
 
     The masks are saved as FITS files ending in ``.mask.fits``. The primary HDU has no data, and its
-    header holds the metadata. The ``LINES`` table holds the columns ``CENTER`` (microns),
-    ``WEIGHT``, ``ASYMMETRY`` and ``PROMINENCE``. A file without ``ASYMMETRY`` loads with an
-    asymmetry of 0 for every line, and a file without ``PROMINENCE`` loads with each line's weight as
-    its prominence.
-
-    Parameters
-    ----------
-    centers : np.ndarray
-        The vacuum line centers in microns.
-    weights : np.ndarray
-        The line weights.
-    metadata : dict or None
-        Values that describe how the mask was made. They are saved in the primary header, so they
-        must be numbers, strings, booleans or None.
-    asymmetry : np.ndarray or None
-        The asymmetry of each line about its center, 0 for a symmetric line. If None, every line has 0.
-    prominence : np.ndarray or None
-        The prominence of each line relative to a continuum of 1, which the blend test uses as the
-        line's depth when the line is a neighbor. If None, each line's prominence is its weight.
+    header holds ``meta``. The ``LINES`` table holds the columns under the same names.
     """
 
-    def __init__(self, centers, weights, metadata=None, asymmetry=None, prominence=None):
-        self.centers = np.asarray(centers, dtype=float)
-        self.weights = np.asarray(weights, dtype=float)
-        self.asymmetry = (
-            np.zeros(len(self.centers)) if asymmetry is None else np.asarray(asymmetry, dtype=float)
-        )
-        self.prominence = (
-            self.weights.copy() if prominence is None else np.asarray(prominence, dtype=float)
-        )
-        self.metadata = dict(metadata or {})
-
-    def __len__(self) -> int:
-        """Returns the number of lines in the mask."""
-        return len(self.centers)
+    def __init__(self, *args, **kwargs):
+        """Makes the mask like an astropy ``Table`` and changes its column names to uppercase."""
+        super().__init__(*args, **kwargs)
+        for name in self.colnames:
+            self.rename_column(name, name.upper())
 
     def __getitem__(self, index):
-        """Returns a dict of one line's values for an integer index, or a new mask with the selected lines otherwise."""
+        """Returns the column with that name in any case for a string, a dict of one line's values for an integer, and what an astropy ``Table`` returns for any other index."""
+        # astropy looks up the original names while __init__ makes the table, so those come first
+        if isinstance(index, str) and index not in self.colnames:
+            index = index.upper()
         if isinstance(index, (int, np.integer)):
-            return {
-                "center": float(self.centers[index]),
-                "weight": float(self.weights[index]),
-                "asymmetry": float(self.asymmetry[index]),
-                "prominence": float(self.prominence[index]),
-            }
-        return LineMask(
-            self.centers[index],
-            self.weights[index],
-            metadata=self.metadata,
-            asymmetry=self.asymmetry[index],
-            prominence=self.prominence[index],
-        )
+            return {name: self[name][index] for name in self.colnames}
+        return super().__getitem__(index)
+
+    def __setitem__(self, index, value):
+        """Sets the column with that name in any case for a string, and what an astropy ``Table`` sets for any other index."""
+        if isinstance(index, str):
+            index = index.upper()
+        super().__setitem__(index, value)
+
+    def __getattr__(self, name):
+        """Returns the column with that name in any case. Python calls this only for a name that isn't an attribute of the table."""
+        # self.columns doesn't exist yet while the table is being made
+        if name.upper() in self.__dict__.get("columns", {}):
+            return self[name]
+        raise AttributeError(f"LineMask has no attribute or column {name!r}")
 
     @classmethod
     def load(cls, path) -> LineMask:
@@ -165,23 +215,15 @@ class LineMask:
         Returns
         -------
         LineMask
-            The line mask, with the primary header's metadata.
+            The line mask, with the primary header's values as its ``meta``.
         """
         with fits.open(path) as hdul:
             header = hdul[0].header
             lines = hdul["LINES"].data
-            metadata = {
-                key: value for key, value in header.items() if key not in _STRUCTURAL_KEYWORDS
-            }
-            asymmetry = lines["ASYMMETRY"] if "ASYMMETRY" in lines.names else None
-            prominence = lines["PROMINENCE"] if "PROMINENCE" in lines.names else None
-            return cls(
-                lines["CENTER"],
-                lines["WEIGHT"],
-                metadata=metadata,
-                asymmetry=asymmetry,
-                prominence=prominence,
-            )
+            meta = {key: value for key, value in header.items() if key not in _STRUCTURAL_KEYWORDS}
+            # FITS data is big-endian, which Numba can't read.
+            columns = {name: lines[name].astype(float) for name in lines.names}
+            return cls(columns, meta=meta)
 
     def save(self, path) -> None:
         """
@@ -193,13 +235,12 @@ class LineMask:
             The path of the file.
         """
         header = fits.Header()
-        for key, value in self.metadata.items():
+        for key, value in self.meta.items():
             header[f"HIERARCH {key}"] = value
+        units = {"CENTER": "um", "LINE_WIDTH": "km/s"}
         columns = [
-            fits.Column(name="CENTER", format="D", unit="um", array=self.centers),
-            fits.Column(name="WEIGHT", format="D", array=self.weights),
-            fits.Column(name="ASYMMETRY", format="D", array=self.asymmetry),
-            fits.Column(name="PROMINENCE", format="D", array=self.prominence),
+            fits.Column(name=name, format="D", unit=units.get(name), array=self[name].data)
+            for name in self.colnames
         ]
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         hdul = fits.HDUList(
@@ -208,211 +249,792 @@ class LineMask:
         hdul.writeto(path, overwrite=True)
 
 
-def find_stellar_lines(
-    wave: np.ndarray,
-    flux: np.ndarray,
-    continuum_degree: int = 6,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    r"""
-    Finds every absorption line in a very high resolution spectrum, including the lines on another line's wing, and returns their centers, depths, asymmetries and prominences.
+def _calc_local_continuum(
+    spline: CubicSpline,
+    extrema: np.ndarray,
+    centers: np.ndarray,
+    max_distance: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Returns the local continuum of each line, the lower of the fluxes at the ends of its left and right wings, and the wavelengths of those two ends.
 
-    The spectrum is interpolated with a cubic spline on its own samples. An absorption line bends
-    the spectrum upward (positive second derivative) around its center, and an isolated line bends
-    it downward on both of its flanks out to the continuum. So the lines are found in the stretches
-    between the inflection points (the roots of the second derivative) where the curvature is
-    positive:
-
-    - A stretch that holds a root of the first derivative holds a line bottom, and the line's center
-      is that root. A single line is symmetric about its bottom, so at the same distance on either
-      side its flux is the same. A bottom whose sides don't match is several lines blended into one
-      minimum. With :math:`f` the flux divided by the continuum and :math:`\lambda_0` the bottom,
-      the profile at a distance :math:`x` splits into a symmetric part
-      :math:`f_\mathrm{sym}(x) = [f(\lambda_0 + x) + f(\lambda_0 - x)] / 2` and an antisymmetric
-      part :math:`f_\mathrm{asym}(x) = [f(\lambda_0 + x) - f(\lambda_0 - x)] / 2`. The bottom's
-      asymmetry is the integral of :math:`|f_\mathrm{asym}|` over the integral of
-      :math:`|1 - f_\mathrm{sym}|`, both from 0 to ``_SYMMETRY_HALF_WIDTH``. It is 0 for a
-      symmetric line and at most 1 while the flux on both sides stays below the continuum.
-    - A stretch with no bottom is a line on another line's wing, which bends the wing upward without
-      making a minimum of its own. Its center is the sample with the largest curvature in the
-      stretch. It is kept only if its curvature times ``_WING_LINE_SIGMA`` squared, divided by the
-      continuum, is at least ``_INIT_LINE_MIN_DEPTH``, so that numerical noise isn't taken for a line. It sits on
-      a slope, so its asymmetry is set to 1.
-
-    The continuum is one polynomial of degree ``continuum_degree`` in wavelength, fit with
-    ``np.polyfit`` to the whole spectrum, so every line's depth is relative to the same continuum. A
-    line's depth is 1 minus the spline at the center divided by the continuum. The depth of a line
-    on a wing therefore includes the wing it sits on. A line's prominence is its own depth, without
-    the wing. For a bottom it is the topographic prominence of the minimum, divided
-    by the continuum: on each side, the highest flux of the spline's extrema between the bottom and
-    the first lower bottom (or the end of the spectrum), and of those two the lower, minus the flux
-    at the bottom. A small ripple on a deep line's wing has a small prominence even though its depth
-    is large. For a line on a wing it is its curvature depth. The bottoms whose prominence is below
-    ``_INIT_LINE_MIN_DEPTH`` are dropped. Blended and asymmetric lines are all kept, because the CCF rejects
-    them with :func:`filter_blended_lines`, and every line, a line on a wing included, counts as a
-    neighbor there with its prominence as its depth.
-
-    The wing line width and the symmetry half width are velocities, so the lines don't depend on the
-    sampling as long as it resolves them.
+    On each side, the wing runs from the line's center out to the nearest root of the spline's
+    slope in ``extrema``, ``max_distance`` from the center or the end of the spectrum, whichever is
+    nearest.
 
     Parameters
     ----------
+    spline : CubicSpline
+        The cubic spline of the flux.
+    extrema : np.ndarray
+        The roots of the spline's slope, with the two ends of the spectrum, in increasing order.
+    centers : np.ndarray
+        The line centers.
+    max_distance : float
+        The farthest distance in m/s from a line's center that each wing runs to.
+
+    Returns
+    -------
+    continuum : np.ndarray
+        The local continuum of each line, in the unit of the spline's flux.
+    left_wave : np.ndarray
+        The wavelength on each line's left wing where its continuum is taken.
+    right_wave : np.ndarray
+        The wavelength on each line's right wing where its continuum is taken.
+    """
+    left_ends = extrema[np.searchsorted(extrema, centers, side="left") - 1]
+    right_ends = extrema[np.searchsorted(extrema, centers, side="right")]
+    left_ends = np.maximum(left_ends, centers * (1 - max_distance / scipy.constants.c))
+    right_ends = np.minimum(right_ends, centers * (1 + max_distance / scipy.constants.c))
+    continuum = np.minimum(spline(left_ends), spline(right_ends))
+    return continuum, left_ends, right_ends
+
+
+def _convolve_order(
+    spline: CubicSpline,
+    wave: np.ndarray,
+    order_values: dict,
+    pad: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Returns a spectrum convolved with a Gaussian whose FWHM is an order's median Zemax resolution, from ``pad`` below the order's ``wave_min`` to ``pad`` above its ``wave_max``.
+
+    The Gaussian's FWHM is the wavelength over the order's median resolution, a velocity. The
+    spline is evaluated on a grid uniform in log wavelength, reaching ``_KERNEL_HALF_WIDTH_SIGMAS``
+    Gaussian sigmas past each end of the returned range, with the smallest step in log wavelength
+    of the spectrum's samples there. It is convolved with the Gaussian sampled out to
+    ``_KERNEL_HALF_WIDTH_SIGMAS`` sigmas, which leaves the returned range.
+
+    Parameters
+    ----------
+    spline : CubicSpline
+        The cubic spline of the spectrum at its native resolution, with wavelengths in microns.
     wave : np.ndarray
-        The wavelengths of the spectrum in strictly increasing order, in any unit.
-    flux : np.ndarray
-        The flux of the spectrum, in any unit.
-    continuum_degree : int
-        The degree of the polynomial continuum fit to the whole spectrum.
+        The wavelengths in microns of the spectrum's samples, in increasing order. They must cover
+        the order with its padding.
+    order_values : dict
+        The order's entry of ``SPECTRAL_RESOLUTIONS``.
+    pad : float
+        How far in m/s past each end of the order the convolved spectrum reaches.
+
+    Returns
+    -------
+    grid : np.ndarray
+        The wavelengths of the convolved spectrum in microns, uniform in log wavelength.
+    convolved : np.ndarray
+        The convolved spectrum, in the unit of the spline's flux.
+    """
+    sigma = scipy.constants.c / order_values["median"] / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    half_width = _KERNEL_HALF_WIDTH_SIGMAS * sigma / scipy.constants.c
+    log_min = np.log(order_values["wave_min"]) - pad / scipy.constants.c - half_width
+    log_max = np.log(order_values["wave_max"]) + pad / scipy.constants.c + half_width
+    log_wave = np.log(wave[(wave >= np.exp(log_min)) & (wave <= np.exp(log_max))])
+    step = np.min(np.diff(log_wave))
+    grid = np.exp(np.arange(log_min, log_max, step))
+    Nhalf = int(np.ceil(half_width / step))
+    kernel_velocity = np.arange(-Nhalf, Nhalf + 1) * step * scipy.constants.c
+    kernel = np.exp(-0.5 * (kernel_velocity / sigma) ** 2)
+    convolved = np.convolve(spline(grid), kernel / kernel.sum(), mode="valid")
+    return grid[Nhalf:-Nhalf], convolved
+
+
+def _calc_asymmetry(
+    spline: CubicSpline,
+    centers: np.ndarray,
+    continuum: np.ndarray,
+    left_wave: np.ndarray,
+    right_wave: np.ndarray,
+) -> np.ndarray:
+    """
+    Returns the asymmetry of each line about its center, 0 for a symmetric line and NaN for a line whose center isn't below its continuum.
+
+    The asymmetry is the integral of the antisymmetric part of the continuum-normalized profile
+    over the integral of the symmetric part's absorption, from the center out to
+    :func:`_calc_symmetry_half_width`, with the trapezoid rule at 200 distances.
+
+    Parameters
+    ----------
+    spline : CubicSpline
+        The cubic spline of the flux.
+    centers : np.ndarray
+        The line centers.
+    continuum : np.ndarray
+        The local continuum of each line.
+    left_wave : np.ndarray
+        The wavelength on each line's left wing where its continuum is taken.
+    right_wave : np.ndarray
+        The wavelength on each line's right wing where its continuum is taken.
+
+    Returns
+    -------
+    np.ndarray
+        The asymmetry of each line.
+    """
+    # The wavelength offsets from each line's center in microns
+    symmetry_half_width = _calc_symmetry_half_width(
+        spline,
+        centers,
+        continuum,
+        left_wave,
+        right_wave,
+    )
+    offset = np.linspace(0.0, 1.0, 200) * symmetry_half_width[:, None]
+    f_red = spline(centers[:, None] + offset) / continuum[:, None]
+    f_blue = spline(centers[:, None] - offset) / continuum[:, None]
+    f_sym = 0.5 * (f_red + f_blue)
+    f_asym = 0.5 * (f_red - f_blue)
+    return np.trapezoid(np.abs(f_asym), offset, axis=1) / np.trapezoid(
+        np.abs(1.0 - f_sym),
+        offset,
+        axis=1,
+    )
+
+
+def _measure_convolved_lines(
+    spline: CubicSpline,
+    wave: np.ndarray,
+    minima: np.ndarray,
+    min_prominence: float,
+    max_continuum_distance: float,
+    max_match_distance: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    r"""
+    Returns the native minima that are lines in the spectrum :math:`\tilde F` convolved with the Gaussian of the median Zemax resolution of their order, with the depth, asymmetry, prominence, FWHM, tilt and local continuum of each in :math:`\tilde F`.
+
+    Each minimum is looked at in one order of ``_RESOLUTION_FIBER``: of the orders whose range,
+    widened by ``max_match_distance``, holds it, the one whose middle is nearest it. A minimum in
+    no order is dropped. The order's spectrum is convolved (:func:`_convolve_order`) far enough
+    past its ends to hold every continuum search and tilt window of its lines.
+
+    The minima of :math:`\tilde F` whose prominence, divided by their local continuum
+    (:func:`_calc_local_continuum`, at the nearest minimum or maximum of :math:`\tilde F` that is
+    kept), is below ``min_prominence`` are small ripples. Each is dropped with a maximum next to it
+    (:func:`_drop_minima`), and the prominences are measured again and the minima below
+    ``min_prominence`` dropped again, until there are none. A native minimum is a line when a kept
+    minimum of :math:`\tilde F` is within ``max_match_distance`` of it.
+
+    Every quantity is measured about the line's center, with the local continuum
+    :math:`\tilde F_c`: the lower of the fluxes of :math:`\tilde F` at the nearest kept maximum on
+    each side, or ``max_continuum_distance`` from the center. The depth is
+    :math:`1 - \tilde F(\lambda_0)/\tilde F_c`, the asymmetry is :func:`_calc_asymmetry` and the
+    FWHM :func:`_calc_fwhm`. The prominence is the topographic prominence of the kept minimum of
+    :math:`\tilde F` nearest the center among the kept minima and maxima, divided by
+    :math:`\tilde F_c`. The tilt is :func:`calc_line_tilt` with the line's FWHM in
+    :math:`\tilde F` as its observed FWHM.
+
+    Parameters
+    ----------
+    spline : CubicSpline
+        The cubic spline of the spectrum at its native resolution, with wavelengths in microns.
+    wave : np.ndarray
+        The wavelengths in microns of the spectrum's samples, in increasing order.
+    minima : np.ndarray
+        The minima of the spline in microns, in increasing order.
+    min_prominence : float
+        The smallest prominence of a minimum of the convolved spectrum, relative to its local
+        continuum, that isn't a small ripple. 0 keeps every minimum.
+    max_continuum_distance : float
+        The farthest distance in m/s from a line's center at which its local continuum is looked
+        for on each side.
+    max_match_distance : float
+        The farthest distance in m/s between a native minimum and a kept minimum of the convolved
+        spectrum for the native minimum to be a line, and how far past an order's ends it can be
+        and still be looked at in that order.
 
     Returns
     -------
     centers : np.ndarray
-        The line centers in increasing order, in the unit of ``wave``.
-    depths : np.ndarray
-        The depths of the lines below the continuum, 1 - F / F_c.
+        The line centers in microns, in increasing order.
+    depth : np.ndarray
+        The depth of each line below its continuum in the convolved spectrum.
     asymmetry : np.ndarray
-        The asymmetry of each line about its center, 0 for a symmetric line.
+        The asymmetry of each line in the convolved spectrum, NaN for a line whose center isn't
+        below its continuum.
     prominence : np.ndarray
-        The prominence of each line relative to the continuum.
+        The prominence of each line relative to its continuum in the convolved spectrum.
+    line_width : np.ndarray
+        The FWHM of each line in km/s in the convolved spectrum, NaN where it can't be measured.
+    tilt : np.ndarray
+        The tilt of each line in the convolved spectrum, NaN for a line whose FWHM is NaN.
+    continuum : np.ndarray
+        The local continuum :math:`\tilde F_c` of each line in the convolved spectrum, in the unit
+        of the spline's flux.
     """
-    continuum_coeffs = np.polyfit(wave, flux, continuum_degree)
+    orders = list(SPECTRAL_RESOLUTIONS[_RESOLUTION_FIBER].values())
+    wave_min = np.array([order_values["wave_min"] for order_values in orders])
+    wave_max = np.array([order_values["wave_max"] for order_values in orders])
+    reach = 1.0 + max_match_distance / scipy.constants.c
+    holds = (minima[:, None] >= wave_min / reach) & (minima[:, None] <= wave_max * reach)
+    distance = np.where(holds, np.abs(minima[:, None] - 0.5 * (wave_min + wave_max)), np.inf)
+    line_order = np.argmin(distance, axis=1)
+    in_any_order = np.any(holds, axis=1)
 
-    # The line bottoms are where the spline's slope is zero and its curvature is positive.
+    results = []
+    for j, order_values in enumerate(orders):
+        order_minima = minima[in_any_order & (line_order == j)]
+        if len(order_minima) == 0:
+            continue
+        # A FWHM is measured within max_continuum_distance on each side, so a tilt window reaches
+        # at most 2 _TILT_WINDOW_WIDTHS max_continuum_distance from its line.
+        pad = 2 * _TILT_WINDOW_WIDTHS * max_continuum_distance + max_match_distance
+        grid, convolved = _convolve_order(spline, wave, order_values, pad)
+        convolved_spline = CubicSpline(grid, convolved)
+        roots = np.unique(convolved_spline.derivative().roots(extrapolate=False))
+        roots = roots[np.isfinite(roots)]
+        is_bottom = convolved_spline(roots, 2) > 0
+        bottoms = roots[is_bottom]
+        tops = roots[~is_bottom]
+
+        # Drop the convolved minima less prominent than min_prominence, with their maxima, until every
+        # minimum left is at least that prominent. The prominence is that of a peak of the negated
+        # flux at the extrema and the two ends, which scipy finds by walking out to the first lower
+        # minimum.
+        while True:
+            extrema = np.concatenate(
+                [[grid[0]], np.sort(np.concatenate([bottoms, tops])), [grid[-1]]],
+            )
+            bottom_continuum = _calc_local_continuum(
+                convolved_spline,
+                extrema,
+                bottoms,
+                max_continuum_distance,
+            )[0]
+            terrain = -convolved_spline(extrema)
+            bottom_index = np.searchsorted(extrema, bottoms)
+            bottom_prominence = scipy.signal.peak_prominences(terrain, bottom_index)[0]
+            small = bottom_prominence / bottom_continuum < min_prominence
+            if not np.any(small):
+                break
+            bottoms, tops = _drop_minima(convolved_spline, bottoms, tops, small)
+
+        # A native minimum is a line when a kept convolved minimum is within max_match_distance of it
+        nearest = np.clip(np.searchsorted(bottoms, order_minima), 1, len(bottoms) - 1)
+        is_left_nearer = np.abs(bottoms[nearest - 1] - order_minima) < np.abs(
+            bottoms[nearest] - order_minima,
+        )
+        nearest = np.where(is_left_nearer, nearest - 1, nearest)
+        found = (
+            np.abs(bottoms[nearest] - order_minima) / order_minima * scipy.constants.c
+            <= max_match_distance
+        )
+        order_centers = order_minima[found]
+
+        # The continuum of each line is taken at the kept maxima, or the ends of the range
+        top_extrema = np.concatenate([[grid[0]], tops, [grid[-1]]])
+        continuum, left_wave, right_wave = _calc_local_continuum(
+            convolved_spline,
+            top_extrema,
+            order_centers,
+            max_continuum_distance,
+        )
+        order_depth = 1 - convolved_spline(order_centers) / continuum
+        order_asymmetry = _calc_asymmetry(
+            convolved_spline,
+            order_centers,
+            continuum,
+            left_wave,
+            right_wave,
+        )
+        order_prominence = bottom_prominence[nearest[found]] / continuum
+        order_width = _calc_fwhm(convolved_spline, order_centers, continuum, left_wave, right_wave)
+        has_width = np.isfinite(order_width)
+        order_tilt = np.full(len(order_centers), np.nan)
+        order_tilt[has_width] = calc_line_tilt(
+            grid,
+            convolved,
+            order_centers[has_width],
+            1e3 * order_width[has_width],
+        )
+        results.append(
+            (
+                order_centers,
+                order_depth,
+                order_asymmetry,
+                order_prominence,
+                order_width,
+                order_tilt,
+                continuum,
+            ),
+        )
+
+    centers, depth, asymmetry, prominence, line_width, tilt, continuum = (
+        np.concatenate(values) for values in zip(*results)
+    )
+    order = np.argsort(centers)
+    return (
+        centers[order],
+        depth[order],
+        asymmetry[order],
+        prominence[order],
+        line_width[order],
+        tilt[order],
+        continuum[order],
+    )
+
+
+def _drop_minima(
+    spline: CubicSpline,
+    bottoms: np.ndarray,
+    tops: np.ndarray,
+    drop: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Returns the minima and maxima of a spectrum left after dropping some minima, each with a maximum next to it.
+
+    Between two neighboring minima left, or a minimum and an end of the spectrum, only the highest
+    maximum is kept.
+
+    Parameters
+    ----------
+    spline : CubicSpline
+        The cubic spline of the flux.
+    bottoms : np.ndarray
+        The minima, in increasing order.
+    tops : np.ndarray
+        The maxima, in increasing order.
+    drop : np.ndarray
+        Whether each minimum is dropped.
+
+    Returns
+    -------
+    bottoms : np.ndarray
+        The minima left.
+    tops : np.ndarray
+        The maxima left.
+    """
+    bottoms = bottoms[~drop]
+    gap = np.searchsorted(bottoms, tops)
+    order = np.lexsort((-spline(tops), gap))
+    first_of_gap = np.unique(gap[order], return_index=True)[1]
+    tops = np.sort(tops[order[first_of_gap]])
+    return bottoms, tops
+
+
+def _calc_fwhm(
+    spline: CubicSpline,
+    centers: np.ndarray,
+    continuum: np.ndarray,
+    left_wave: np.ndarray,
+    right_wave: np.ndarray,
+) -> np.ndarray:
+    """
+    Returns the full width of each line at half its depth, or NaN for a line that doesn't reach half its depth on both sides.
+
+    The half depth is the flux halfway between the line's center and its local continuum. On each
+    side, the spline is evaluated from the center out to the point where the continuum is taken, in
+    steps of ``_CONTINUUM_STEP``. The velocity of the half depth is interpolated linearly between
+    the first step whose flux reaches it and the step before, so a dropped small minimum farther
+    out on the wing doesn't change it. It is NaN when no step reaches it, or when the center does.
+
+    Parameters
+    ----------
+    spline : CubicSpline
+        The cubic spline of the flux.
+    centers : np.ndarray
+        The line centers.
+    continuum : np.ndarray
+        The local continuum of each line.
+    left_wave : np.ndarray
+        The wavelength on each line's left wing where its continuum is taken.
+    right_wave : np.ndarray
+        The wavelength on each line's right wing where its continuum is taken.
+
+    Returns
+    -------
+    np.ndarray
+        The FWHM of each line in km/s.
+    """
+    half_flux = 0.5 * (spline(centers) + continuum)
+    fwhm = np.zeros(len(centers))
+    for i, center in enumerate(centers):
+        for end in (left_wave[i], right_wave[i]):
+            end_velocity = (end / center - 1) * scipy.constants.c
+            steps = np.arange(0.0, abs(end_velocity), _CONTINUUM_STEP)
+            velocity = np.append(steps, abs(end_velocity))
+            wing = center * (1 + np.sign(end_velocity) * velocity / scipy.constants.c)
+            wing_flux = spline(wing)
+            # The wing can hold the dropped small minima, so the flux needn't rise all the way; the
+            # half depth is the first step that reaches it, interpolated from the step before
+            above = np.flatnonzero(wing_flux >= half_flux[i])
+            # No step reaches the half depth, or the center already does when the line isn't below its continuum
+            if len(above) == 0 or above[0] == 0:
+                fwhm[i] = np.nan
+                continue
+            j = above[0]
+            fwhm[i] += np.interp(half_flux[i], wing_flux[j - 1 : j + 1], velocity[j - 1 : j + 1])
+    return fwhm / 1e3
+
+
+def _calc_symmetry_half_width(
+    spline: CubicSpline,
+    centers: np.ndarray,
+    continuum: np.ndarray,
+    left_wave: np.ndarray,
+    right_wave: np.ndarray,
+) -> np.ndarray:
+    """
+    Returns the distance in microns from each line's center out to which its asymmetry is measured, the nearer of the two points where the flux on either side first rises to the local continuum, or NaN for a line whose center isn't below it.
+
+    On each side, the spline is solved for the continuum between the center and the point where the
+    continuum is taken, and the solution nearest the center is where the flux first reaches it. The
+    local continuum is the lower of the fluxes at the two points, so the side whose point holds it
+    reaches it there at the latest, and the other side reaches it sooner or at its own point. The
+    flux on both sides stays at or below the continuum out to the returned distance.
+
+    Parameters
+    ----------
+    spline : CubicSpline
+        The cubic spline of the flux.
+    centers : np.ndarray
+        The line centers.
+    continuum : np.ndarray
+        The local continuum of each line.
+    left_wave : np.ndarray
+        The wavelength on each line's left wing where its continuum is taken.
+    right_wave : np.ndarray
+        The wavelength on each line's right wing where its continuum is taken.
+
+    Returns
+    -------
+    np.ndarray
+        The distance in microns of each line's asymmetry range.
+    """
+    half_width = np.full(len(centers), np.nan)
+    # The center isn't below the continuum, so the line has no range
+    is_below = spline(centers) < continuum
+    for i in np.flatnonzero(is_below):
+        center = centers[i]
+        side_width = []
+        for end in (left_wave[i], right_wave[i]):
+            # The cubic pieces of the spline between the center and the continuum point
+            lo, hi = min(center, end), max(center, end)
+            first = np.searchsorted(spline.x, lo, side="right") - 1
+            last = np.searchsorted(spline.x, hi, side="left")
+            piece = PPoly(spline.c[:, first:last], spline.x[first : last + 1])
+            crossings = piece.solve(continuum[i], extrapolate=False)
+            crossings = crossings[(crossings > lo) & (crossings < hi)]
+            # The continuum point itself when the flux reaches the continuum nowhere sooner
+            nearest = (
+                end if len(crossings) == 0 else crossings[np.argmin(np.abs(crossings - center))]
+            )
+            side_width.append(abs(nearest - center))
+        half_width[i] = min(side_width)
+    return half_width
+
+
+def find_stellar_lines(
+    wave: np.ndarray,
+    flux: np.ndarray,
+    min_prominence: float = 0.01,
+    max_continuum_distance: float = _MAX_CONTINUUM_DISTANCE,
+    max_match_distance: float = _MAX_MATCH_DISTANCE,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    r"""
+    Finds the absorption lines of a very high resolution spectrum that are lines at the HISPEC resolution, and returns their centers and their depths, asymmetries, prominences, widths, tilts and local continua at the HISPEC resolution.
+
+    The SED stays in the spectrum, as it does in the observed spectrum.
+
+    The spectrum is interpolated with a cubic spline on its own samples. A line's center is a
+    minimum of the spline, a root of its first derivative where its second derivative is positive.
+    A weaker line on a stronger line's wing that makes no minimum of its own isn't found. Only the
+    centers come from the spectrum at its native resolution. Everything else is measured in the
+    spectrum convolved, in each order, with a Gaussian of the order's median Zemax resolution in
+    fiber 1 (:func:`_measure_convolved_lines`), as the CCF sees the lines.
+
+    In the convolved spectrum, every minimum has its own local continuum
+    (:func:`_calc_local_continuum`): the lower of the fluxes at the ends of its left and right wings.
+    Each wing runs from the minimum to the nearest minimum or maximum that is kept,
+    ``max_continuum_distance`` or the end of the convolved range, whichever is nearest. A minimum's
+    prominence is its topographic prominence divided by its local continuum: on each side, the
+    highest flux of the maxima between the minimum and the first lower minimum (or the end of the
+    range), and of those two the lower, minus the flux at the minimum. The minima whose prominence
+    is below ``min_prominence`` are small ripples, not lines. Each is dropped with a maximum next to
+    it: between two minima that are left, or a minimum and an end of the range, only the highest
+    maximum is kept (:func:`_drop_minima`). Dropping a minimum can change the continuum and
+    prominence of the minima next to it, so the prominences are measured again and the minima below
+    ``min_prominence`` dropped again, until there are none.
+
+    A native minimum is a line only if a kept minimum of the convolved spectrum is within
+    ``max_match_distance`` of it. This drops the minima of lines that blend into a neighbor at the
+    HISPEC resolution, the small ripples, and every minimum outside the HISPEC orders. The CCF picks
+    the lines it uses among the rest with :func:`filter_lines`.
+
+    Each line's values are measured about its center with its local continuum in the convolved
+    spectrum, taken at the kept maxima, so the wing of a line runs past the small ripples on it. The
+    depth is 1 minus the convolved flux at the center divided by the local continuum. The prominence
+    is that of the kept convolved minimum nearest the center. A single line is symmetric about its center, so at the same distance on either side
+    its flux is the same. A line whose sides don't match is several lines blended into one minimum,
+    or sits on the wing of a neighbor. With :math:`f` the convolved flux divided by the line's local
+    continuum in the convolved spectrum and :math:`\lambda_0` the center, the profile at a distance
+    :math:`x` splits into a symmetric part
+    :math:`f_\mathrm{sym}(x) = [f(\lambda_0 + x) + f(\lambda_0 - x)] / 2` and an antisymmetric part
+    :math:`f_\mathrm{asym}(x) = [f(\lambda_0 + x) - f(\lambda_0 - x)] / 2`. The asymmetry is the
+    integral of :math:`|f_\mathrm{asym}|` over the integral of :math:`|1 - f_\mathrm{sym}|`, both
+    from 0 out to where the flux on either side first rises to the local continuum
+    (:func:`_calc_symmetry_half_width`), so the wing of the side above the continuum is left out. It
+    is 0 for a symmetric line and at most 1, and NaN for a line whose center isn't below its
+    continuum. The tilt is :func:`calc_line_tilt`, with the line's width in the convolved spectrum as
+    its observed FWHM.
+
+    A line's width is its FWHM (:func:`_calc_fwhm`), the distance in km/s between the points on
+    either side where the flux is halfway between the center and the local continuum. For a
+    Gaussian line it is 2.355 times the Gaussian sigma. On each side it is the first point going
+    out from the center. It is NaN when the flux doesn't get to halfway on both sides, as for a
+    small line on the wing of a deep one.
+
+    ``max_continuum_distance`` and ``max_match_distance`` are velocities, so the lines don't depend
+    on the sampling as long as it resolves them.
+
+    Parameters
+    ----------
+    wave : np.ndarray
+        The wavelengths of the spectrum in microns, in strictly increasing order. They must cover
+        every HISPEC order of ``SPECTRAL_RESOLUTIONS`` with its padding (see
+        :func:`_measure_convolved_lines`).
+    flux : np.ndarray
+        The flux of the spectrum, in any unit.
+    min_prominence : float
+        The smallest prominence of a minimum of the convolved spectrum, relative to its local
+        continuum, that isn't a small ripple. 0 keeps every minimum.
+    max_continuum_distance : float
+        The farthest distance in m/s from a line's center at which its local continuum is looked
+        for on each side.
+    max_match_distance : float
+        The farthest distance in m/s between a minimum and a kept minimum of the convolved spectrum
+        for the minimum to be a line.
+
+    Returns
+    -------
+    centers : np.ndarray
+        The line centers in microns, in increasing order.
+    depths : np.ndarray
+        The depths of the lines below their local continuum in the convolved spectrum.
+    asymmetry : np.ndarray
+        The asymmetry of each line about its center in the convolved spectrum, 0 for a symmetric
+        line.
+    prominence : np.ndarray
+        The prominence of each line relative to its local continuum in the convolved spectrum.
+    line_width : np.ndarray
+        The FWHM of each line in km/s in the convolved spectrum, NaN where it can't be measured.
+    tilt : np.ndarray
+        The tilt of each line in the convolved spectrum, NaN where its FWHM can't be measured.
+    continuum : np.ndarray
+        The local continuum of each line in the convolved spectrum, in the unit of ``flux``.
+    """
+    # The minima are where the spline's slope is zero and its curvature is positive. Where the slope
+    # is zero over a whole interval, roots() returns the interval's start followed by a NaN, so the
+    # NaNs are dropped.
     spline = CubicSpline(wave, flux)
     roots = np.unique(spline.derivative().roots(extrapolate=False))
-    is_bottom = spline(roots, 2) > 0
-    bottoms = roots[is_bottom]
-    bottom_continuum = np.polyval(continuum_coeffs, bottoms)
-    bottom_depths = 1 - spline(bottoms) / bottom_continuum
-
-    # The prominence of each bottom is that of a peak of the negated flux at the spline's extrema
-    # and the two ends of the spectrum, which scipy finds by walking out to the first lower bottom.
-    terrain = -spline(np.concatenate([[wave[0]], roots, [wave[-1]]]))
-    bottom_index = 1 + np.flatnonzero(is_bottom)
-    bottom_prominence = scipy.signal.peak_prominences(terrain, bottom_index)[0] / bottom_continuum
-
-    keep = bottom_prominence >= _INIT_LINE_MIN_DEPTH
-    bottoms, bottom_depths, bottom_continuum, bottom_prominence = (
-        bottoms[keep],
-        bottom_depths[keep],
-        bottom_continuum[keep],
-        bottom_prominence[keep],
+    roots = roots[np.isfinite(roots)]
+    minima = roots[spline(roots, 2) > 0]
+    return _measure_convolved_lines(
+        spline,
+        wave,
+        minima,
+        min_prominence,
+        max_continuum_distance,
+        max_match_distance,
     )
-
-    # A bottom is symmetric when the continuum-normalized flux is the same at the same distance on
-    # either side. The asymmetry is the integral of the antisymmetric part of the profile over the
-    # integral of the symmetric part's absorption, out to _SYMMETRY_HALF_WIDTH. The distances are a
-    # fraction of the wavelength, which cancels in the ratio.
-    shift = np.linspace(0.0, _SYMMETRY_HALF_WIDTH, 200) / scipy.constants.c
-    f_red = spline(bottoms[:, None] * (1 + shift)) / bottom_continuum[:, None]
-    f_blue = spline(bottoms[:, None] * (1 - shift)) / bottom_continuum[:, None]
-    f_sym = 0.5 * (f_red + f_blue)
-    f_asym = 0.5 * (f_red - f_blue)
-    bottom_asymmetry = np.trapezoid(np.abs(f_asym), shift, axis=1) / np.trapezoid(
-        np.abs(1.0 - f_sym),
-        shift,
-        axis=1,
-    )
-
-    # The stretches of positive curvature between inflection points that hold no bottom.
-    inflections = np.unique(spline.derivative(2).roots(extrapolate=False))
-    lo, hi = inflections[:-1], inflections[1:]
-    positive = spline(0.5 * (lo + hi), 2) > 0
-    no_bottom = np.searchsorted(roots, hi) == np.searchsorted(roots, lo)
-    lo, hi = lo[positive & no_bottom], hi[positive & no_bottom]
-
-    # A cubic spline's curvature is linear between samples, so its largest value in a stretch is at a
-    # sample, and every stretch of positive curvature holds at least one sample.
-    wing_lines = np.array(
-        [
-            wave[a:b][np.argmax(spline(wave[a:b], 2))]
-            for a, b in zip(np.searchsorted(wave, lo), np.searchsorted(wave, hi))
-        ],
-    )
-    wing_continuum = np.polyval(continuum_coeffs, wing_lines)
-    curvature_depths = (
-        spline(wing_lines, 2)
-        * (wing_lines * _WING_LINE_SIGMA / scipy.constants.c) ** 2
-        / wing_continuum
-    )
-    keep = curvature_depths >= _INIT_LINE_MIN_DEPTH
-    wing_lines, wing_continuum, wing_prominence = (
-        wing_lines[keep],
-        wing_continuum[keep],
-        curvature_depths[keep],
-    )
-    wing_depths = 1 - spline(wing_lines) / wing_continuum
-
-    centers = np.concatenate([bottoms, wing_lines])
-    depths = np.concatenate([bottom_depths, wing_depths])
-    asymmetry = np.concatenate([bottom_asymmetry, np.ones(len(wing_lines))])
-    prominence = np.concatenate([bottom_prominence, wing_prominence])
-    order = np.argsort(centers)
-    return centers[order], depths[order], asymmetry[order], prominence[order]
 
 
 def filter_blended_lines(
     line_mask: LineMask,
-    min_separation: float,
-    max_blend_ratio: float,
-    min_depth: float,
-    max_asymmetry: float,
+    vsini: float,
+    max_blend_ratio: float | None,
+    min_depth: float | None,
+    max_asymmetry: float | None,
+    max_line_width: float | None = np.inf,
+    min_prominence: float | None = 0.0,
+    min_line_sep: float = 0.0,
 ) -> LineMask:
-    """
-    Returns the lines of a mask that are neither blended, shallow nor asymmetric.
+    r"""
+    Returns the lines of a mask that are neither small ripples, close to another line, blended, shallow, asymmetric nor wide.
 
-    A line is blended when another line of the mask within ``min_separation`` of it has a prominence
-    larger than ``max_blend_ratio`` times the line's own depth, the depth being the line's weight.
-    The neighbor's prominence is its own depth without the wing it may sit on (see
-    :func:`find_stellar_lines`), so a small ripple on the wing of a deep line doesn't blend it. The blends are found
-    among all the lines of the mask, before the lines shallower than ``min_depth`` or more asymmetric
-    than ``max_asymmetry`` are dropped, so that a neighbor that can't be used itself still rejects a
-    line. Both lines of a blended pair of similar depth are rejected. An asymmetric line (see
-    :func:`find_stellar_lines`) is several lines blended into one minimum, or a line on another
-    line's wing.
+    The lines whose prominence is below ``min_prominence`` are dropped first, so that a small ripple
+    on another line's wing doesn't count as a neighbor in the separation cut or the blend test.
 
-    With ``min_separation`` and ``min_depth`` both 0 and ``max_asymmetry`` infinite, every line
-    whose weight isn't negative is kept.
+    Of every two neighboring lines closer than ``min_line_sep``, both are rejected, whatever their
+    depths. Like the blend test, the separation cut is applied among all the remaining lines of the
+    mask, so a neighbor that a later cut rejects still rejects a line.
+
+    The blend test models each line as a Gaussian as it is observed. A line's observed FWHM is
+    :math:`W = \sqrt{w^2 + (v \sin i)^2}`, with :math:`w` its ``LINE_WIDTH``. For a PHOENIX mask,
+    ``LINE_WIDTH`` is already measured at the HISPEC resolution, so vsini is the only broadening
+    left. Convolving a Gaussian line keeps its area, so its
+    observed depth is its depth times :math:`w / W`. A neighbor
+    :math:`j` at a distance :math:`\Delta v` blends line :math:`i` when its modeled absorption at
+    the near half maximum of line :math:`i`,
+
+    .. math::
+
+        P_j \frac{w_j}{W_j} \exp\left(-4 \ln 2 \, \frac{\max(|\Delta v| - W_i / 2, 0)^2}{W_j^2}\right),
+
+    is more than ``max_blend_ratio`` times the observed depth of line :math:`i`,
+    :math:`d_i w_i / W_i`. :math:`P_j` is the neighbor's prominence, its depth without the wing of
+    a deeper line it may sit on (see :func:`find_stellar_lines`), so a small ripple on the wing of a
+    deep line doesn't blend it, and :math:`d_i` is the line's weight. The neighbors are looked for
+    within ``_BLEND_SEARCH_DISTANCE``. The blends are found among all the remaining lines of the mask,
+    before the lines shallower than ``min_depth``, more asymmetric than ``max_asymmetry`` or wider
+    than ``max_line_width`` are dropped, so that a neighbor that can't be used itself still rejects
+    a line. An asymmetric line (see :func:`find_stellar_lines`) is several lines blended into one
+    minimum.
+
+    A line or neighbor whose width is NaN rejects the line. Each cut is skipped when the mask
+    doesn't have the column it needs: the prominence cut without ``PROMINENCE``, the asymmetry cut
+    without ``ASYMMETRY``, and the blend test and width cut without ``LINE_WIDTH``. Without
+    ``PROMINENCE``, the blend test takes a neighbor's weight as its prominence.
 
     Parameters
     ----------
     line_mask : LineMask
-        The line mask, whose weights are the line depths.
-    min_separation : float
-        The distance in m/s within which another line can blend a line.
-    max_blend_ratio : float
-        The largest prominence of a neighbor within ``min_separation``, as a fraction of the line's
-        own depth, for which the line still counts as unblended.
-    min_depth : float
-        The smallest weight of a line that is kept.
-    max_asymmetry : float
-        The largest asymmetry of a line that is kept, 0 for a symmetric line.
+        The line mask, whose weights are the line depths, with its lines in increasing order of
+        ``CENTER``.
+    vsini : float
+        The projected rotation velocity of the star in m/s, which broadens every line in the
+        observed spectrum beyond its ``LINE_WIDTH``.
+    max_blend_ratio : float or None
+        The largest modeled absorption of a neighbor at a line's near half maximum, as a fraction of
+        the line's observed depth, for which the line still counts as unblended. ``None`` or
+        ``np.inf`` turns the test off.
+    min_depth : float or None
+        The smallest weight of a line that is kept. ``None`` or 0 turns the cut off.
+    max_asymmetry : float or None
+        The largest asymmetry of a line that is kept, 0 for a symmetric line. ``None`` or
+        ``np.inf`` turns the cut off.
+    max_line_width : float or None
+        The largest FWHM in km/s of a line that is kept (see :func:`find_stellar_lines`).
+        ``None`` or ``np.inf`` turns the cut off.
+    min_prominence : float or None
+        The smallest prominence of a line that is kept. ``None`` or 0 turns the cut off.
+    min_line_sep : float
+        The smallest distance in m/s from a line to its nearest neighbor for which the line is
+        kept. 0 turns the cut off.
 
     Returns
     -------
     LineMask
         The rows of ``line_mask`` whose lines are kept.
     """
-    centers, rows_of_line = np.unique(line_mask.centers, return_inverse=True)
-    depths = np.zeros(len(centers))
-    depths[rows_of_line] = line_mask.weights
-    prominences = np.zeros(len(centers))
-    prominences[rows_of_line] = line_mask.prominence
+    if min_prominence is not None and "PROMINENCE" in line_mask.colnames:
+        line_mask = line_mask[line_mask["PROMINENCE"] >= min_prominence]
 
-    # The most prominent other line within min_separation of each line, on either side.
-    lo = np.searchsorted(centers, centers * (1 - min_separation / scipy.constants.c))
-    hi = np.searchsorted(centers, centers * (1 + min_separation / scipy.constants.c))
-    neighbor_depths = np.array(
-        [
-            max(
-                prominences[lo[i] : i].max(initial=0.0),
-                prominences[i + 1 : hi[i]].max(initial=0.0),
+    centers = line_mask["CENTER"].data
+    depths = line_mask["WEIGHT"].data
+    keep = np.ones(len(line_mask), dtype=bool)
+    if min_depth is not None:
+        keep &= depths >= min_depth
+
+    # Both lines of every neighboring pair closer than min_line_sep
+    separation = np.diff(centers) / centers[:-1] * scipy.constants.c
+    is_close = separation < min_line_sep
+    keep &= ~(np.r_[is_close, False] | np.r_[False, is_close])
+
+    if "LINE_WIDTH" in line_mask.colnames:
+        if "PROMINENCE" in line_mask.colnames:
+            prominences = line_mask["PROMINENCE"].data
+        else:
+            prominences = depths
+        width = 1e3 * line_mask["LINE_WIDTH"].data
+        observed_width = np.sqrt(width**2 + vsini**2)
+        observed_prominence = prominences * width / observed_width
+        observed_depth = depths * width / observed_width
+
+        # The largest modeled absorption of a neighbor at each line's near half maximum
+        if max_blend_ratio is not None:
+            lo = np.searchsorted(
+                centers,
+                centers * (1 - _BLEND_SEARCH_DISTANCE / scipy.constants.c),
             )
-            for i in range(len(centers))
-        ],
-    )
+            hi = np.searchsorted(
+                centers,
+                centers * (1 + _BLEND_SEARCH_DISTANCE / scipy.constants.c),
+            )
+            neighbor_absorption = np.zeros(len(centers))
+            for i in range(len(centers)):
+                neighbors = np.r_[lo[i] : i, i + 1 : hi[i]]
+                if len(neighbors) == 0:
+                    continue
+                distance = np.abs(centers[neighbors] / centers[i] - 1) * scipy.constants.c
+                reach = np.maximum(distance - 0.5 * observed_width[i], 0.0)
+                neighbor_absorption[i] = np.max(
+                    observed_prominence[neighbors]
+                    * np.exp(-4 * np.log(2) * reach**2 / observed_width[neighbors] ** 2),
+                )
+            keep &= neighbor_absorption <= max_blend_ratio * observed_depth
 
-    keep = (neighbor_depths <= max_blend_ratio * depths) & (depths >= min_depth)
-    return line_mask[keep[rows_of_line] & (line_mask.asymmetry <= max_asymmetry)]
+        if max_line_width is None:
+            max_line_width = np.inf
+        if np.isfinite(max_line_width):
+            keep &= line_mask["LINE_WIDTH"] <= max_line_width
+
+    if max_asymmetry is not None and "ASYMMETRY" in line_mask.colnames:
+        keep &= line_mask["ASYMMETRY"] <= max_asymmetry
+    return line_mask[keep]
+
+
+def calc_line_tilt(
+    wave: np.ndarray,
+    flux: np.ndarray,
+    centers: np.ndarray,
+    observed_width: np.ndarray,
+) -> np.ndarray:
+    r"""
+    Returns the tilt of each line in a spectrum broadened as it is observed.
+
+    The spectrum is interpolated with a cubic spline. Each line's window runs ``_TILT_WINDOW_WIDTHS``
+    times its observed FWHM :math:`W` on either side of its center :math:`\lambda_0`, from
+    :math:`\lambda_0 - h` to :math:`\lambda_0 + h`. A straight line is fit to the spline over the
+    whole window by least squares, so its change in flux across the window is
+    :math:`s = (3 / h^2) \int (\lambda - \lambda_0) F \, d\lambda`, taken exactly from the spline's
+    antiderivatives. With :math:`F_-`, :math:`F_+` and :math:`F_0` the flux at the window's two edges
+    and at the center, the tilt is
+
+    .. math::
+
+        \frac{|s|}{(F_- + F_+) / 2 - F_0},
+
+    the slope across the window relative to the line's depth below the edges' average. A symmetric
+    dip doesn't change the fit's slope, so the tilt measures only what slopes under the line, such
+    as the wing of a neighbor, which a Gaussian fit to its CCF can't follow. The tilt is ``np.inf``
+    when the center isn't below the edges' average.
+
+    Parameters
+    ----------
+    wave : np.ndarray
+        The wavelengths of the broadened spectrum in microns, in strictly increasing order.
+    flux : np.ndarray
+        The broadened spectrum, in any unit.
+    centers : np.ndarray
+        The centers of the lines in microns, at the same velocity as ``wave``, with their windows
+        within its range.
+    observed_width : np.ndarray
+        The observed FWHM of each line in m/s.
+
+    Returns
+    -------
+    np.ndarray
+        The tilt of each line.
+    """
+    spline = CubicSpline(wave, flux)
+    first_integral = spline.antiderivative()
+    second_integral = first_integral.antiderivative()
+    # The half width h of each line's window in microns, and its two edges
+    half_width = _TILT_WINDOW_WIDTHS * observed_width / scipy.constants.c * centers
+    lo = centers - half_width
+    hi = centers + half_width
+    # The integral of (wave - center) * flux over the window, by parts
+    moment = half_width * (first_integral(hi) + first_integral(lo)) - (
+        second_integral(hi) - second_integral(lo)
+    )
+    # The least-squares fit's change in flux across the window
+    flux_change = 3.0 * moment / half_width**2
+    depth = 0.5 * (spline(lo) + spline(hi)) - spline(centers)
+    # A center that isn't below the window's edges is no dip, so its tilt is infinite
+    tilt = np.full(len(centers), np.inf)
+    is_dip = depth > 0
+    tilt[is_dip] = np.abs(flux_change[is_dip]) / depth[is_dip]
+    return tilt
 
 
 def drop_lines_off_usable_pixels(
@@ -465,8 +1087,9 @@ def drop_lines_off_usable_pixels(
         wave, usable = wave[::-1], usable[::-1]
 
     half_width = 0.5 * line_width / scipy.constants.c
-    lowest = line_mask.centers * (1.0 - half_width) * (1.0 + vel_min / scipy.constants.c)
-    highest = line_mask.centers * (1.0 + half_width) * (1.0 + vel_max / scipy.constants.c)
+    centers = line_mask["CENTER"].data
+    lowest = centers * (1.0 - half_width) * (1.0 + vel_min / scipy.constants.c)
+    highest = centers * (1.0 + half_width) * (1.0 + vel_max / scipy.constants.c)
     # The pixel at or just below each line's lowest wavelength, and the one at or just above its highest.
     first = np.searchsorted(wave, lowest, side="right") - 1
     last = np.searchsorted(wave, highest, side="left")
@@ -518,14 +1141,15 @@ def drop_order_edge_lines(
         The lines that stay inside the order.
     """
     half_width = 0.5 * line_width_m_s / scipy.constants.c
+    centers = mask_lines["CENTER"].data
     lowest = (
-        mask_lines.centers
+        centers
         * (1.0 - half_width)
         * (1.0 + v_min_m_s / scipy.constants.c)
         / (1.0 + vel_bc / scipy.constants.c)
     )
     highest = (
-        mask_lines.centers
+        centers
         * (1.0 + half_width)
         * (1.0 + v_max_m_s / scipy.constants.c)
         / (1.0 + vel_bc / scipy.constants.c)
@@ -542,31 +1166,41 @@ def filter_lines(
     vsini: float,
     rvsys: float,
     line_width: float = 0.0,
-    blend_separation: float = 0.0,
-    max_blend_ratio: float = 0.1,
-    min_depth: float = 0.0,
-    max_asymmetry: float = np.inf,
+    max_blend_ratio: float | None = 0.1,
+    min_depth: float | None = 0.0,
+    max_asymmetry: float | None = np.inf,
+    max_tilt: float | None = np.inf,
+    max_line_width: float | None = np.inf,
+    min_prominence: float | None = 0.0,
+    min_line_sep: float = 0.0,
 ) -> dict[int, LineMask]:
     """
     Returns the lines of a mask that the line-mask CCF uses in each echelle order of one fiber of a spectrum.
 
-    The lines are filtered in two steps:
+    The lines are filtered in each order in three steps. A line's observed wavelength is its center
+    at ``rvsys``, without the barycentric velocity.
 
-    1. :func:`filter_blended_lines` rejects the blended, shallow and asymmetric lines of the whole
-       mask. A line is blended when a line within ``blend_separation + 2 vsini`` of it has a
-       prominence larger than ``max_blend_ratio`` times its depth; ``2 vsini`` is the full width of
-       the rotation profile. A line is shallow when its weight, its depth for a PHOENIX mask, is below
-       ``min_depth``, and asymmetric when its asymmetry (see :func:`find_stellar_lines`) is above
-       ``max_asymmetry``.
-    2. In each order, :func:`drop_lines_off_usable_pixels` drops the lines that run off the order or
-       onto a bad pixel at any observed velocity within ``rvsys`` plus or minus
-       ``MAX_BERV_M_S + vel_half_window``. A good pixel has a finite wavelength, flux and error, a
-       positive error, and no ``DO_NOT_USE`` flag.
+    1. :func:`filter_blended_lines` drops the lines whose prominence is below ``min_prominence``,
+       and then rejects the lines closer than ``min_line_sep`` to a neighbor and the blended,
+       shallow, asymmetric and wide lines, with each line broadened by ``vsini``. The widths of a PHOENIX mask are measured at the HISPEC resolution (see
+       :func:`find_stellar_lines`), so they already hold the instrument's broadening. A line is shallow when its weight, its depth
+       for a PHOENIX mask, is below ``min_depth``, asymmetric when its asymmetry (see
+       :func:`find_stellar_lines`) is above ``max_asymmetry``, and wide when its FWHM is above
+       ``max_line_width``. The prominence and asymmetry cuts are skipped when the mask has no
+       ``PROMINENCE`` or ``ASYMMETRY``, and the blend test and width cut when it has no
+       ``LINE_WIDTH``.
+    2. The lines whose ``TILT``, measured when the mask was made (see :func:`find_stellar_lines`),
+       is above ``max_tilt`` or NaN are dropped. The cut is skipped when the mask has no ``TILT``.
+    3. :func:`drop_lines_off_usable_pixels` drops the lines that run off the order or onto a bad
+       pixel at any observed velocity within ``rvsys`` plus or minus ``MAX_BERV_M_S +
+       vel_half_window``. A good pixel has a finite wavelength, flux and error, a positive error,
+       and no DQ flag, as in the CCF.
 
-    The velocity range of step 2 depends on neither the exposure's barycentric velocity nor the
+    The velocity range of step 3 depends on neither the exposure's barycentric velocity nor the
     center of the CCF grid, so a star uses the same lines at every epoch as long as its wavelength
     solution and bad pixels don't change. A CCF grid centered more than ``MAX_BERV_M_S`` from
-    ``rvsys`` can still run lines off their order.
+    ``rvsys`` can still run lines off their order. The line centers and widths stay those of the
+    mask.
 
     Parameters
     ----------
@@ -587,15 +1221,25 @@ def filter_lines(
         The systemic RV of the star in m/s.
     line_width : float
         The full width of each line in m/s (0 for delta lines).
-    blend_separation : float
-        The distance in m/s within which another line can blend a line, before ``2 vsini`` is added.
-    max_blend_ratio : float
-        The largest depth of a neighbor within the blend distance, as a fraction of the line's own
-        depth, for which the line still counts as unblended.
-    min_depth : float
-        The smallest weight of a line that is kept.
-    max_asymmetry : float
-        The largest asymmetry of a line that is kept, 0 for a symmetric line.
+    max_blend_ratio : float or None
+        The largest modeled absorption of a neighbor at a line's near half maximum, as a fraction of
+        the line's observed depth, for which the line still counts as unblended (see
+        :func:`filter_blended_lines`). ``None`` or ``np.inf`` turns the test off.
+    min_depth : float or None
+        The smallest weight of a line that is kept. ``None`` or 0 turns the cut off.
+    max_asymmetry : float or None
+        The largest asymmetry of a line that is kept, 0 for a symmetric line. ``None`` or
+        ``np.inf`` turns the cut off.
+    max_tilt : float or None
+        The largest tilt of a line that is kept (see :func:`calc_line_tilt`). ``None`` or ``np.inf``
+        turns the cut off.
+    max_line_width : float or None
+        The largest FWHM in km/s of a line that is kept. ``None`` or ``np.inf`` turns the cut off.
+    min_prominence : float or None
+        The smallest prominence of a line that is kept. ``None`` or 0 turns the cut off.
+    min_line_sep : float
+        The smallest distance in m/s from a line to its nearest neighbor for which the line is
+        kept (see :func:`filter_blended_lines`). 0 turns the cut off.
 
     Returns
     -------
@@ -608,7 +1252,8 @@ def filter_lines(
     dq = getattr(model, f"SPEC_DQ_FIB{fiber}", None)
     err = np.ones_like(spec) if err is None else np.asarray(err, dtype=float)
     dq = np.zeros(spec.shape, dtype=np.uint32) if dq is None else np.asarray(dq, dtype=np.uint32)
-    valid = np.isfinite(wave) & np.isfinite(spec) & ((dq & DQ_FLAGS["DO_NOT_USE"]) == 0)
+    # A pixel with any DQ flag is bad, as in the CCF (rv_per_chunks_line_mask)
+    valid = np.isfinite(wave) & np.isfinite(spec) & (dq == 0)
     # A noiseless spectrum has zero errors, which would otherwise mark every pixel bad.
     err, _ = get_noiseless_errors(
         err,
@@ -618,21 +1263,45 @@ def filter_lines(
     )
     good = valid & np.isfinite(err) & (err > 0)
 
-    unblended = filter_blended_lines(
-        line_mask,
-        blend_separation + 2.0 * vsini,
-        max_blend_ratio,
-        min_depth,
-        max_asymmetry,
-    )
+    if max_tilt is None:
+        max_tilt = np.inf
+    cut_tilt = np.isfinite(max_tilt) and "TILT" in line_mask.colnames
+
+    # A line's observed wavelength at rvsys, without the barycentric velocity
+    rv_factor = 1.0 + rvsys / scipy.constants.c
+    centers = line_mask["CENTER"].data * rv_factor
+    # How far past an order's ends a line can be and still be a neighbor of one it keeps
+    reach = 1.0 + (MAX_BERV_M_S + vel_half_window + _BLEND_SEARCH_DISTANCE) / scipy.constants.c
     order_vec = list(model.make_order_vec())
     vel_min = rvsys - MAX_BERV_M_S - vel_half_window
     vel_max = rvsys + MAX_BERV_M_S + vel_half_window
     lines_by_order = {}
     for order in orders:
         row = order_vec.index(order)
+        order_wave = wave[row][np.isfinite(wave[row])]
+        near = (centers >= order_wave.min() / reach) & (centers <= order_wave.max() * reach)
+        order_lines = line_mask[near]
+
+        # 1. The separation, blend, depth, asymmetry and width cuts, with each line broadened by vsini
+        unblended = filter_blended_lines(
+            order_lines,
+            vsini,
+            max_blend_ratio,
+            min_depth,
+            max_asymmetry,
+            max_line_width,
+            min_prominence,
+            min_line_sep,
+        )
+
+        # 2. The tilt cut, with the tilt the mask holds
+        kept = unblended
+        if cut_tilt:
+            kept = kept[kept["TILT"] <= max_tilt]
+
+        # 3. The lines that stay on usable pixels
         lines_by_order[order] = drop_lines_off_usable_pixels(
-            unblended,
+            kept,
             wave[row],
             good[row],
             vel_min,
@@ -643,105 +1312,126 @@ def filter_lines(
 
 
 def plot_line_mask(
-    line_mask: LineMask,
-    wave: np.ndarray,
-    flux: np.ndarray,
-    mask_blend_separation: float,
-    mask_max_blend_ratio: float,
-    mask_min_depth: float,
-    mask_max_asymmetry: float,
+    line_mask: LineMask | str | Path,
+    wave: np.ndarray | u.Quantity,
+    flux: np.ndarray | u.Quantity,
+    filtered_mask: LineMask | str | Path | None = None,
     title: str = "Line mask",
-    continuum_degree: int = 6,
+    convolved: bool = True,
 ) -> go.Figure:
     """
     Plots the lines of a mask over a stellar template and returns the interactive Plotly figure.
 
-    The template between ``_WAVE_MIN`` and ``_WAVE_MAX`` is divided by its continuum, fit the same way
-    :func:`find_stellar_lines` fits it for :func:`make_line_mask_from_template`, so the continuum is
-    at 1. Each mask line is a vertical stick from 1 down to 1 minus its weight, so for a mask whose
-    weights are depths the stick ends at the bottom of the line in the template.
-    The lines that :func:`filter_blended_lines` keeps with the given settings are red, and the lines
-    it rejects are gray. Hovering over the bottom of a stick shows the line's center and weight.
+    The template is plotted in its own flux unit, with no continuum divided out. With ``convolved``,
+    it is plotted convolved in each order with the Gaussian of the order's median Zemax resolution
+    (:func:`_convolve_order`), as :func:`find_stellar_lines` measures the lines, and otherwise at
+    its native resolution. Where two orders overlap, both are plotted. Each mask line is a vertical
+    stick from its ``CONTINUUM`` down to ``CONTINUUM`` times 1 minus its weight. The weights and
+    continua of a PHOENIX mask are measured in the convolved template, so a stick ends at its line's
+    center in the convolved template, and is shorter than its line in the template at its native
+    resolution. Hovering over the bottom of a stick shows the line's center and weight.
 
-    The four filter settings are those of
-    :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`, in the
-    same units, so the plot shows the lines the CCF uses with the same values.
+    Without ``filtered_mask``, every line of ``line_mask`` is red. With it, the lines of
+    ``line_mask`` whose centers are in ``filtered_mask`` are red, and the others are gray. Lines of
+    ``filtered_mask`` that aren't in ``line_mask`` aren't plotted. The plot does no filtering of its
+    own. Make ``filtered_mask`` with :func:`filter_blended_lines`, or stack the per-order masks of
+    :func:`filter_lines` with ``astropy.table.vstack``.
 
     Only the part of the template within the wavelength range of the mask is plotted. Write the
     figure with ``fig.write_html(path)`` or show it with ``fig.show()``. For a PHOENIX mask::
 
         wave, flux = get_phoenix_template(params)
-        fig = plot_line_mask(make_line_mask_from_template(params), wave.to_value(u.micron), flux.value, 10.0, 0.1, 0.1, 0.01)
+        line_mask = make_line_mask_from_template(params)
+        filtered_mask = filter_blended_lines(line_mask, 0.0, 0.1, 0.02, 0.075, 5.0, 0.01)
+        fig = plot_line_mask(line_mask, wave, flux, filtered_mask)
 
     Parameters
     ----------
-    line_mask : LineMask
-        The line mask, whose weights are the line depths.
-    wave : np.ndarray
-        The vacuum wavelengths of the template in microns, in strictly increasing order.
-    flux : np.ndarray
-        The flux of the template, in any unit.
-    mask_blend_separation : float
-        The distance in km/s within which another line can blend a line.
-    mask_max_blend_ratio : float
-        The largest depth of a neighbor within ``mask_blend_separation``, as a fraction of the
-        line's own depth, for which the line still counts as unblended.
-    mask_min_depth : float
-        The smallest weight of a line that is kept.
-    mask_max_asymmetry : float
-        The largest asymmetry of a line that is kept, 0 for a symmetric line.
+    line_mask : LineMask, str or Path
+        The line mask or the path of its ``.mask.fits`` file, filtered or not, whose weights are the
+        line depths, with a ``CONTINUUM`` column in the unit of ``flux``.
+    wave : np.ndarray or astropy.units.Quantity
+        The vacuum wavelengths of the template, in strictly increasing order, in microns or as a
+        Quantity of any length unit. With ``convolved``, they must cover every HISPEC order of
+        ``SPECTRAL_RESOLUTIONS`` and the Gaussian kernel past its ends.
+    flux : np.ndarray or astropy.units.Quantity
+        The flux of the template, in the unit of the mask's ``CONTINUUM``. A Quantity, such as the
+        flux of :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template` for a PHOENIX mask,
+        is used in its own unit.
+    filtered_mask : LineMask, str, Path or None
+        The lines of ``line_mask`` that are kept, as a mask or the path of its ``.mask.fits`` file.
+        ``None`` plots every line of ``line_mask`` the same way.
     title : str
         The title of the figure.
-    continuum_degree : int
-        The degree of the polynomial continuum, the one the mask was made with.
+    convolved : bool
+        Whether to plot the template convolved to the median Zemax resolution of each order instead
+        of at its native resolution.
 
     Returns
     -------
     go.Figure
         The figure.
     """
-    centers = line_mask.centers
-    weights = line_mask.weights
-    kept_mask = filter_blended_lines(
-        line_mask,
-        1000.0 * mask_blend_separation,
-        mask_max_blend_ratio,
-        mask_min_depth,
-        mask_max_asymmetry,
-    )
-    kept = np.isin(centers, kept_mask.centers)
+    if isinstance(line_mask, (str, Path)):
+        line_mask = LineMask.load(line_mask)
+    if isinstance(wave, u.Quantity):
+        wave = wave.to_value(u.micron)
+    if isinstance(flux, u.Quantity):
+        flux = flux.value
+    centers = line_mask["CENTER"].data
+    weights = line_mask["WEIGHT"].data
+    continuum = line_mask["CONTINUUM"].data
+    if filtered_mask is None:
+        groups = [(f"Lines ({len(centers)})", "crimson", np.ones(len(centers), dtype=bool))]
+    else:
+        if isinstance(filtered_mask, (str, Path)):
+            filtered_mask = LineMask.load(filtered_mask)
+        kept = np.isin(centers, filtered_mask["CENTER"].data)
+        groups = [
+            (f"Kept ({np.count_nonzero(kept)})", "crimson", kept),
+            (f"Rejected ({np.count_nonzero(~kept)})", "darkgray", ~kept),
+        ]
 
-    in_band = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
-    continuum_coeffs = np.polyfit(wave[in_band], flux[in_band], continuum_degree)
-    in_range = (wave >= centers[0]) & (wave <= centers[-1])
+    if convolved:
+        # Each order's convolved template, with a NaN between orders to break the line
+        spline = CubicSpline(wave, flux)
+        plot_wave = []
+        plot_flux = []
+        for order_values in SPECTRAL_RESOLUTIONS[_RESOLUTION_FIBER].values():
+            grid, order_flux = _convolve_order(spline, wave, order_values, 0.0)
+            plot_wave.extend([grid, [np.nan]])
+            plot_flux.extend([order_flux, [np.nan]])
+        wave = np.concatenate(plot_wave)
+        flux = np.concatenate(plot_flux)
+        name = "Template convolved to the HISPEC resolution"
+    else:
+        name = "Template"
+    in_range = np.isnan(wave) | ((wave >= centers[0]) & (wave <= centers[-1]))
     wave = wave[in_range]
     flux = flux[in_range]
-    norm_flux = flux / np.polyval(continuum_coeffs, wave)
 
     fig = go.Figure()
     fig.add_trace(
         go.Scattergl(
             x=wave.astype(np.float32),
-            y=norm_flux.astype(np.float32),
+            y=flux.astype(np.float32),
             mode="lines",
             line={"color": "black", "width": 1},
-            name="Template / continuum",
+            name=name,
             hoverinfo="skip",
         ),
     )
 
-    # One stick per line from 1 down to 1 - weight, drawn as a single trace with NaN breaks, and a
-    # hoverable dot at the bottom of each stick.
-    for name, color, select in (
-        (f"Kept ({np.count_nonzero(kept)})", "crimson", kept),
-        (f"Rejected ({np.count_nonzero(~kept)})", "darkgray", ~kept),
-    ):
+    # One stick per line from its continuum down to continuum * (1 - weight), drawn as a single trace
+    # with NaN breaks, and a hoverable dot at the bottom of each stick.
+    for name, color, select in groups:
         x = centers[select]
-        y = 1 - weights[select]
+        top = continuum[select]
+        y = top * (1 - weights[select])
         fig.add_trace(
             go.Scattergl(
                 x=np.repeat(x, 3),
-                y=np.ravel(np.column_stack([np.ones(len(x)), y, np.full(len(x), np.nan)])),
+                y=np.ravel(np.column_stack([top, y, np.full(len(x), np.nan)])),
                 mode="lines",
                 line={"color": color, "width": 1},
                 name=name,
@@ -763,12 +1453,9 @@ def plot_line_mask(
         )
 
     fig.update_layout(
-        title=(
-            f"{title}: blend separation {mask_blend_separation:g} km/s, "
-            f"blend ratio {mask_max_blend_ratio:g}, min depth {mask_min_depth:g}, max asymmetry {mask_max_asymmetry:g}"
-        ),
+        title=title,
         xaxis_title="Vacuum wavelength (um)",
-        yaxis_title="Flux / continuum",
+        yaxis_title="Flux",
         hovermode="closest",
         template="plotly_white",
     )
@@ -777,10 +1464,10 @@ def plot_line_mask(
 
 def get_line_mask_path(params: dict) -> Path:
     """
-    Returns the path of the line mask of a PHOENIX model, next to its PHOENIX download.
+    Returns the path of the line mask of a PHOENIX model in ``line_masks/stars/`` under the HISPEC DRP cache.
 
-    The mask is ``<PHOENIX file stem>.mask.fits``. The PHOENIX spectrum is downloaded if it isn't
-    cached.
+    The mask is ``<PHOENIX file stem>.mask.fits`` (see `~hispecdrp.utils.cache.get_cache_dir`). The
+    PHOENIX spectrum is downloaded if it isn't cached.
 
     Parameters
     ----------
@@ -794,34 +1481,47 @@ def get_line_mask_path(params: dict) -> Path:
         The path of the mask file. The file exists only once the mask has been made.
     """
     spectrum_path = download_phoenix(params)
-    return spectrum_path.with_name(spectrum_path.stem + ".mask.fits")
+    return Path(get_cache_dir()) / "line_masks" / "stars" / (spectrum_path.stem + ".mask.fits")
 
 
 def make_line_mask_from_template(
     params: dict,
+    min_prominence: float = 0.01,
+    max_match_distance: float = _MAX_MATCH_DISTANCE,
     use_cached: bool = True,
-    continuum_degree: int = 6,
 ) -> LineMask:
     """
     Makes the intrinsic line mask of a PHOENIX model, saves it and returns it.
 
-    The lines are every line that :func:`find_stellar_lines` finds in the PHOENIX spectrum between
-    ``_WAVE_MIN`` and ``_WAVE_MAX``, at its native resolution, blended or not, including the lines
-    on another line's wing. Each line's weight is its depth below one polynomial continuum fit to
-    the spectrum over that whole range, BSPEC and RSPEC together, and the mask also holds each
-    line's asymmetry. The mask is saved at :func:`get_line_mask_path`.
+    The lines are every minimum of the PHOENIX spectrum between ``_WAVE_MIN`` and ``_WAVE_MAX``, at
+    its native resolution, that is within ``max_match_distance`` of a minimum at least
+    ``min_prominence`` prominent of the spectrum at the median Zemax resolution of its HISPEC order
+    (:func:`find_stellar_lines`). Each line's weight is its depth below its local continuum, and the
+    mask also holds each line's asymmetry, prominence, width, tilt and local continuum, all measured
+    in the spectrum convolved to that resolution. The continuum is in the unit of the PHOENIX flux. The SED stays in, as it does in the observed spectrum. The mask's meta holds the PHOENIX file and
+    each PHOENIX parameter as ``phoenix_<name>``, with the defaults of
+    :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template` for those ``params`` leaves
+    out. The mask is saved at :func:`get_line_mask_path`.
 
     Parameters
     ----------
     params : dict
         The PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
         :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template`.
+    min_prominence : float
+        The smallest prominence of a minimum of the convolved spectrum, relative to its local
+        continuum, that isn't a small ripple, passed to :func:`find_stellar_lines`. 0 keeps every
+        minimum.
+    max_match_distance : float
+        The farthest distance in m/s between a minimum and a kept minimum of the convolved spectrum
+        for the minimum to be a line, passed to :func:`find_stellar_lines`.
     use_cached : bool
-        Whether to load the saved mask when there is one made by :func:`find_stellar_lines` with the
-        current ``_INIT_LINE_MIN_DEPTH``, ``_WING_LINE_SIGMA``, ``_SYMMETRY_HALF_WIDTH`` and
-        ``continuum_degree``, instead of making it again.
-    continuum_degree : int
-        The degree of the polynomial continuum that :func:`find_stellar_lines` fits.
+        Whether to load the saved mask when there is one made by :func:`find_stellar_lines` with a
+        ``CONTINUUM`` column, the same ``min_prominence`` and ``max_match_distance``, the current
+        ``_RESOLUTION_FIBER``, ``_KERNEL_HALF_WIDTH_SIGMAS``, ``_MAX_CONTINUUM_DISTANCE``,
+        ``_CONTINUUM_STEP`` and ``_TILT_WINDOW_WIDTHS``, the current definitions of the continuum,
+        the asymmetry, the line width and the tilt, and the PHOENIX parameters
+        in its meta, instead of making it again.
 
     Returns
     -------
@@ -829,14 +1529,25 @@ def make_line_mask_from_template(
         The intrinsic line mask.
     """
     path = get_line_mask_path(params)
+    params = {**_DEFAULT_PHOENIX_PARAMS, **params}
+    phoenix_meta = {f"phoenix_{name}": params[name] for name in _PHOENIX_PARAMS}
     if use_cached and path.exists():
         line_mask = LineMask.load(path)
         if (
-            line_mask.metadata.get("line_finder") == "find_stellar_lines"
-            and line_mask.metadata.get("min_depth") == _INIT_LINE_MIN_DEPTH
-            and line_mask.metadata.get("wing_line_sigma_m_s") == _WING_LINE_SIGMA
-            and line_mask.metadata.get("symmetry_half_width_m_s") == _SYMMETRY_HALF_WIDTH
-            and line_mask.metadata.get("continuum_degree") == continuum_degree
+            all(line_mask.meta.get(key) == value for key, value in phoenix_meta.items())
+            and line_mask.meta.get("line_finder") == "find_stellar_lines"
+            and line_mask.meta.get("min_prominence") == min_prominence
+            and line_mask.meta.get("max_match_distance_m_s") == max_match_distance
+            and line_mask.meta.get("resolution_fiber") == _RESOLUTION_FIBER
+            and line_mask.meta.get("kernel_half_width_sigmas") == _KERNEL_HALF_WIDTH_SIGMAS
+            and line_mask.meta.get("continuum") == _CONTINUUM_DEFINITION
+            and line_mask.meta.get("asymmetry") == _ASYMMETRY_DEFINITION
+            and line_mask.meta.get("max_continuum_distance_m_s") == _MAX_CONTINUUM_DISTANCE
+            and line_mask.meta.get("continuum_step_m_s") == _CONTINUUM_STEP
+            and line_mask.meta.get("line_width") == _LINE_WIDTH_DEFINITION
+            and line_mask.meta.get("tilt_window_widths") == _TILT_WINDOW_WIDTHS
+            and line_mask.meta.get("tilt") == _TILT_DEFINITION
+            and "CONTINUUM" in line_mask.colnames
         ):
             return line_mask
 
@@ -844,28 +1555,42 @@ def make_line_mask_from_template(
     wave = wave.to_value(u.micron)
     flux = flux.value
     keep = (wave >= _WAVE_MIN) & (wave <= _WAVE_MAX)
-    centers, depths, asymmetry, prominence = find_stellar_lines(
+    centers, depths, asymmetry, prominence, line_width, tilt, continuum = find_stellar_lines(
         wave[keep],
         flux[keep],
-        continuum_degree,
+        min_prominence,
+        max_match_distance=max_match_distance,
     )
 
     line_mask = LineMask(
-        centers,
-        depths,
-        asymmetry=asymmetry,
-        prominence=prominence,
-        metadata={
+        {
+            "CENTER": centers,
+            "WEIGHT": depths,
+            "ASYMMETRY": asymmetry,
+            "PROMINENCE": prominence,
+            "LINE_WIDTH": line_width,
+            "TILT": tilt,
+            "CONTINUUM": continuum,
+        },
+        meta={
             "generator": "hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template",
             "phoenix_file": path.name.removesuffix(".mask.fits"),
+            **phoenix_meta,
             "wave_min_um": _WAVE_MIN,
             "wave_max_um": _WAVE_MAX,
             "line_finder": "find_stellar_lines",
-            "continuum_degree": continuum_degree,
-            "min_depth": _INIT_LINE_MIN_DEPTH,
-            "wing_line_sigma_m_s": _WING_LINE_SIGMA,
-            "symmetry_half_width_m_s": _SYMMETRY_HALF_WIDTH,
-            "weight": "depth 1 - F / F_c",
+            "min_prominence": min_prominence,
+            "max_match_distance_m_s": max_match_distance,
+            "resolution_fiber": _RESOLUTION_FIBER,
+            "kernel_half_width_sigmas": _KERNEL_HALF_WIDTH_SIGMAS,
+            "continuum": _CONTINUUM_DEFINITION,
+            "asymmetry": _ASYMMETRY_DEFINITION,
+            "max_continuum_distance_m_s": _MAX_CONTINUUM_DISTANCE,
+            "continuum_step_m_s": _CONTINUUM_STEP,
+            "weight": "depth 1 - F / F_c of the convolved F, F_c its local continuum",
+            "line_width": _LINE_WIDTH_DEFINITION,
+            "tilt_window_widths": _TILT_WINDOW_WIDTHS,
+            "tilt": _TILT_DEFINITION,
         },
     )
     line_mask.save(path)

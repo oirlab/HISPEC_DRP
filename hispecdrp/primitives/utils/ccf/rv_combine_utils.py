@@ -5,8 +5,37 @@ import numpy as np
 
 
 __all__ = [
+    "calc_weighted_mean",
     "combine_rvs_median_mad",
 ]
+
+
+def calc_weighted_mean(
+    values: np.ndarray,
+    errs: np.ndarray,
+    weights: np.ndarray,
+) -> tuple[float, float]:
+    """
+    Returns the weighted mean of the chunk values and its error, the way the chunk RVs are combined.
+
+    The mean is :math:`\\sum w_i x_i / \\sum w_i`. The error is the propagated error of that mean,
+    :math:`\\sqrt{\\sum w_i^2 \\sigma_i^2} / \\sum w_i`.
+
+    Parameters
+    ----------
+    values, errs : np.ndarray
+        The value of each chunk and its error.
+    weights : np.ndarray
+        The weight of each chunk.
+
+    Returns
+    -------
+    mean, err : float
+        The weighted mean and its error.
+    """
+    mean = np.sum(weights * values) / np.sum(weights)
+    err = np.sqrt(np.sum(weights**2 * errs**2)) / np.sum(weights)
+    return mean, err
 
 
 def combine_rvs_median_mad(

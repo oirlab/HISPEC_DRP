@@ -577,6 +577,7 @@ RVCCF_HDU = TABLE_HDU(
         "WAVEMAX": np.float64,  # highest wavelength of the chunk's pixels (µm)
         "FWHM": np.float64,  # FWHM of the Gaussian fit to the CCF (m/s)
         "FWHM_ERR": np.float64,  # Cramér-Rao error of FWHM (m/s)
+        "LINE_FWHM": np.float64,  # mean observed FWHM of the chunk's lines (LINE_WIDTH and vsini in quadrature), which bounds FWHM, NaN without LINE_WIDTH (m/s)
         "RESOLUTION": np.float64,  # resolving power R = λ/Δλ
         "TELL_ABS": np.float64,  # telluric absorption metric
         "BIS": np.float64,  # Queloz bisector inverse slope (m/s)
@@ -584,7 +585,7 @@ RVCCF_HDU = TABLE_HDU(
         "RV_ABS": np.float64,  # absolute-frame RV (m/s)
         "RV_ABS_ERR": np.float64,  # uncertainty on RV_ABS (m/s)
         "INLIER": np.uint8,  # 1 = used in aggregate, 0 = rejected by median/MAD outlier
-        "CHUNK_ID": np.int32,  # serial chunk index in the exposure
+        "CHUNK_ID": np.int32,  # serial chunk number in the exposure, starting at 1
         "N_GOOD": np.int32,  # good pixels in chunk (-1 if unknown)
         "VEL_MIN": np.float64,  # CCF velocity grid min (m/s)
         "VEL_MAX": np.float64,  # CCF velocity grid max (m/s)
@@ -602,8 +603,10 @@ RVCCFAVG_HDU = TABLE_HDU(
         "RV": np.float64,
         "RV_ERR": np.float64,
         "WAVECENTER": np.float64,
-        "FWHM": np.float64,  # mean FWHM of the chunks used (m/s)
-        "FWHM_ERR": np.float64,  # standard error of that mean (m/s)
+        "FWHM": np.float64,  # WEIGHT-weighted mean FWHM of the chunks used (m/s)
+        "FWHM_ERR": np.float64,  # its error, combined like RV_ERR (m/s)
+        "BIS": np.float64,  # WEIGHT-weighted mean BIS of the chunks used with a finite BIS (m/s)
+        "BIS_ERR": np.float64,  # its error, combined like RV_ERR (m/s)
         "RESOLUTION": np.float64,
         "TELL_ABS": np.float64,
         "RV_ABS": np.float64,

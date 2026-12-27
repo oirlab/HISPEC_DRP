@@ -167,6 +167,7 @@ def rv_per_chunks_line_mask(
     vel_bc: float,
     interp: str,
     line_width_m_s: float,
+    vsini: float,
     max_cores: int | None = None,
 ) -> tuple[np.ndarray, ...]:
     """
@@ -193,11 +194,15 @@ def rv_per_chunks_line_mask(
     chunk's lines read one cubic spline through the usable pixels of the order, with the line set
     frozen at the grid center (:func:`~hispecdrp.primitives.utils.ccf.ccf_spline.compute_ccf_spline`).
 
-    Each chunk's CCF is negated, so the line is a peak, and fitted once with an unweighted
-    Gaussian started at the grid center, by
-    :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`. Its error comes from
-    the photon statistics of the CCF with the oversampling correction, and is zero for a
-    noiseless spectrum. A chunk whose fit gives no RV is dropped.
+    The mask CCF of a star dips at its RV. The negative of each chunk's CCF, which peaks there, is
+    fitted once with an unweighted Gaussian started at the grid center, whose center is bounded to
+    within 20% of the grid's span of the grid center and whose FWHM is bounded between 0.5 and 4
+    times the mean observed FWHM of the chunk's lines, each line's ``LINE_WIDTH`` and ``vsini``
+    added in quadrature, or between 1 km/s and 80% of the grid's span when the mask has no
+    ``LINE_WIDTH``, by
+    :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`. Its RV and FWHM errors
+    come from the Fisher matrix of the fitted Gaussian with the CCF errors and the oversampling
+    correction, and are zero for a noiseless spectrum. A chunk whose fit gives no RV is dropped.
 
     Parameters
     ----------
@@ -207,7 +212,8 @@ def rv_per_chunks_line_mask(
     dq_bad_mask : np.ndarray
         True for the pixels to leave out.
     mask_lines : LineMask
-        The lines of this order, with rest-frame centers in microns.
+        The lines of this order, with rest-frame centers in microns and optionally a ``LINE_WIDTH``
+        column.
     chunk_mode : str
         How the order is cut into chunks: ``"lbl"`` or ``"order"``.
     vel_grid : np.ndarray
@@ -221,6 +227,9 @@ def rv_per_chunks_line_mask(
     line_width_m_s : float
         The full width in m/s of every mask line, centered on the line; 0 makes every line a
         delta function.
+    vsini : float
+        The projected rotation velocity of the star in m/s, which broadens every line beyond its
+        ``LINE_WIDTH`` in the FWHM bounds of the Gaussian fits.
     max_cores : int or None, optional
         The most Numba threads for :func:`_calc_mask_ccf_chunks_numba`
         (:func:`~hispecdrp.utils.parallelization_utils.numba_thread_scope`).
@@ -235,7 +244,7 @@ def rv_per_chunks_line_mask(
         The center wavelength of each chunk in microns: its line's observed wavelength for
         ``"lbl"``, else the middle of its wavelength range.
     ccf_2d : np.ndarray
-        The negated CCF of each chunk, of shape ``(Nchunks, Nvel)``, which peaks at the RV.
+        The CCF of each chunk, of shape ``(Nchunks, Nvel)``, which dips at the RV.
     wl_lo, wl_hi : np.ndarray
         The lowest and highest wavelengths of each chunk's pixels in microns.
     n_good : np.ndarray
@@ -245,6 +254,10 @@ def rv_per_chunks_line_mask(
     bis, bis_errs : np.ndarray
         The bisector inverse slope of each chunk's CCF in m/s and its error, NaN where it can't
         be measured.
+    line_fwhms : np.ndarray
+        The mean observed FWHM of each chunk's lines in m/s, each line's ``LINE_WIDTH`` and
+        ``vsini`` added in quadrature, which bounds its fitted FWHM, NaN when the mask has no
+        ``LINE_WIDTH``.
     """
     w, s, e = wave_um, spec, spec_err
 
@@ -263,6 +276,7 @@ def rv_per_chunks_line_mask(
             z,
             z,
             np.array([], dtype=np.int32),
+            z,
             z,
             z,
             z,
@@ -299,8 +313,9 @@ def rv_per_chunks_line_mask(
     # read across a bad pixel. The interpolation of a kept line still reads only good pixels, so
     # it bridges bad pixels just outside the window.
     half_width = 0.5 * line_width_m_s / C_M_S
-    window_lo = doppler_shift_wave(mask_lines.centers * (1.0 - half_width), vel_lo, vel_bc)
-    window_hi = doppler_shift_wave(mask_lines.centers * (1.0 + half_width), vel_hi, vel_bc)
+    line_centers = mask_lines["CENTER"].data
+    window_lo = doppler_shift_wave(line_centers * (1.0 - half_width), vel_lo, vel_bc)
+    window_hi = doppler_shift_wave(line_centers * (1.0 + half_width), vel_hi, vel_bc)
     w_bad = w[~good_pix]
     has_bad = np.array(
         [np.any((w_bad >= lo) & (w_bad <= hi)) for lo, hi in zip(window_lo, window_hi)],
@@ -326,7 +341,7 @@ def rv_per_chunks_line_mask(
             reach = 3
         good_idx = np.flatnonzero(good_pix)
         w_good = w[good_idx]
-        lam_obs = doppler_shift_wave(mask_lines.centers, vel_center, vel_bc)
+        lam_obs = doppler_shift_wave(mask_lines["CENTER"].data, vel_center, vel_bc)
         for k in np.argsort(lam_obs)[::-1]:
             first = np.searchsorted(w_good, window_lo[k], side="left")
             last = np.searchsorted(w_good, window_hi[k], side="right")
@@ -357,15 +372,17 @@ def rv_per_chunks_line_mask(
         ccf_rows = np.full((n_chunk_valid, len(vel_grid)), np.nan, dtype=np.float64)
         ccf_err_rows = np.full((n_chunk_valid, len(vel_grid)), np.nan, dtype=np.float64)
         for i, (_, _, _, mask_c, _, _) in enumerate(chunks):
-            line_lefts = mask_c.centers * (1.0 - half_width)
-            line_rights = mask_c.centers * (1.0 + half_width)
+            line_centers = mask_c["CENTER"].data
+            line_weights = mask_c["WEIGHT"].data
+            line_lefts = line_centers * (1.0 - half_width)
+            line_rights = line_centers * (1.0 + half_width)
             _, ccf_rows[i], ccf_err_rows[i] = compute_ccf_spline(
                 w_usable,
                 s_usable,
                 e_usable,
                 dq_usable,
-                mask_c.centers,
-                mask_c.weights,
+                line_centers,
+                line_weights,
                 vel_grid=vel_grid,
                 vel_bc=vel_bc,
                 use_variance=True,
@@ -394,10 +411,11 @@ def rv_per_chunks_line_mask(
             spec_2d[i, : len(w_c)] = s_c
             err_2d[i, : len(w_c)] = e_c
             n_line_arr[i] = len(mask_c)
-            line_center_2d[i, : len(mask_c)] = mask_c.centers
-            line_left_2d[i, : len(mask_c)] = mask_c.centers * (1.0 - half_width)
-            line_right_2d[i, : len(mask_c)] = mask_c.centers * (1.0 + half_width)
-            line_weight_2d[i, : len(mask_c)] = mask_c.weights
+            line_centers = mask_c["CENTER"].data
+            line_center_2d[i, : len(mask_c)] = line_centers
+            line_left_2d[i, : len(mask_c)] = line_centers * (1.0 - half_width)
+            line_right_2d[i, : len(mask_c)] = line_centers * (1.0 + half_width)
+            line_weight_2d[i, : len(mask_c)] = mask_c["WEIGHT"].data
 
         with numba_thread_scope(max_cores):
             ccf_rows, ccf_err_rows = _calc_mask_ccf_chunks_numba(
@@ -415,11 +433,16 @@ def rv_per_chunks_line_mask(
                 interp_order,
             )
 
-    # The mask CCF dips at the star's RV; negate it so the fit sees a peak
-    y_fit = -ccf_rows
-
-    # One Gaussian fit per chunk started at the grid center, with the RV error from the photon
-    # statistics of the CCF and the Queloz BIS. The pixel width is the median over the chunk's pixels.
+    # One Gaussian fit per chunk started at the grid center, with the RV and FWHM errors from the
+    # Fisher matrix of the fitted Gaussian and the Queloz BIS. The pixel width is the median over
+    # the chunk's pixels. The fitted FWHM is bounded by the mean observed FWHM of the chunk's lines,
+    # each line's LINE_WIDTH (km/s) and vsini added in quadrature, or NaN when the mask has no
+    # widths, which calc_ccf_metrics bounds by the velocity grid instead.
+    line_fwhms = np.full(len(chunks), np.nan)
+    if "LINE_WIDTH" in mask_lines.colnames:
+        for i, c in enumerate(chunks):
+            observed_widths = np.hypot(1000.0 * c[3]["LINE_WIDTH"].data, vsini)
+            line_fwhms[i] = np.mean(observed_widths)
     rvs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     rv_errs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     fwhms = np.full(n_chunk_valid, np.nan, dtype=np.float64)
@@ -428,11 +451,13 @@ def rv_per_chunks_line_mask(
     bis_errs = np.full(n_chunk_valid, np.nan, dtype=np.float64)
     for i in range(n_chunk_valid):
         pix_size = median_pixel_dv_m_s(chunks[i][0])
+        # The mask CCF dips at the star's RV; the fit sees its negative, which peaks there
         metrics = calc_ccf_metrics(
             vel_grid,
-            y_fit[i],
+            -ccf_rows[i],
             vel_center,
-            ccf_err_rows[i],
+            line_fwhms[i],
+            ccf_err=ccf_err_rows[i],
             pix_size=pix_size,
             absorption=False,
             calc_bis=True,
@@ -454,13 +479,13 @@ def rv_per_chunks_line_mask(
     wl_lo = np.array([c[0][0] for c in chunks])
     wl_hi = np.array([c[0][-1] for c in chunks])
     n_good = np.array([c[5] for c in chunks], dtype=np.int32)
-    weights = np.array([np.sum(c[3].weights) for c in chunks])
+    weights = np.array([np.sum(c[3]["WEIGHT"].data) for c in chunks])
     return (
         rvs[keep],
         rv_errs[keep],
         weights[keep],
         centers[keep],
-        y_fit[keep],
+        ccf_rows[keep],
         wl_lo[keep],
         wl_hi[keep],
         n_good[keep],
@@ -468,6 +493,7 @@ def rv_per_chunks_line_mask(
         fwhm_errs[keep],
         bis[keep],
         bis_errs[keep],
+        line_fwhms[keep],
     )
 
 
@@ -478,6 +504,7 @@ def run_ccf_line_mask_for_fiber(
     vel_bc: float,
     chunk_mode: str,
     line_width: float,
+    vsini: float,
     interp: str,
     max_cores: int | None = None,
 ) -> Table:
@@ -509,6 +536,9 @@ def run_ccf_line_mask_for_fiber(
         chunk per order.
     line_width : float
         The full width in m/s of every mask line, 0 for delta lines.
+    vsini : float
+        The projected rotation velocity of the star in m/s, which broadens every line beyond its
+        ``LINE_WIDTH`` in the FWHM bounds of the Gaussian fits.
     interp : str
         How the spectrum is interpolated between pixels: ``"spline"``, ``"lanczos"`` or
         ``"linear"``.
@@ -520,10 +550,12 @@ def run_ccf_line_mask_for_fiber(
     -------
     astropy.table.Table
         One row per chunk, with the ``RVCCF_FIB*`` columns RV, RV_ERR, WEIGHT, ORDER, WAVEMIN,
-        WAVECENTER, WAVEMAX, FWHM, FWHM_ERR, BIS, BIS_ERR, INLIER, CHUNK_ID, N_GOOD, VEL_MIN,
-        VEL_MAX, VEL_STEP and CCF. WEIGHT is the summed mask weight of the chunk's lines that were kept, WAVEMIN and
-        WAVEMAX are the lowest and highest wavelengths of the chunk's pixels, and INLIER is 1 for
-        every chunk.
+        WAVECENTER, WAVEMAX, FWHM, FWHM_ERR, LINE_FWHM, BIS, BIS_ERR, INLIER, CHUNK_ID, N_GOOD,
+        VEL_MIN, VEL_MAX, VEL_STEP and CCF. WEIGHT is the summed mask weight of the chunk's lines that were kept, WAVEMIN and
+        WAVEMAX are the lowest and highest wavelengths of the chunk's pixels, LINE_FWHM is the
+        mean observed FWHM of the chunk's lines in m/s, each line's LINE_WIDTH and vsini added in
+        quadrature, which bounds its fitted FWHM (NaN when the mask has no LINE_WIDTH), and INLIER is 1
+        for every chunk.
 
     Raises
     ------
@@ -545,6 +577,7 @@ def run_ccf_line_mask_for_fiber(
     wavelengths_hi = []
     fwhms = []
     fwhm_errs = []
+    line_fwhms = []
     bis = []
     bis_errs = []
     n_good = []
@@ -566,6 +599,7 @@ def run_ccf_line_mask_for_fiber(
             vel_bc=vel_bc,
             interp=interp,
             line_width_m_s=line_width,
+            vsini=vsini,
             max_cores=max_cores,
         )
         (
@@ -581,6 +615,7 @@ def run_ccf_line_mask_for_fiber(
             order_fwhm_errs,
             order_bis,
             order_bis_err,
+            order_line_fwhms,
         ) = out
 
         rvs.extend(order_rvs)
@@ -592,6 +627,7 @@ def run_ccf_line_mask_for_fiber(
         wavelengths_hi.extend(wl_hi)
         fwhms.extend(order_fwhms)
         fwhm_errs.extend(order_fwhm_errs)
+        line_fwhms.extend(order_line_fwhms)
         bis.extend(order_bis)
         bis_errs.extend(order_bis_err)
         n_good.extend(order_n_good)
@@ -613,10 +649,11 @@ def run_ccf_line_mask_for_fiber(
     wavelengths_hi = np.array(wavelengths_hi)
     fwhms = np.array(fwhms)
     fwhm_errs = np.array(fwhm_errs)
+    line_fwhms = np.array(line_fwhms)
     bis = np.array(bis)
     bis_errs = np.array(bis_errs)
     inlier = np.ones(Nchunks, dtype=np.uint8)
-    chunk_id = np.arange(Nchunks, dtype=np.int32)
+    chunk_id = np.arange(1, Nchunks + 1, dtype=np.int32)
     n_good = np.array(n_good, dtype=np.int32)
     vel_min = np.full(Nchunks, vel_grid[0])
     vel_max = np.full(Nchunks, vel_grid[-1])
@@ -635,6 +672,7 @@ def run_ccf_line_mask_for_fiber(
             "WAVEMAX": wavelengths_hi,
             "FWHM": fwhms,
             "FWHM_ERR": fwhm_errs,
+            "LINE_FWHM": line_fwhms,
             "BIS": bis,
             "BIS_ERR": bis_errs,
             "INLIER": inlier,
