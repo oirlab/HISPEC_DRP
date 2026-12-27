@@ -2,8 +2,8 @@ Examples
 ========
 
 Runnable worked examples for exploring HISPEC simulation workflows and pipeline
-tests. Each page follows the same style as :doc:`../basic_usage`: short setup, a
-focused simulation or validation, and products under a local output directory.
+tests. Each page has a short setup, a focused simulation or validation, and products
+under a local output directory.
 
 Simulated Calibrations
 ----------------------

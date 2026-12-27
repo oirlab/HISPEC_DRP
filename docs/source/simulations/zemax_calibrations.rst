@@ -76,7 +76,8 @@ Spectrum Calibrations
 
 - **zemax_wavesol** (:class:`~hispecdrp.datamodels.sim_wavesol.SimulatedWavesolModel`): The
   Zemax model's wavelength at every column of every order and fiber, made directly, without a
-  pipeline, by :func:`~hispecdrp.simulations.simulate_cals.make_zemax_wavesol`.
+  pipeline, by :func:`~hispecdrp.simulations.simulate_cals.make_zemax_wavesol`. In each fiber it
+  is one 2D Chebyshev polynomial fitted to the Zemax trace samples of every order, the same wavelengths the simulators place the light with.
 
 - **fiberflat** (:class:`~hispecdrp.datamodels.fiberflat.FiberflatModel`): The fiberflat
   spectrum of every fiber and order. It comes from the same white-light frames and the same run
@@ -85,7 +86,7 @@ Spectrum Calibrations
   (:func:`~hispecdrp.simulations.simulate_cals.make_fiberflat_L0` and
   :func:`~hispecdrp.simulations.simulate_cals.make_fiberflat_cals`).
 
-- **lfc_wavesol** (:class:`~hispecdrp.datamodels.lfcwavesol.LFCWavesolModel`): The LFC
+- **lfc_wavesol_L0** (:class:`~hispecdrp.datamodels.lfcwavesol.LFCWavesolModel`): The LFC
   wavelength solution. It comes from one LFC frame in all three fibers, rendered with the Zemax
   wavelengths by :func:`~hispecdrp.simulations.simulate_cals.make_lfc_L0`.
   :func:`~hispecdrp.simulations.simulate_cals.make_lfc_cals` extracts the frame with
@@ -97,8 +98,24 @@ Spectrum Calibrations
 - **lsf** (:class:`~hispecdrp.datamodels.gausslsf.GaussianLSFModel`): The Gaussian LSF of every
   fiber and order, fitted to the LFC lines in the same run of
   :class:`~hispecdrp.pipelines.calibration.process_lfc_pipeline.ProcessLFCPipeline` as the
-  ``lfc_wavesol`` (:func:`~hispecdrp.simulations.simulate_cals.make_lfc_L0` and
+  ``lfc_wavesol_L0`` (:func:`~hispecdrp.simulations.simulate_cals.make_lfc_L0` and
   :func:`~hispecdrp.simulations.simulate_cals.make_lfc_cals`).
+
+The ``lfc_wavesol_L0`` and ``fiberflat`` go with stars simulated as L0s. Stars simulated as L1s
+without the blaze and the throughput have their own two:
+
+- **pixel_width_fiberflat** (:class:`~hispecdrp.datamodels.fiberflat.FiberflatModel`): A
+  fiberflat whose spectrum is the width in microns of each pixel of the ``zemax_wavesol``, with
+  zero errors and no DQ flags (:func:`~hispecdrp.simulations.simulate_cals.make_pixel_width_fiberflat`). Blaze
+  correction with it turns such an L1, in e-/s per pixel, into e-/s per micron.
+
+- **lfc_wavesol_L1** (:class:`~hispecdrp.datamodels.lfcwavesol.LFCWavesolModel`): The LFC
+  wavelength solution of a noiseless LFC L1 in all three fibers, simulated by
+  :func:`~hispecdrp.simulations.simulate_level1.simulate_L1` with the ``zemax_wavesol``, the Zemax
+  effective LSF and no blaze or throughput, and fitted by
+  :class:`~hispecdrp.pipelines.calibration.process_lfc_pipeline.ProcessLFCPipeline` with blaze
+  correction by the ``pixel_width_fiberflat``
+  (:func:`~hispecdrp.simulations.simulate_cals.make_lfc_wavesol_L1`).
 
 
 
@@ -148,3 +165,57 @@ line mask and takes the fiberflat from the calibration DB:
            'blaze_corr': {'fiberflat': None},
        },
    )
+
+Measuring with an LFC wavelength solution
++++++++++++++++++++++++++++++++++++++++++
+
+The defaults above give the star the ``zemax_wavesol``, the same wavelengths it was placed with.
+To measure it instead with an LFC wavelength solution that went through the same steps as the
+star, use the LFC solution and fiberflat of the level the star was simulated at.
+
+**Stars simulated as L0s.** Simulate the star with ``wavesol=None``. Stage 1 sets the
+``lfc_wavesol_L0`` in place of the ``zemax_wavesol``. The ``fiberflat`` is an extracted 1000 K
+lamp, so Stage 2 divides the lamp spectrum out of it before the blaze correction
+(``remove_lamp_spectrum``), or the star would be left divided by that blackbody:
+
+.. code-block:: python
+
+   model_L0 = simulate_L0('BSPEC', template=template, mag_vega=8.0, filter_band='J',
+                          vel_star=vel_star, wavesol=None, throughput=False)
+   products = run_e2e_sim_stellar_rv(
+       model_L0,
+       stage1_params={'set_wavesol': {'wavesol': cals['lfc_wavesol_L0']}},
+       stage2_params={
+           'stellar_rv': {'mask': mask},
+           'blaze_corr': {'remove_lamp_spectrum': True},
+       },
+   )
+
+**Stars simulated as L1s.** Simulate the star on the ``zemax_wavesol`` with ``blaze=False`` and
+``throughput=False``, as the ``lfc_wavesol_L1`` was. Stage 2 blaze corrects with the
+``pixel_width_fiberflat``, which turns e-/s per pixel into e-/s per micron. An L1 enters at
+Stage 2, which has no ``set_wavesol`` step, so the star's wavelengths are replaced with those of
+the ``lfc_wavesol_L1`` before it runs:
+
+.. code-block:: python
+
+   from hispecdrp import datamodels
+
+   model_L1, _ = simulate_L1('BSPEC', template=template, mag_vega=8.0, filter_band='J',
+                             vel_star=vel_star, wavesol=cals['zemax_wavesol'],
+                             blaze=False, throughput=False)
+   lfc_wavesol = datamodels.open(cals['lfc_wavesol_L1'])
+   wave = model_L1.wave_fib1
+   for i, order in enumerate(model_L1.make_order_vec()):
+       wave[i] = lfc_wavesol.wave_fib1[lfc_wavesol.order_index(order)]
+   model_L1.wave_fib1 = wave
+   products = run_e2e_sim_stellar_rv(
+       model_L1,
+       stage2_params={
+           'stellar_rv': {'mask': mask},
+           'blaze_corr': {'fiberflat': cals['pixel_width_fiberflat']},
+       },
+   )
+
+Each path is consistent only with itself: the two LFC solutions differ by a few m/s along each
+order, so the L0 and L1 paths don't recover the same RVs.

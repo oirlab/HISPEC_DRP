@@ -32,7 +32,6 @@ The stellar templates are PHOENIX-ACES-AGSS-COND-2011 high-resolution models.
 given Teff, logg, metallicity and alpha, downloads the model and its wavelength grid
 (``WAVE_PHOENIX-ACES-AGSS-COND-2011.fits``) from the PHOENIX FTP server
 (``phoenix.astro.physik.uni-goettingen.de``), and keeps them in the ``phoenix/`` folder of the cache.
-See :doc:`../simulations/stellar_templates`.
 
 Atmospheric Models
 ------------------

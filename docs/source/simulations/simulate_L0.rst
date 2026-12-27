@@ -1,10 +1,9 @@
-Simulating L0 Echellograms
-==========================
+Simulating Echellograms (L0)
+============================
 
 :func:`~hispecdrp.simulations.simulate_level0.simulate_L0` simulates an L0: a rate map of the full
 detector in e-/s per pixel, as Stage 0 would give it, without simulating the reads. Each source in
-each fiber is rendered onto the detector with the Zemax traces and PSFs (see
-:doc:`instrument_model`), and Poisson noise is added when ``max_snr`` is given.
+each fiber is rendered onto the detector with the Zemax traces and PSFs, and Poisson noise is added when ``max_snr`` is given.
 
 Example
 -------
@@ -50,10 +49,10 @@ Main parameters
    ``'BSPEC'`` or ``'RSPEC'``.
 
 ``template``, ``mag_ab`` or ``mag_vega``, ``filter_band``, ``vel_star``
-   The star, its 2MASS magnitude and its radial velocity in m/s (see :doc:`stellar_templates`).
+   The star, its 2MASS magnitude and its radial velocity in m/s.
 
 ``fibers``
-   The sources of each fiber (see :doc:`fiber_sources`). The star alone in fiber 1 by default.
+   The sources of each fiber. The star alone in fiber 1 by default.
 
 ``max_snr`` or ``exposure_time``
    Give at most one. With ``max_snr``, the exposure time is chosen so the brightest pixel of the
@@ -73,10 +72,10 @@ Main parameters
 
 ``meta``
    Metadata of the exposure, such as ``mjd_start``, ``target_gaia_id`` or
-   ``target_barycentric_velocity`` (see :doc:`stellar_templates` for the BERV).
+   ``target_barycentric_velocity``.
 
 ``blaze``, ``throughput``
-   Whether to apply the blaze and the throughput (see :doc:`instrument_model`). Both are on by
+   Whether to apply the blaze and the throughput. Both are on by
    default.
 
 ``seed``

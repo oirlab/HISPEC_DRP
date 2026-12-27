@@ -1,5 +1,5 @@
-Simulating 1D Spectra
-=====================
+Simulating 1D Spectra (L1 & L2)
+===============================
 
 :func:`~hispecdrp.simulations.simulate_level1.simulate_L1` simulates an L1 directly in 1D,
 without a detector or spectral extraction. For each fiber, order and source, the spectrum is
@@ -44,7 +44,9 @@ and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on 
    print(products['L2'].rvccfavg_fib1)
 
 :func:`~hispecdrp.simulations.e2e.run_e2e_sim_stellar_rv` runs only Stage 2 on an L1, with the
-Zemax fiberflat for blaze correction by default.
+Zemax fiberflat for blaze correction by default. To simulate without the blaze and measure with
+the LFC wavelength solution of an L1 LFC, see "Measuring with an LFC wavelength solution" in
+:doc:`zemax_calibrations`.
 
 Main parameters
 ---------------
@@ -62,11 +64,10 @@ NaN and flagged DO_NOT_USE. The parameters specific to L1 are:
 ``lsf``
    The LSF the spectrum is convolved with:
 
-   * None (the default) selects the LSF from the local calibration DB;
+   * ``'zemax'`` (the default) uses the Zemax effective PSFs, summed over their rows and interpolated in
+     wavelength (:func:`~hispecdrp.simulations.lsf.make_zemax_elsf`);
    * a ``GaussianLSFModel``, path or cal ID is used as given, such as the LFC LSF ``cals['lsf']``;
    * a number is a resolving power R and gives a Gaussian with FWHM = λ / R;
-   * ``'zemax_epsf'`` uses the Zemax effective PSFs summed over their rows
-     (:func:`~hispecdrp.simulations.lsf.make_zemax_epsf_lsfs`);
    * False skips the convolution.
 
 ``tellurics``
