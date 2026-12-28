@@ -348,14 +348,14 @@ def make_rate_map(
                 telluric_transmission,
             )
         if include_throughput:
-            target_flux = target_flux * get_total_throughput(target_wave)
+            target_flux = target_flux * get_total_throughput(spectrograph, target_wave)
         spectra["science"] = (target_wave, target_flux, True)
     if "sky" in used_sources:
         sky_wave, sky_flux = get_sky_spectrum(resolution=3e5)
         keep = (sky_wave >= wl_min) & (sky_wave <= wl_max)
         sky_wave, sky_flux = sky_wave[keep], sky_flux[keep].to(_FLUX_UNIT)
         if include_throughput:
-            sky_flux = sky_flux * get_total_throughput(sky_wave)
+            sky_flux = sky_flux * get_total_throughput(spectrograph, sky_wave)
         spectra["sky"] = (sky_wave, sky_flux, True)
     if "etalon" in used_sources:
         etalon_wave, etalon_flux = _make_etalon_spectrum(spectrograph, wl_min, wl_max)

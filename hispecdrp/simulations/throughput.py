@@ -22,15 +22,6 @@ __all__ = [
     "get_total_throughput",
 ]
 
-# BSPEC curve below this wavelength, RSPEC curve at and above it.
-_BSPEC_RSPEC_SPLIT = 1.4 * u.micron
-
-
-def _throughput_files(mode: str):
-    bspec_file = get_resource_path(f"transmission_total_BSPEC_endTOend_{mode}_woBlaze.txt")
-    rspec_file = get_resource_path(f"transmission_total_RSPEC_endTOend_{mode}_woBlaze.txt")
-    return bspec_file, rspec_file
-
 
 def _read_throughput_curve(path) -> interp1d:
     # Two-column CSV: wavelength (nm), throughput (0-1).
@@ -40,15 +31,18 @@ def _read_throughput_curve(path) -> interp1d:
 
 
 def get_total_throughput(
+    spectrograph: str,
     wavelength: Quantity,
     mode: str = "NGS",
     quantum_efficiency: float = 0.9,
 ) -> np.ndarray:
     """
-    Telescope + instrument throughput (without blaze) at each wavelength.
+    Telescope + instrument throughput (without blaze) of one spectrograph at each wavelength.
 
     Parameters
     ----------
+    spectrograph : str
+        The spectrograph, 'BSPEC' or 'RSPEC', whose throughput curve is used.
     wavelength : Quantity
         Wavelengths to evaluate the throughput at.
     mode : str
@@ -65,17 +59,9 @@ def get_total_throughput(
     if mode not in ("NGS", "LGS"):
         raise ValueError("Mode must be NGS or LGS!")
 
-    bspec_file, rspec_file = _throughput_files(mode)
-    bspec_interp = _read_throughput_curve(bspec_file)
-    rspec_interp = _read_throughput_curve(rspec_file)
-
-    wave_um = wavelength.to_value(u.micron)
-    is_bspec = wavelength < _BSPEC_RSPEC_SPLIT
-    throughput = np.ones_like(wave_um, dtype=np.float64)
-    throughput[is_bspec] *= bspec_interp(wave_um[is_bspec])
-    throughput[~is_bspec] *= rspec_interp(wave_um[~is_bspec])
-    throughput *= quantum_efficiency
-    return throughput
+    path = get_resource_path(f"transmission_total_{spectrograph}_endTOend_{mode}_woBlaze.txt")
+    throughput_interp = _read_throughput_curve(path)
+    return throughput_interp(wavelength.to_value(u.micron)) * quantum_efficiency
 
 
 # -----------------------------------------------------------------------------

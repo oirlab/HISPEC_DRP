@@ -326,7 +326,7 @@ def simulate_L1(
                 blaze_fine = _get_blaze(blaze_params, order, w_fine)
                 response_pix = response_pix * _get_blaze(blaze_params, order, w_pix)
             if fiber_throughput:
-                response_pix = response_pix * get_total_throughput(w_pix * u.micron)
+                response_pix = response_pix * get_total_throughput(spectrograph, w_pix * u.micron)
             fiberflat_spec[fiber][i] = response_pix
 
             for source in sources:
@@ -354,7 +354,7 @@ def simulate_L1(
                         equivalencies=u.spectral_density(w_fine * u.micron),
                     )
                 if include_throughput and source in ("science", "sky"):
-                    density = density * get_total_throughput(w_fine * u.micron)
+                    density = density * get_total_throughput(spectrograph, w_fine * u.micron)
                 density = density * blaze_fine
 
                 # Convolved with the LSF and sampled at the pixels (e-/s per pixel).
