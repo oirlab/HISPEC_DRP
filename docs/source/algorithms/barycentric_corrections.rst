@@ -11,7 +11,7 @@ When ``meta.target_barycentric_velocity`` is already set, for example by the sim
 Stellar Targets
 ---------------
 
-All the star's astrometric parameters are passed to ``barycorrpy``, in a :class:`~hispecdrp.primitives.barycenter_correction.barycenter_corr.BarycorrpyStarData` built from the Gaia metadata by :func:`~hispecdrp.primitives.barycenter_correction.barycenter_corr.get_barycorrpy_star_data`: RA, Dec, epoch (2016.5 when unset), proper motions, parallax and systemic RV (km/s converted to m/s). Missing proper motions, parallax and RV are set to 0.
+All the star's astrometric parameters are passed to ``barycorrpy``, in a :class:`~hispecdrp.primitives.barycenter_correction.barycenter_corr.BarycorrpyStarData` built from the Gaia metadata by :func:`~hispecdrp.primitives.barycenter_correction.barycenter_corr.get_barycorrpy_star_data`: RA, Dec, epoch (Julian years, 2016.5 when unset, converted to the Julian Date ``barycorrpy`` takes), proper motions, parallax and systemic RV (km/s converted to m/s). Missing proper motions, parallax and RV are set to 0.
 
 The velocity is ``get_BC_vel`` with ``zmeas=0`` and ``predictive=False``. ``barycorrpy`` returns the barycenter-corrected velocity :math:`v_\mathrm{true} = c\,z_\mathrm{true}` of Wright & Eastman (2014), with
 

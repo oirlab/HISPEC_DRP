@@ -124,13 +124,16 @@ def calc_barycenter_corrections(
     # Convert to JDUTC
     JDUTC = mjd_utc + 2400000.5
 
+    # barycorrpy takes the epoch as a Julian Date; star_data.epoch is in Julian years.
+    epoch_jd = 2451545.0 + (star_data.epoch - 2000.0) * 365.25
+
     # NOTE: Consider checking the status returned by barycorrpy
     # and log errors/warnings as needed.
     bjd, _, _ = JDUTC_to_BJDTDB(
         JDUTC,
         ra=star_data.ra,
         dec=star_data.dec,
-        epoch=star_data.epoch,
+        epoch=epoch_jd,
         pmra=star_data.pm_ra,
         pmdec=star_data.pm_dec,
         px=star_data.px,
@@ -146,7 +149,7 @@ def calc_barycenter_corrections(
         JDUTC,
         ra=star_data.ra,
         dec=star_data.dec,
-        epoch=star_data.epoch,
+        epoch=epoch_jd,
         pmra=star_data.pm_ra,
         pmdec=star_data.pm_dec,
         px=star_data.px,
