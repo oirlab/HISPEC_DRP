@@ -64,13 +64,13 @@ Calibration Sources
 * ``B0215.HISPEC.gascells.JPL-FTS.h5``: the JPL FTS transmission spectra of the HISPEC gas cells
   (session B0215, the "a" scan of each cell and the scan with no cell). They are read by
   ``read_gascell_fts`` in ``hispecdrp/primitives/wavesol/gascell_utils.py``.
-* ``HCL_lines_nir.txt``: the uranium hollow cathode lamp line list (Redman et al., ApJS), in CDS
+* ``HCL_lines_nir.txt``: the uranium hollow cathode lamp line list (`Redman et al., ApJS <https://iopscience.iop.org/article/10.1088/0067-0049/195/2/24>`_), in CDS
   machine-readable format. It is read by the HCL line fitting primitive.
 
 Photometry
 ----------
 
-The 2MASS J, H and K relative spectral responses (Cohen et al. 2003, AJ 126, 1090) are
+The 2MASS J, H and K relative spectral responses (`Cohen et al. 2003, AJ 126, 1090 <https://iopscience.iop.org/article/10.1086/376474>`_) are
 ``2MASS.J.dat``, ``2MASS.H.dat`` and ``2MASS.K.dat``, with wavelengths in Angstroms. They are read
 by ``fetch_svo_2mass_filter`` in ``hispecdrp/utils/photometry.py``, which converts the wavelengths to
 microns, and are used to scale templates to a 2MASS magnitude
