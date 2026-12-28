@@ -10,7 +10,8 @@ kTC noise, dark current, read noise and Poisson noise.
 Example
 -------
 
-This simulates a 4000 K star in fiber 1, with the sky in fibers 1 and 2, read out with the
+This simulates a 4000 K star in fiber 1 with the sky added to it, and the sky in fiber 2, read out
+with the
 detector calibrations of the :doc:`zemax_calibrations`, and then runs Stage 0, 1 and 2 on it.
 
 .. code-block:: python
@@ -35,10 +36,11 @@ detector calibrations of the :doc:`zemax_calibrations`, and then runs Stage 0, 1
        template=template,
        mag_vega=8.0,
        filter_band='J',
-       vel_star=1000.0,
+       vel_target=1000.0,
        n_reads=10,
        wavesol=None,
-       fibers={1: ['star', 'sky'], 2: 'sky'},
+       fibers={1: 'science', 2: 'sky'},
+       include_sky=True,
        gain=gain.gain,
        flat=detflat.flat,
        bias=bias.bias,
@@ -62,14 +64,15 @@ and L2.
 Main parameters
 ---------------
 
-The star, the fibers, ``vel_star``, ``orders``, ``meta``, ``wavesol``, ``blaze`` and ``throughput``
-work as in :doc:`simulate_L0`. Tellurics are not implemented yet for ramps, so ``tellurics=True``
-raises an error. The parameters specific to ramps are:
+The science target, the fibers, ``vel_target``, ``orders``, ``meta``, ``wavesol``,
+``include_sky``, ``include_tellurics``, ``include_blaze`` and ``include_throughput`` work as in
+:doc:`simulate_L0`. The parameters specific to ramps are:
 
 ``n_reads`` or ``max_snr``
    Give exactly one. ``n_reads`` is the number of reads, at least 2. With ``max_snr``, the number
-   of reads is the smallest that lets the brightest pixel of the star's fibers (of all fibers
-   without a star) collect ``max_snr**2`` electrons. The exposure time is
+   of reads is the smallest that lets the brightest pixel of the science fibers (of all fibers
+   without a science fiber) collect ``max_snr**2`` electrons, and the barycentric velocity is computed at
+   ``mjd_start``. With ``n_reads``, it is computed at the middle of the ramp. The exposure time is
    ``(n_reads - 1) * readtime``.
 
 ``readtime``

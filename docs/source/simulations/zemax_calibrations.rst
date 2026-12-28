@@ -181,7 +181,7 @@ lamp, so Stage 2 divides the lamp spectrum out of it before the blaze correction
 .. code-block:: python
 
    model_L0 = simulate_L0('BSPEC', template=template, mag_vega=8.0, filter_band='J',
-                          vel_star=vel_star, wavesol=None, throughput=False)
+                          vel_target=vel_target, wavesol=None, include_throughput=False)
    products = run_e2e_sim_stellar_rv(
        model_L0,
        stage1_params={'set_wavesol': {'wavesol': cals['lfc_wavesol_L0']}},
@@ -191,8 +191,8 @@ lamp, so Stage 2 divides the lamp spectrum out of it before the blaze correction
        },
    )
 
-**Stars simulated as L1s.** Simulate the star on the ``zemax_wavesol`` with ``blaze=False`` and
-``throughput=False``, as the ``lfc_wavesol_L1`` was. Stage 2 blaze corrects with the
+**Stars simulated as L1s.** Simulate the star on the ``zemax_wavesol`` with
+``include_blaze=False`` and ``include_throughput=False``, as the ``lfc_wavesol_L1`` was. Stage 2 blaze corrects with the
 ``pixel_width_fiberflat``, which turns e-/s per pixel into e-/s per micron. An L1 enters at
 Stage 2, which has no ``set_wavesol`` step, so the star's wavelengths are replaced with those of
 the ``lfc_wavesol_L1`` before it runs:
@@ -202,8 +202,8 @@ the ``lfc_wavesol_L1`` before it runs:
    from hispecdrp import datamodels
 
    model_L1, _ = simulate_L1('BSPEC', template=template, mag_vega=8.0, filter_band='J',
-                             vel_star=vel_star, wavesol=cals['zemax_wavesol'],
-                             blaze=False, throughput=False)
+                             vel_target=vel_target, wavesol=cals['zemax_wavesol'],
+                             include_blaze=False, include_throughput=False)
    lfc_wavesol = datamodels.open(cals['lfc_wavesol_L1'])
    wave = model_L1.wave_fib1
    for i, order in enumerate(model_L1.make_order_vec()):

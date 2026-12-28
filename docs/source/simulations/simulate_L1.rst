@@ -10,7 +10,8 @@ extraction.
 Example
 -------
 
-This simulates a 4000 K star in fiber 1, with the sky in fibers 1 and 2, on the ``zemax_wavesol``
+This simulates a 4000 K star in fiber 1 with the sky added to it, and the sky in fiber 2, on the
+``zemax_wavesol``
 and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on it.
 
 .. code-block:: python
@@ -28,11 +29,12 @@ and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on 
        template=template,
        mag_vega=8.0,
        filter_band='J',
-       vel_star=1000.0,
+       vel_target=1000.0,
        max_snr=300,
        wavesol=cals['zemax_wavesol'],
        lsf=cals['lsf'],
-       fibers={1: ['star', 'sky'], 2: 'sky'},
+       fibers={1: 'science', 2: 'sky'},
+       include_sky=True,
        seed=0,
    )
 
@@ -51,9 +53,9 @@ the LFC wavelength solution of an L1 LFC, see "Measuring with an LFC wavelength 
 Main parameters
 ---------------
 
-The star, the fibers, ``vel_star``, ``max_snr`` or ``exposure_time``, ``orders``, ``meta``,
-``blaze``, ``throughput`` and ``seed`` work as in :doc:`simulate_L0`. Like ``simulate_L0``, it adds
-only Poisson noise. The L1 always has a row for every order; the orders that are not simulated are
+The science target, the fibers, ``vel_target``, ``max_snr`` or ``exposure_time``, ``orders``,
+``meta``, ``include_sky``, ``include_tellurics``, ``include_blaze``, ``include_throughput`` and
+``seed`` work as in :doc:`simulate_L0`. Like ``simulate_L0``, it adds only Poisson noise. The L1 always has a row for every order; the orders that are not simulated are
 NaN and flagged DO_NOT_USE. The parameters specific to L1 are:
 
 ``wavesol``
@@ -65,14 +67,14 @@ NaN and flagged DO_NOT_USE. The parameters specific to L1 are:
    The LSF the spectrum is convolved with:
 
    * ``'zemax'`` (the default) uses the Zemax effective PSFs, summed over their rows and interpolated in
-     wavelength (:func:`~hispecdrp.simulations.lsf.make_zemax_elsf`);
+     wavelength. The spectrum is put on a grid with one sample per Zemax PSF sample, aligned with
+     the pixel centres, and each sample's light is spread over the pixels with its LSF;
+   * ``'zemax_elsf'`` uses the same LSFs from
+     :func:`~hispecdrp.simulations.lsf.make_zemax_elsf`, but convolves the spectrum on the same grid
+     as the other LSFs and samples it at the pixel centres;
    * a ``GaussianLSFModel``, path or cal ID is used as given, such as the LFC LSF ``cals['lsf']``;
    * a number is a resolving power R and gives a Gaussian with FWHM = λ / R;
    * False skips the convolution.
-
-``tellurics``
-   Whether to multiply the star by the telluric transmission at the mean of
-   ``meta['airmass_start']`` and ``meta['airmass_end']``, which must then be given.
 
 ``drift_etalon``
    The drift of the etalon in m/s, which Doppler shifts its lines.
@@ -86,4 +88,4 @@ Returned calibrations
 
 ``simulate_L1`` returns the L1 and a dict of the calibrations it used: ``'wavesol'``, ``'lsf'``
 (when the LSF is a calibration model) and ``'fiberflat'``. The fiberflat's spectrum is the blaze
-applied to each fiber, times the throughput in a fiber that holds the star or the sky.
+applied to each fiber, times the throughput in a science or sky fiber.

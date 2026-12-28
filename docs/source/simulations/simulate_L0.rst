@@ -2,14 +2,15 @@ Simulating Echellograms (L0)
 ============================
 
 :func:`~hispecdrp.simulations.simulate_level0.simulate_L0` simulates an L0: a rate map of the full
-detector in e-/s per pixel, as Stage 0 would give it, without simulating the reads. Each source in
-each fiber is rendered onto the detector with the Zemax traces and PSFs, and Poisson noise is added when ``max_snr`` is given.
+detector in e-/s per pixel, as Stage 0 would give it, without simulating the reads. The source of
+each fiber is rendered onto the detector with the Zemax traces and PSFs, and Poisson noise is added
+when ``max_snr`` is given.
 
 Example
 -------
 
-This simulates a 4000 K star in fiber 1, with the sky in fibers 1 and 2 and the etalon in fiber
-3, and then runs Stage 1 and 2 on it with the :doc:`zemax_calibrations`.
+This simulates a 4000 K star in fiber 1 with the sky added to it, the sky in fiber 2 and the
+etalon in fiber 3, and then runs Stage 1 and 2 on it with the :doc:`zemax_calibrations`.
 
 .. code-block:: python
 
@@ -24,10 +25,11 @@ This simulates a 4000 K star in fiber 1, with the sky in fibers 1 and 2 and the 
        template=template,
        mag_vega=8.0,
        filter_band='J',
-       vel_star=1000.0,
+       vel_target=1000.0,
        max_snr=300,
        wavesol=None,
-       fibers={1: ['star', 'sky'], 2: 'sky', 3: 'etalon'},
+       fibers={1: 'science', 2: 'sky', 3: 'etalon'},
+       include_sky=True,
        seed=0,
    )
 
@@ -48,18 +50,27 @@ Main parameters
 ``spectrograph``
    ``'BSPEC'`` or ``'RSPEC'``.
 
-``template``, ``mag_ab`` or ``mag_vega``, ``filter_band``, ``vel_star``
-   The star, its 2MASS magnitude and its radial velocity in m/s.
+``template``, ``mag_ab`` or ``mag_vega``, ``filter_band``, ``vel_target``
+   The science target, its 2MASS magnitude and its radial velocity in m/s. The template is a dict
+   of PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) or a
+   ``(wavelength, flux)`` tuple of astropy Quantities, with the flux a flux density.
 
 ``fibers``
-   The sources of each fiber. The star alone in fiber 1 by default.
+   The source of each fiber: ``'science'``, ``'sky'``, ``'etalon'``, ``'lfc'`` or ``'hcl'``. The
+   fibers left out are dark. The science target alone in fiber 1 by default.
+
+   The etalon, LFC and HCL are scaled so their brightest pixel equals the brightest pixel of the
+   science fibers, or without a science fiber, the brightest pixel of the brightest of them.
 
 ``max_snr`` or ``exposure_time``
    Give at most one. With ``max_snr``, the exposure time is chosen so the brightest pixel of the
-   star's fibers (of all fibers without a star) has a Poisson SNR of ``max_snr``, and Poisson noise
-   for that exposure time is added. Without it, the rate map is noiseless with zero errors, and
-   ``exposure_time`` (0 by default) only goes in the metadata. Read noise is never added; use
-   :doc:`simulate_ramp` for detector noise.
+   science fibers (of all fibers without a science fiber) has a Poisson SNR of ``max_snr``, and
+   Poisson noise for that exposure time is added. The barycentric velocity is then computed at
+   ``mjd_start``, since the exposure time is only known after the science target is rendered.
+   Without it, the rate map is
+   noiseless with zero errors, and
+   ``exposure_time`` (0 by default) goes in the metadata and sets the time of the barycentric
+   velocity. Read noise is never added; use :doc:`simulate_ramp` for detector noise.
 
 ``wavesol``
    The wavelength solution that places the light on the detector. None uses the Zemax model's own
@@ -74,9 +85,17 @@ Main parameters
    Metadata of the exposure, such as ``mjd_start``, ``target_gaia_id`` or
    ``target_barycentric_velocity``.
 
-``blaze``, ``throughput``
-   Whether to apply the blaze and the throughput. Both are on by
-   default.
+``include_sky``
+   Whether to add the sky to each science fiber. Off by default.
+
+``include_tellurics``
+   Whether to multiply the science target by the telluric transmission at the mean of
+   ``meta['airmass_start']`` and ``meta['airmass_end']``, which must then be given. The sky is not
+   multiplied by it. Off by default.
+
+``include_blaze``, ``include_throughput``
+   Whether to apply the blaze to every fiber and the throughput to the science and sky fibers.
+   Both are on by default.
 
 ``seed``
    The seed of the random number generator for the noise.
