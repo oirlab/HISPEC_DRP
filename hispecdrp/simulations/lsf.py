@@ -74,13 +74,14 @@ def _make_zemax_epsf_lsfs(
     zemax_data: dict,
     fiber: int,
     order: int,
+    bad_psf_indices: dict[int, dict[int, list[int]]] = _BAD_ZEMAX_PSFS,
 ) -> tuple[np.ndarray, np.ndarray, int]:
     """
     Returns the 1D effective LSFs of one fiber and order: the Zemax effective PSFs summed over all
     their rows, one for each Zemax PSF wavelength.
 
     The effective PSFs are made as in ``psf_prf_convolution_rate_map``: the PSF stamps in
-    ``_BAD_ZEMAX_PSFS`` are left out, the rest are cropped to an odd size and summed over a
+    ``bad_psf_indices`` are left out, the rest are cropped to an odd size and summed over a
     detector pixel by ``create_zemax_epsfs``. Each LSF value is the fraction of a monochromatic
     line's light that falls in a pixel centred that far from the line, along the detector columns.
 
@@ -92,6 +93,10 @@ def _make_zemax_epsf_lsfs(
         The fiber.
     order : int
         The echelle order.
+    bad_psf_indices : dict
+        The Zemax PSF stamps to leave out, as {fiber: {order: [indices]}}, where the indices count
+        the order's PSFs sorted by wavelength. Default is ``_BAD_ZEMAX_PSFS``. With {}, every PSF is
+        used.
 
     Returns
     -------
@@ -109,7 +114,7 @@ def _make_zemax_epsf_lsfs(
         raise ValueError("Oversample factor must be an integer")
     oversample = int(oversample)
     psf_wavelengths = np.asarray(order_data["psf_wavelengths"], dtype=np.float64)
-    keep = np.delete(np.argsort(psf_wavelengths), _BAD_ZEMAX_PSFS.get(fiber, {}).get(order, []))
+    keep = np.delete(np.argsort(psf_wavelengths), bad_psf_indices.get(fiber, {}).get(order, []))
     psfs = _crop_psfs_to_odd(np.asarray(order_data["psf_stamps"], dtype=np.float64)[keep])
     lsfs = create_zemax_epsfs(psfs, oversample).sum(axis=1)
     # Each effective PSF sample is the PSF summed over a pixel, so the sum over all rows counts

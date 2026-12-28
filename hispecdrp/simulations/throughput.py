@@ -7,8 +7,6 @@ The blaze efficiency uses a sinc^2 approximation (:func:`blaze_efficiency_sinc`)
 applied separately from the throughput.
 """
 
-import logging
-
 import astropy.units as u
 from astropy.units import Quantity
 import numpy as np
@@ -17,10 +15,7 @@ from scipy.interpolate import interp1d
 from ..utils.resources import get_resource_path
 
 
-logger = logging.getLogger(__name__)
-
 __all__ = [
-    "apply_throughput_total",
     "blaze_efficiency_sinc",
     "blaze_phase",
     "diffracted_angle",
@@ -81,40 +76,6 @@ def get_total_throughput(
     throughput[~is_bspec] *= rspec_interp(wave_um[~is_bspec])
     throughput *= quantum_efficiency
     return throughput
-
-
-def apply_throughput_total(
-    wavelength: Quantity,
-    flux: Quantity,
-    mode: str = "NGS",
-    quantum_efficiency: float = 0.9,
-) -> Quantity:
-    """
-    Apply telescope + instrument throughput to a spectrum.
-
-    This does NOT include the blaze efficiency, which is applied separately by the rate map simulators.
-    Apply throughput AFTER any radial velocity shifts.
-
-    Parameters
-    ----------
-    wavelength : Quantity
-        Wavelengths of ``flux``.
-    flux : Quantity
-        Spectrum to apply the throughput to.
-    mode : str
-        "NGS" (Natural Guide Star) or "LGS" (Laser Guide Star).
-    quantum_efficiency : float
-        Scalar multiplier applied to the total throughput.
-
-    Returns
-    -------
-    Quantity
-        ``flux`` times the throughput, in the units of ``flux``.
-    """
-    logger.warning(
-        "Throughput application is in development and may not reflect true HISPEC throughput.",
-    )
-    return flux * get_total_throughput(wavelength, mode=mode, quantum_efficiency=quantum_efficiency)
 
 
 # -----------------------------------------------------------------------------
