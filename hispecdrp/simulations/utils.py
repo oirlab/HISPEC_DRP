@@ -12,18 +12,13 @@ from ..primitives.utils.phoenix import get_phoenix_template
 # Template flux density unit.
 _FLUX_UNIT = u.erg / u.s / u.cm**2 / u.AA
 
-# The sources a simulated fiber can hold: the star and the sky come through the telescope, the
-# etalon, the LFC and the hollow cathode lamp (HCL) from the calibration unit.
-FIBER_SOURCES = ("star", "sky", "etalon", "lfc", "hcl")
+# The sources a simulated fiber can hold: the science target and the sky come through the
+# telescope, the etalon, the LFC and the hollow cathode lamp (HCL) from the calibration unit.
+FIBER_SOURCES = ("science", "sky", "etalon", "lfc", "hcl")
 
 # Wavelength range the template is kept over while it is scaled to a 2MASS magnitude (J, H and K).
 _TEMPLATE_WL_MIN = 0.8 * u.micron
 _TEMPLATE_WL_MAX = 3.0 * u.micron
-
-
-def _get_telescope_primary_diameter() -> Quantity:
-    """Returns the telescope primary diameter from the HISPEC config."""
-    return hispec_config.HISPECConfig.telescope_primary_diameter
 
 
 DEFAULT_MJD_START = 60577.0
@@ -128,31 +123,31 @@ def _load_template(template) -> tuple[Quantity, Quantity]:
     return wave[keep], flux[keep]
 
 
-def _get_fiber_sources(fibers: dict | None) -> dict[int, list[str]]:
+def _get_fiber_sources(fibers: dict | None, include_sky: bool) -> dict[int, list[str]]:
     """
-    Returns the sources of each simulated fiber as a list, keyed by fiber number.
+    Returns the spectra to render in each simulated fiber as a list, keyed by fiber number.
 
-    ``fibers`` maps a fiber number to one source or a list of sources, each one of
-    :data:`FIBER_SOURCES`. None means the star alone in fiber 1.
+    ``fibers`` maps a fiber number to its one source, one of :data:`FIBER_SOURCES`. None means the
+    science target alone in fiber 1. Each list starts with the fiber's source; with
+    ``include_sky``, a 'science' fiber also gets 'sky'.
     """
     if fibers is None:
-        fibers = {1: "star"}
+        fibers = {1: "science"}
     if len(fibers) == 0:
-        raise ValueError("Give at least one fiber and its sources in fibers.")
+        raise ValueError("Give at least one fiber and its source in fibers.")
     fiber_sources = {}
-    for fiber, sources in fibers.items():
+    for fiber, source in fibers.items():
         if fiber not in range(1, hispec_config.HISPECConfig.num_fibers + 1):
             raise ValueError(
                 f"Fiber {fiber} is not a HISPEC fiber (1 to {hispec_config.HISPECConfig.num_fibers}).",
             )
-        if isinstance(sources, str):
-            sources = [sources]
-        unknown = sorted(set(sources) - set(FIBER_SOURCES))
-        if unknown:
+        if source not in FIBER_SOURCES:
             raise ValueError(
-                f"Unknown sources {unknown} for fiber {fiber}; the sources are {list(FIBER_SOURCES)}.",
+                f"Fiber {fiber} has source {source!r}; give one of {list(FIBER_SOURCES)}.",
             )
-        fiber_sources[fiber] = list(sources)
+        fiber_sources[fiber] = [source]
+        if source == "science" and include_sky:
+            fiber_sources[fiber].append("sky")
     return fiber_sources
 
 
@@ -163,11 +158,11 @@ def _get_object_fiber_labels(
     """
     Returns the ``object_fiber`` label of every HISPEC fiber, keyed by fiber number.
 
-    A fiber that holds the star is 'SCIENCE'. Any other fiber takes the label of its first source:
-    'SKY', 'ETALON-B' or 'ETALON-R', 'LFC-B' or 'LFC-R', or 'HCL'. A fiber with no source is
-    'BLOCKED'.
+    The label comes from the fiber's source (the first in its list): 'SCIENCE', 'SKY', 'ETALON-B'
+    or 'ETALON-R', 'LFC-B' or 'LFC-R', or 'HCL'. A fiber with no source is 'BLOCKED'.
     """
     labels = {
+        "science": "SCIENCE",
         "sky": "SKY",
         "etalon": f"ETALON-{spectrograph[0]}",
         "lfc": f"LFC-{spectrograph[0]}",
@@ -175,13 +170,10 @@ def _get_object_fiber_labels(
     }
     object_fibers = {}
     for fiber in range(1, hispec_config.HISPECConfig.num_fibers + 1):
-        sources = fiber_sources.get(fiber, [])
-        if len(sources) == 0:
-            object_fibers[fiber] = "BLOCKED"
-        elif "star" in sources:
-            object_fibers[fiber] = "SCIENCE"
+        if fiber in fiber_sources:
+            object_fibers[fiber] = labels[fiber_sources[fiber][0]]
         else:
-            object_fibers[fiber] = labels[sources[0]]
+            object_fibers[fiber] = "BLOCKED"
     return object_fibers
 
 

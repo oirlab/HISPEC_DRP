@@ -1,6 +1,6 @@
 """
-This module simulates up-the-ramp (UTR) reads of a star and the calibration sources, so an L0
-comes out of real ramp fitting.
+This module simulates up-the-ramp (UTR) reads of a science target, the sky and the calibration
+sources, so an L0 comes out of real ramp fitting.
 
 :func:`simulate_ramp` renders the same noiseless rate map as
 :func:`~hispecdrp.simulations.simulate_level0.simulate_L0` with
@@ -33,17 +33,18 @@ def simulate_ramp(
     mag_ab: float | None = None,
     mag_vega: float | None = None,
     filter_band: str | None = None,
-    vel_star: float = 0.0,
+    vel_target: float = 0.0,
     orders: list[int] | None = None,
     meta: dict | None = None,
     max_snr: float | None = None,
     n_reads: int | None = None,
     readtime: float = 1.7,
     wavesol: Any = "lfc",
-    blaze: bool = True,
-    throughput: bool = True,
     fibers: dict | None = None,
-    tellurics: bool = False,
+    include_sky: bool = False,
+    include_tellurics: bool = False,
+    include_blaze: bool = True,
+    include_throughput: bool = True,
     gain: np.ndarray | float | bool | None = None,
     flat: np.ndarray | float | bool | None = None,
     bias: np.ndarray | float | bool | None = None,
@@ -55,11 +56,11 @@ def simulate_ramp(
     seed: int | None = None,
 ) -> tuple[datamodels.RampModel, dict[str, datamodels.CalibrationModel]]:
     """
-    Simulates a ramp of a star, the sky and the calibration sources and returns it with the
-    detector calibrations it was made with.
+    Simulates a ramp of a science target, the sky and the calibration sources and returns it with
+    the detector calibrations it was made with.
 
     The noiseless rate map comes from :func:`~hispecdrp.simulations.simulate_level0.make_rate_map`,
-    so the sources of each fiber are rendered exactly as in
+    so the source of each fiber is rendered exactly as in
     :func:`~hispecdrp.simulations.simulate_level0.simulate_L0`, and :func:`make_ramp_from_rate_map`
     reads it out. By default the gain, detector flat, bias, kTC noise, dark and read noise are
     taken from the calibration DB, Poisson noise is added and no nonlinearity is applied, which
@@ -68,11 +69,12 @@ def simulate_ramp(
 
     The length of the ramp is set by ``max_snr`` or by ``n_reads``; give exactly one of them. With
     ``max_snr``, the exposure time is chosen as in ``simulate_L0``, so the brightest pixel of the
-    fibers that hold the star (of all fibers without a star) collects ``max_snr**2`` electrons,
-    and the number of reads is rounded up to cover it. The signal collects between the first and
-    the last read, so the exposure time is ``(n_reads - 1) * readtime``.
+    science fibers (of all fibers without a science fiber) collects ``max_snr**2`` electrons, and
+    the number of reads is rounded up to cover it. The signal collects between the first and the
+    last read, so the exposure time is ``(n_reads - 1) * readtime``.
 
-    The star is Doppler shifted by ``vel_star`` and by the exposure's barycentric velocity (BERV),
+    The science target is Doppler shifted by ``vel_target`` and by the exposure's barycentric
+    velocity (BERV),
     which is written to ``meta.target_barycentric_velocity`` so Stage 2 uses the same value. The
     BERV is ``meta['target_barycentric_velocity']`` if given. Otherwise, for a Gaia target, it is
     computed with barycorrpy at the middle of the ramp when ``n_reads`` is given, and at
@@ -83,15 +85,16 @@ def simulate_ramp(
     ----------
     spectrograph : str
         The spectrograph, 'BSPEC' or 'RSPEC'.
-    template : str, path, tuple, dict or None
-        The stellar template, as for ``simulate_L0``. It is required when a fiber holds the star,
-        and only then.
+    template : dict, tuple or None
+        The template of the science target, as for ``simulate_L0``. It is required when a fiber
+        holds the science target, and only then.
     mag_ab, mag_vega : float or None
-        The 2MASS magnitude of the star, in AB or Vega. One of them is required with a template.
+        The 2MASS magnitude of the science target, in AB or Vega. One of them is required with a
+        template.
     filter_band : str
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
-    vel_star : float
-        The stellar radial velocity in m/s.
+    vel_target : float
+        The radial velocity of the science target in m/s.
     orders : list of int or None
         The echelle orders to simulate. The other orders are left dark. If None, all orders of the
         spectrograph are simulated.
@@ -99,24 +102,27 @@ def simulate_ramp(
         Metadata of the exposure, as for ``simulate_L0``. Its ``mjd_start`` is the MJD of the first
         read.
     max_snr : float or None
-        The Poisson SNR of the brightest pixel of the fibers that hold the star, or of all fibers
-        without a star, which sets the number of reads. It can't be combined with ``n_reads``.
+        The Poisson SNR of the brightest pixel of the science fibers, or of all fibers without a
+        science fiber, which sets the number of reads. It can't be combined with ``n_reads``.
     n_reads : int or None
         The number of reads in the ramp, at least 2. It can't be combined with ``max_snr``.
     readtime : float
         The time between reads in seconds.
     wavesol : str, CalibrationModel or None
         The wavelength solution that places the light on the detector, as for ``simulate_L0``.
-    blaze : bool
-        Whether to apply the sinc² blaze of the HDF model.
-    throughput : bool
-        Whether to apply the telescope and instrument throughput to the star and the sky.
     fibers : dict or None
-        The sources of each fiber, as for
-        :func:`~hispecdrp.simulations.simulate_level0.make_rate_map`. If None, the star is put
-        alone in fiber 1.
-    tellurics : bool
-        Whether to apply telluric absorption. This is not implemented yet.
+        The source of each fiber, as for
+        :func:`~hispecdrp.simulations.simulate_level0.make_rate_map`. If None, the science target
+        is put alone in fiber 1.
+    include_sky : bool
+        Whether to add the sky to each 'science' fiber.
+    include_tellurics : bool
+        Whether to multiply the science target by the telluric transmission, as for
+        ``simulate_L0``. ``meta['airmass_start']`` and ``meta['airmass_end']`` are then required.
+    include_blaze : bool
+        Whether to apply the sinc² blaze of the HDF model to every fiber.
+    include_throughput : bool
+        Whether to apply the telescope and instrument throughput to the science target and the sky.
     gain : np.ndarray, float, bool or None
         The gain in e-/DN, as an (Nrows, Ncols) map or one value for every pixel. If None, the gain
         of the calibration DB is used. If False, the gain is 1.
@@ -183,15 +189,16 @@ def simulate_ramp(
         mag_ab=mag_ab,
         mag_vega=mag_vega,
         filter_band=filter_band,
-        vel_star=vel_star,
+        vel_target=vel_target,
         vel_bc=berv,
         orders=orders,
         meta=meta,
         wavesol=wavesol,
-        blaze=blaze,
-        throughput=throughput,
         fibers=fibers,
-        tellurics=tellurics,
+        include_sky=include_sky,
+        include_tellurics=include_tellurics,
+        include_blaze=include_blaze,
+        include_throughput=include_throughput,
     )
 
     # ---------------- Number of reads ----------------

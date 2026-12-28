@@ -1,10 +1,11 @@
 """
-This module simulates L0 rate maps (e-/s per detector pixel) of a star and the calibration sources.
+This module simulates L0 rate maps (e-/s per detector pixel) of a science target, the sky and the
+calibration sources.
 
-:func:`make_rate_map` puts any of the star, the sky, an etalon, the LFC and the hollow cathode lamp
-(HCL) in any fiber, and returns the noiseless rate map. Each source is rendered
-onto the detector with :class:`~hispecdrp.simulations.simulate_rate_map.SimulateRateMap`
-(``prf_convolution``). :func:`simulate_L0` adds the noise and returns an L0Model, and
+:func:`make_rate_map` puts one of the science target, the sky, an etalon, the LFC and the hollow
+cathode lamp (HCL) in each fiber, and returns the noiseless rate map. Each source is rendered onto
+the detector with :class:`~hispecdrp.simulations.simulate_rate_map.SimulateRateMap`.
+:func:`simulate_L0` adds the noise and returns an L0Model, and
 :func:`~hispecdrp.simulations.simulate_ramp.simulate_ramp` reads the same rate map out as a ramp.
 
 By default the light is placed on the detector with the ``lfc_wavesol`` of the calibration DB, so
@@ -12,9 +13,9 @@ the L1 extracted from the rate map has exactly that wavelength solution. The cal
 including the LFC frames that solution comes from, are rendered with the HDF model's own
 wavelengths instead.
 
-The trace calibrations needed to extract the result come from a calibration DB: the simulated one
-the tests build with :mod:`hispecdrp.simulations.simulate_cals`, one made by the user, or the
-production DB.
+The trace calibrations needed to extract the result must match the HDF model, such as the Zemax
+calibrations of :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cal_paths`, which
+:func:`~hispecdrp.simulations.e2e.run_e2e_sim_stellar_rv` uses by default.
 """
 
 import logging
@@ -27,6 +28,7 @@ import scipy.constants
 
 from .. import datamodels
 from ..datamodels import hispec_config
+from ..primitives.telluric_correction.telluric_models import get_telluric_transmission
 from ..primitives.utils.spectral_utils import doppler_shift_wave
 from ..utils.photometry import resolve_twomass_mag_ab, scale_to_2mass_mag
 from ..utils.sky import get_sky_spectrum
@@ -57,34 +59,36 @@ def simulate_L0(
     mag_ab: float | None = None,
     mag_vega: float | None = None,
     filter_band: str | None = None,
-    vel_star: float = 0.0,
+    vel_target: float = 0.0,
     orders: list[int] | None = None,
     meta: dict | None = None,
     exposure_time: float | None = None,
     max_snr: float | None = None,
     wavesol: Any = "lfc",
-    blaze: bool = True,
-    throughput: bool = True,
     fibers: dict | None = None,
-    tellurics: bool = False,
+    include_sky: bool = False,
+    include_tellurics: bool = False,
+    include_blaze: bool = True,
+    include_throughput: bool = True,
     seed: int | None = None,
 ) -> datamodels.L0Model:
     """
-    Simulates an L0 rate map of a star, the sky and the calibration sources and returns it as an
-    L0Model.
+    Simulates an L0 rate map of a science target, the sky and the calibration sources and returns
+    it as an L0Model.
 
-    The noiseless rate map comes from :func:`make_rate_map`, which puts the sources ``fibers``
+    The noiseless rate map comes from :func:`make_rate_map`, which puts the source ``fibers``
     gives in each fiber. The light lands on the detector columns that ``wavesol`` gives its
     wavelengths.
 
-    With a star, the magnitude sets the flux, in e-/s, of every fiber. Noise is added only when
-    ``max_snr`` is given: the exposure time is then chosen so the brightest pixel of the fibers
-    that hold the star (of all fibers without a star) has a Poisson SNR of ``max_snr``, and
+    With a science target, its magnitude sets the flux, in e-/s, of every fiber. Noise is added
+    only when ``max_snr`` is given: the exposure time is then chosen so the brightest pixel of the
+    science fibers (of all fibers without a science fiber) has a Poisson SNR of ``max_snr``, and
     Poisson noise for that exposure time is added to all fibers.
     Without ``max_snr`` the rate map is noiseless, its errors are 0, and ``exposure_time`` (0 if
-    unset) only goes in the metadata. Read noise is not simulated.
+    unset) goes in the metadata and sets the time of the BERV. Read noise is not simulated.
 
-    The star is Doppler shifted by ``vel_star`` and by the exposure's barycentric velocity (BERV),
+    The science target is Doppler shifted by ``vel_target`` and by the exposure's barycentric
+    velocity (BERV),
     which is written to ``meta.target_barycentric_velocity`` so Stage 2 uses the same value. The
     BERV is ``meta['target_barycentric_velocity']`` if given. Otherwise, for a Gaia target, it is
     computed with barycorrpy at ``mjd_start`` plus half of ``exposure_time`` (0 if unset, also
@@ -95,16 +99,18 @@ def simulate_L0(
     spectrograph : str
         The spectrograph, 'BSPEC' or 'RSPEC'.
     template : dict, tuple or None
-        The stellar template. A tuple is ``(wavelength, flux)`` as astropy Quantities, with the flux
-        a flux density. A dict holds PHOENIX parameters (``teff``, ``logg``, ``metallicity``, ``alpha``) for
+        The template of the science target. A tuple is ``(wavelength, flux)`` as astropy
+        Quantities, with the flux a flux density. A dict holds PHOENIX parameters (``teff``,
+        ``logg``, ``metallicity``, ``alpha``) for
         :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template`. It is required when a
-        fiber holds the star, and only then.
+        fiber holds the science target, and only then.
     mag_ab, mag_vega : float or None
-        The 2MASS magnitude of the star, in AB or Vega. One of them is required with a template.
+        The 2MASS magnitude of the science target, in AB or Vega. One of them is required with a
+        template.
     filter_band : str
         The 2MASS band of the magnitude, 'J', 'H' or 'K'.
-    vel_star : float
-        The stellar radial velocity in m/s.
+    vel_target : float
+        The radial velocity of the science target in m/s.
     orders : list of int or None
         The echelle orders to simulate, in any order and not necessarily adjacent. The other orders
         are left dark. If None, all orders of the spectrograph are simulated. The L0's
@@ -113,28 +119,34 @@ def simulate_L0(
     meta : dict or None
         Metadata of the exposure, which replace the defaults, such as ``mjd_start`` (a fixed default
         if unset), ``target_gaia_id`` (the Gaia and 2MASS target fields are then filled from the
-        catalogs) or ``target_barycentric_velocity`` (the BERV in m/s).
+        catalogs), ``target_barycentric_velocity`` (the BERV in m/s), or ``airmass_start`` and
+        ``airmass_end`` (required with ``include_tellurics``).
     exposure_time : float or None
-        The exposure time in seconds of a noiseless rate map. If None, 0 is used. It can't be
-        combined with ``max_snr``.
+        The exposure time in seconds of a noiseless rate map, which also sets the time of the
+        BERV. If None, 0 is used. It can't be combined with ``max_snr``.
     max_snr : float or None
-        The Poisson SNR of the brightest pixel of the fibers that hold the star, or of all fibers
-        without a star. If given, the exposure time is set from it and Poisson noise is added. It
+        The Poisson SNR of the brightest pixel of the science fibers, or of all fibers without a
+        science fiber. If given, the exposure time is set from it and Poisson noise is added. It
         can't be combined with ``exposure_time``.
     wavesol : str, CalibrationModel or None
         The wavelength solution that places the light on the detector. 'lfc' selects the
         ``lfc_wavesol`` from the calibration DB and 'zemax' selects the ``zemax_wavesol``. A cal ID,
         a path or a calibration model is used as is. With None, the HDF model's own wavelengths
         place the light, as in the calibration frames.
-    blaze : bool
-        Whether to apply the sinc² blaze of the HDF model.
-    throughput : bool
-        Whether to apply the telescope and instrument throughput to the star and the sky.
     fibers : dict or None
-        The sources of each fiber, as for :func:`make_rate_map`. If None, the star is put alone in
-        fiber 1.
-    tellurics : bool
-        Whether to apply telluric absorption. This is not implemented yet.
+        The source of each fiber, as for :func:`make_rate_map`. If None, the science target is put
+        alone in fiber 1.
+    include_sky : bool
+        Whether to add the sky to each 'science' fiber.
+    include_tellurics : bool
+        Whether to multiply the science target by the telluric transmission of
+        :func:`~hispecdrp.primitives.telluric_correction.telluric_models.get_telluric_transmission`
+        at the mean of ``meta['airmass_start']`` and ``meta['airmass_end']``, which are then
+        required. The sky is not multiplied by it.
+    include_blaze : bool
+        Whether to apply the sinc² blaze of the HDF model to every fiber.
+    include_throughput : bool
+        Whether to apply the telescope and instrument throughput to the science target and the sky.
     seed : int or None
         The seed of the random number generator for the noise.
 
@@ -165,15 +177,16 @@ def simulate_L0(
         mag_ab=mag_ab,
         mag_vega=mag_vega,
         filter_band=filter_band,
-        vel_star=vel_star,
+        vel_target=vel_target,
         vel_bc=berv,
         orders=orders,
         meta=meta,
         wavesol=wavesol,
-        blaze=blaze,
-        throughput=throughput,
         fibers=fibers,
-        tellurics=tellurics,
+        include_sky=include_sky,
+        include_tellurics=include_tellurics,
+        include_blaze=include_blaze,
+        include_throughput=include_throughput,
     )
 
     # ---------------- Noise ----------------
@@ -215,30 +228,33 @@ def make_rate_map(
     mag_ab: float | None = None,
     mag_vega: float | None = None,
     filter_band: str | None = None,
-    vel_star: float = 0.0,
+    vel_target: float = 0.0,
     vel_bc: float = 0.0,
     orders: list[int] | None = None,
     meta: dict | None = None,
     wavesol: Any = "lfc",
-    blaze: bool = True,
-    throughput: bool = True,
     fibers: dict | None = None,
-    tellurics: bool = False,
+    include_sky: bool = False,
+    include_tellurics: bool = False,
+    include_blaze: bool = True,
+    include_throughput: bool = True,
 ) -> tuple[np.ndarray, float, dict[int, str]]:
     """
-    Renders the star, the sky, an etalon, the LFC or the hollow cathode lamp (HCL) in each fiber
-    onto the detector and returns the noiseless rate map with the fiber labels.
+    Renders the science target, the sky, an etalon, the LFC or the hollow cathode lamp (HCL) in
+    each fiber onto the detector and returns the noiseless rate map with the fiber labels.
 
-    ``fibers`` says which sources go in which fiber, and each source is rendered on its own and
-    added to the rate map. The star is scaled to the given 2MASS magnitude, Doppler shifted and
-    multiplied by the throughput. The sky is the sky emission spectrum, multiplied by the
-    throughput. The etalon is its Airy transmission with a peak of 1 erg/s/cm²/Å. The LFC and the
-    HCL are unresolved lines with the rates of
+    ``fibers`` says which source goes in which fiber, and each source is rendered on its own and
+    added to the rate map. The science target is scaled to the given 2MASS magnitude, Doppler
+    shifted, multiplied by the telluric transmission with ``include_tellurics``, and multiplied by
+    the throughput. The sky is the sky emission spectrum, multiplied by the throughput, and with
+    ``include_sky`` it is also added to each science fiber. The etalon is its Airy transmission
+    with a peak of 1 erg/s/cm²/Å. The LFC and the HCL are unresolved lines with the rates of
     :func:`~hispecdrp.simulations.simulate_cals.make_lfc_L0` and
     :func:`~hispecdrp.simulations.simulate_cals.make_hcl_L0`. The blaze is applied to every source.
-    When a fiber holds the star, each etalon, LFC and HCL source is scaled so its brightest pixel
-    equals the brightest pixel of the fibers that hold the star. The light lands on the detector
-    columns that ``wavesol`` gives its wavelengths.
+    Each etalon, LFC and HCL source is scaled so its brightest pixel equals the brightest pixel of
+    the science fibers, or without a science fiber, the brightest pixel of the brightest
+    calibration source. The light lands on the detector columns that ``wavesol`` gives its
+    wavelengths.
 
     The parameters are those of :func:`simulate_L0`, except these three:
 
@@ -247,22 +263,22 @@ def make_rate_map(
         :func:`~hispecdrp.primitives.utils.spectral_utils.doppler_shift_wave`. The simulators
         pass the exposure's BERV.
     meta : dict or None
-        The exposure's metadata, used only to select ``wavesol`` from the calibration DB.
+        The exposure's metadata, used to select ``wavesol`` from the calibration DB and, with
+        ``include_tellurics``, for ``airmass_start`` and ``airmass_end``.
     fibers : dict or None
-        The sources of each fiber: a fiber number maps to one source or a list of sources, each
-        'star', 'sky', 'etalon', 'lfc' or 'hcl'. For example ``{1: ['star', 'sky'], 2: 'sky',
-        3: 'etalon'}`` puts the star and the sky in fiber 1, the sky alone in fiber 2 and an etalon
-        in fiber 3. The fibers left out are dark. If None, the star is put alone in fiber 1. Each
-        fiber's ``object_fiber`` label is 'SCIENCE' if it holds the star, else the label of its
-        first source.
+        The source of each fiber: a fiber number maps to 'science', 'sky', 'etalon', 'lfc' or
+        'hcl'. For example ``{1: 'science', 2: 'sky', 3: 'etalon'}`` puts the science target in
+        fiber 1, the sky in fiber 2 and an etalon in fiber 3. The fibers left out are dark. If
+        None, the science target is put alone in fiber 1. Each fiber's ``object_fiber`` label
+        comes from its source.
 
     Returns
     -------
     rate : np.ndarray
         The noiseless rate map of the full detector in e-/s per pixel, with shape (Nrows, Ncols).
     peak_rate : float
-        The rate in e-/s of the brightest pixel of the fibers that hold the star, or of the whole
-        rate map without a star, which sets the exposure time for a given ``max_snr``.
+        The rate in e-/s of the brightest pixel of the science fibers, or of the whole rate map
+        without a science fiber, which sets the exposure time for a given ``max_snr``.
     object_fibers : dict
         The ``object_fiber`` label of each fiber, keyed by fiber number, such as 'SCIENCE', 'SKY',
         'ETALON-B', 'LFC-B', 'HCL' or 'BLOCKED'.
@@ -270,14 +286,12 @@ def make_rate_map(
     spectrograph = spectrograph.upper()
 
     # ---------------- Validate options ----------------
-    fiber_sources = _get_fiber_sources(fibers)
-    star_fibers = [fiber for fiber, sources in fiber_sources.items() if "star" in sources]
-    if len(star_fibers) > 0 and template is None:
-        raise ValueError(f"Fibers {star_fibers} hold the star, so give a stellar template.")
-    if len(star_fibers) == 0 and template is not None:
-        raise ValueError("A stellar template is given, but no fiber holds the star.")
-    if tellurics:
-        raise NotImplementedError("Tellurics are not implemented yet.")
+    fiber_sources = _get_fiber_sources(fibers, include_sky)
+    science_fibers = [fiber for fiber, sources in fiber_sources.items() if sources[0] == "science"]
+    if len(science_fibers) > 0 and template is None:
+        raise ValueError(f"Fibers {science_fibers} hold the science target, so give a template.")
+    if len(science_fibers) == 0 and template is not None:
+        raise ValueError("A template is given, but no fiber holds the science target.")
     if template is not None:
         mag_ab, filter_band = resolve_twomass_mag_ab(
             mag_ab=mag_ab,
@@ -285,7 +299,9 @@ def make_rate_map(
             filter_band=filter_band,
         )
         if mag_ab is None:
-            raise ValueError("Give the star's magnitude with mag_ab or mag_vega, and filter_band.")
+            raise ValueError(
+                "Give the science target's magnitude with mag_ab or mag_vega, and filter_band.",
+            )
     used_sources = set()
     for sources in fiber_sources.values():
         used_sources.update(sources)
@@ -312,20 +328,33 @@ def make_rate_map(
     # Each source's wavelengths, flux and whether it is a continuous spectrum (a flux density) or
     # a line list (a rate per line).
     spectra = {}
-    if "star" in used_sources:
-        star_wave, star_flux = _load_template(template)
-        star_flux = scale_to_2mass_mag(star_wave, star_flux, mag_ab=mag_ab, filter_band=filter_band)
-        star_wave = doppler_shift_wave(star_wave, vel_star, vel_bc)
-        keep = (star_wave >= wl_min) & (star_wave <= wl_max)
-        star_wave, star_flux = star_wave[keep], star_flux[keep]
-        if throughput:
-            star_flux = star_flux * get_total_throughput(star_wave)
-        spectra["star"] = (star_wave, star_flux, True)
+    if "science" in used_sources:
+        target_wave, target_flux = _load_template(template)
+        target_flux = scale_to_2mass_mag(
+            target_wave,
+            target_flux,
+            mag_ab=mag_ab,
+            filter_band=filter_band,
+        )
+        target_wave = doppler_shift_wave(target_wave, vel_target, vel_bc)
+        keep = (target_wave >= wl_min) & (target_wave <= wl_max)
+        target_wave, target_flux = target_wave[keep], target_flux[keep]
+        if include_tellurics:
+            airmass = np.mean([meta["airmass_start"], meta["airmass_end"]])
+            telluric_wave, telluric_transmission = get_telluric_transmission(airmass)
+            target_flux = target_flux * np.interp(
+                target_wave.to_value(u.micron),
+                telluric_wave,
+                telluric_transmission,
+            )
+        if include_throughput:
+            target_flux = target_flux * get_total_throughput(target_wave)
+        spectra["science"] = (target_wave, target_flux, True)
     if "sky" in used_sources:
         sky_wave, sky_flux = get_sky_spectrum(resolution=3e5)
         keep = (sky_wave >= wl_min) & (sky_wave <= wl_max)
         sky_wave, sky_flux = sky_wave[keep], sky_flux[keep].to(_FLUX_UNIT)
-        if throughput:
+        if include_throughput:
             sky_flux = sky_flux * get_total_throughput(sky_wave)
         spectra["sky"] = (sky_wave, sky_flux, True)
     if "etalon" in used_sources:
@@ -341,50 +370,55 @@ def make_rate_map(
             )
             spectra[source] = (line_wave, line_flux, False)
 
-    # ---------------- Render each fiber's star and sky ----------------
+    # ---------------- Render each science and sky fiber ----------------
     rate = 0.0
     peak_rate = 0.0
     for fiber, sources in fiber_sources.items():
+        if sources[0] not in ("science", "sky"):
+            continue
         fiber_rate = 0.0
         for source in sources:
-            if source in ("star", "sky"):
-                source_wave, source_flux, continuous = spectra[source]
-                fiber_rate = fiber_rate + _render_fiber(
-                    spectrograph,
-                    orders,
-                    fiber,
-                    source_wave,
-                    source_flux,
-                    continuous,
-                    blaze,
-                    wavesol_model,
-                )
-        if "star" in sources:
-            peak_rate = max(peak_rate, float(np.max(fiber_rate)))
+            source_wave, source_flux, continuous = spectra[source]
+            fiber_rate = fiber_rate + _render_fiber(
+                spectrograph,
+                orders,
+                fiber,
+                source_wave,
+                source_flux,
+                continuous,
+                include_blaze,
+                wavesol_model,
+            )
+        if sources[0] == "science":
+            peak_rate = max(peak_rate, np.max(fiber_rate))
         rate = rate + fiber_rate
 
     # ---------------- Render the calibration sources ----------------
-    # With a star, each is scaled so its brightest pixel equals the brightest pixel of the star's
-    # fibers (with the sky they hold).
+    cal_rates = []
     for fiber, sources in fiber_sources.items():
-        for source in sources:
-            if source in ("etalon", "lfc", "hcl"):
-                source_wave, source_flux, continuous = spectra[source]
-                source_rate = _render_fiber(
-                    spectrograph,
-                    orders,
-                    fiber,
-                    source_wave,
-                    source_flux,
-                    continuous,
-                    blaze,
-                    wavesol_model,
-                )
-                if len(star_fibers) > 0:
-                    source_rate = source_rate * (peak_rate / source_rate.max())
-                rate = rate + source_rate
-    if len(star_fibers) == 0:
-        peak_rate = float(np.max(rate))
+        if sources[0] in ("etalon", "lfc", "hcl"):
+            source_wave, source_flux, continuous = spectra[sources[0]]
+            cal_rate = _render_fiber(
+                spectrograph,
+                orders,
+                fiber,
+                source_wave,
+                source_flux,
+                continuous,
+                include_blaze,
+                wavesol_model,
+            )
+            cal_rates.append(cal_rate)
+    # Each is scaled so its brightest pixel equals the brightest pixel of the science fibers (with
+    # their sky), or without a science fiber, the brightest pixel of the brightest one.
+    if len(science_fibers) > 0:
+        cal_peak = peak_rate
+    elif len(cal_rates) > 0:
+        cal_peak = max(cal_rate.max() for cal_rate in cal_rates)
+    for cal_rate in cal_rates:
+        rate = rate + cal_rate * (cal_peak / cal_rate.max())
+    if len(science_fibers) == 0:
+        peak_rate = np.max(rate)
 
     object_fibers = _get_object_fiber_labels(fiber_sources, spectrograph)
     return rate, peak_rate, object_fibers

@@ -40,7 +40,7 @@ def test_simulate_L1_star(zemax_cals):
     )
     template_wave = template_wave.to_value(u.micron)
     template_flux = template_flux.to_value(u.erg / u.s / u.cm**2 / u.AA)
-    area_cm2 = (np.pi * (HISPECConfig.telescope_primary_diameter / 2) ** 2).to_value(u.cm**2)
+    area_cm2 = HISPECConfig.telescope_primary_area.to_value(u.cm**2)
     photon_energy = (
         scipy.constants.h * 1.0e7 * scipy.constants.c * 1.0e2 / (template_wave * 1.0e-4)
     )  # erg
@@ -68,7 +68,7 @@ def test_simulate_L1_star(zemax_cals):
         filter_band="J",
         wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
         lsf=False,
-        throughput=False,
+        include_throughput=False,
     )
     throughput_fraction = np.nansum(spec) / np.nansum(
         model_no_throughput.spec_uncal_fib1.astype(np.float64),
@@ -149,7 +149,8 @@ def test_simulate_L1_star_sky_etalon(zemax_cals):
         filter_band="J",
         wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
         lsf=zemax_cals["BSPEC"]["lsf"],
-        fibers={1: ["star", "sky"], 2: "sky"},
+        fibers={1: "science", 2: "sky"},
+        include_sky=True,
     )
     model_all, cals_all = simulate_L1(
         spectrograph="BSPEC",
@@ -158,7 +159,8 @@ def test_simulate_L1_star_sky_etalon(zemax_cals):
         filter_band="J",
         wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
         lsf=zemax_cals["BSPEC"]["lsf"],
-        fibers={1: ["star", "sky"], 2: "sky", 3: "etalon"},
+        fibers={1: "science", 2: "sky", 3: "etalon"},
+        include_sky=True,
     )
     assert model_all.meta.object_fiber1 == "SCIENCE"
     assert model_all.meta.object_fiber2 == "SKY"

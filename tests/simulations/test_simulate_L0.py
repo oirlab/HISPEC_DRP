@@ -44,7 +44,7 @@ def test_simulate_L0_flatspec(zemax_cals):
         filter_band="J",
         orders=ORDERS,
         wavesol=None,
-        fibers={1: "star"},
+        fibers={1: "science"},
     )
     tracepos = datamodels.open(zemax_cals["BSPEC"]["tracepos"])
 
@@ -72,7 +72,7 @@ def test_simulate_L0_flatspec(zemax_cals):
         filter_band="J",
         orders=ORDERS,
         wavesol=None,
-        throughput=False,
+        include_throughput=False,
     )
     throughput_fraction = rate.sum() / model_no_throughput.rate.astype(np.float64).sum()
     assert 0.03 < throughput_fraction < 0.08
@@ -108,7 +108,7 @@ def test_simulate_L0_star_sky_etalon(zemax_cals):
         filter_band="J",
         orders=ORDERS,
         wavesol=None,
-        throughput=False,
+        include_throughput=False,
     )
     model_sky = simulate_L0(
         spectrograph="BSPEC",
@@ -117,8 +117,9 @@ def test_simulate_L0_star_sky_etalon(zemax_cals):
         filter_band="J",
         orders=ORDERS,
         wavesol=None,
-        throughput=False,
-        fibers={1: ["star", "sky"], 2: "sky"},
+        include_throughput=False,
+        fibers={1: "science", 2: "sky"},
+        include_sky=True,
     )
     model_all = simulate_L0(
         spectrograph="BSPEC",
@@ -127,8 +128,9 @@ def test_simulate_L0_star_sky_etalon(zemax_cals):
         filter_band="J",
         orders=ORDERS,
         wavesol=None,
-        throughput=False,
-        fibers={1: ["star", "sky"], 2: "sky", 3: "etalon"},
+        include_throughput=False,
+        fibers={1: "science", 2: "sky", 3: "etalon"},
+        include_sky=True,
     )
     assert model_all.meta.object_fiber1 == "SCIENCE"
     assert model_all.meta.object_fiber2 == "SKY"

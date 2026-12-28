@@ -22,7 +22,7 @@ def test_sky_subtraction_primitive(zemax_cals):
         filter_band="J",
         wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
         lsf=zemax_cals["BSPEC"]["lsf"],
-        blaze=False,
+        include_blaze=False,
         flux_density=True,
     )
     model_sky, cals = simulate_L1(
@@ -32,9 +32,10 @@ def test_sky_subtraction_primitive(zemax_cals):
         filter_band="J",
         wavesol=zemax_cals["BSPEC"]["zemax_wavesol"],
         lsf=zemax_cals["BSPEC"]["lsf"],
-        blaze=False,
+        include_blaze=False,
         flux_density=True,
-        fibers={1: ["star", "sky"], 2: "sky"},
+        fibers={1: "science", 2: "sky"},
+        include_sky=True,
     )
 
     sky_subtracted = SkySubtractionPrimitive.call(

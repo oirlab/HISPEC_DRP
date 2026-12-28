@@ -22,7 +22,8 @@ def test_run_e2e_sim_stellar_rv(zemax_cals):
         mag_vega=8.0,
         filter_band="J",
         wavesol=None,
-        fibers={1: ["star", "sky"], 2: "sky"},
+        fibers={1: "science", 2: "sky"},
+        include_sky=True,
     )
 
     products = run_e2e_sim_stellar_rv(

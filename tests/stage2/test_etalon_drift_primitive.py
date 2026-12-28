@@ -24,8 +24,8 @@ def test_calculate_etalon_drift_primitive(zemax_cals):
         max_snr=200,
         wavesol=cals["zemax_wavesol"],
         lsf=cals["lsf"],
-        blaze=False,
-        throughput=False,
+        include_blaze=False,
+        include_throughput=False,
         seed=1,
     )
     l1_drift, _ = simulate_L1(
@@ -35,8 +35,8 @@ def test_calculate_etalon_drift_primitive(zemax_cals):
         max_snr=200,
         wavesol=cals["zemax_wavesol"],
         lsf=cals["lsf"],
-        blaze=False,
-        throughput=False,
+        include_blaze=False,
+        include_throughput=False,
         seed=2,
     )
 

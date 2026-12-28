@@ -573,8 +573,8 @@ def make_lfc_wavesol_L1(spectrograph: str, wavesol, fiberflat) -> datamodels.LFC
         spectrograph,
         fibers=dict.fromkeys(FIBERS, "lfc"),
         wavesol=wavesol,
-        blaze=False,
-        throughput=False,
+        include_blaze=False,
+        include_throughput=False,
     )
     primitives = {
         "blaze_corr": {"fiberflat": fiberflat},

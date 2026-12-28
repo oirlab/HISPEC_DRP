@@ -31,10 +31,10 @@ def recover_rvs(zemax_cals, template):
             template=template,
             mag_vega=8.0,
             filter_band="J",
-            vel_star=vel_star,
+            vel_target=vel_star,
             wavesol=cals["zemax_wavesol"],
-            blaze=False,
-            throughput=False,
+            include_blaze=False,
+            include_throughput=False,
         )
         wave = model_L1.wave_fib1
         for row, order in enumerate(model_L1.make_order_vec()):

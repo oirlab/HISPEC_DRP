@@ -26,9 +26,9 @@ def test_telluric_correction_primitive(zemax_cals):
         meta=meta,
         wavesol=cals["lfc_wavesol_L0"],
         lsf=cals["lsf"],
-        blaze=False,
+        include_blaze=False,
         flux_density=True,
-        throughput=False,
+        include_throughput=False,
     )
     model_tell, _ = simulate_L1(
         spectrograph="BSPEC",
@@ -38,10 +38,10 @@ def test_telluric_correction_primitive(zemax_cals):
         meta=meta,
         wavesol=cals["lfc_wavesol_L0"],
         lsf=cals["lsf"],
-        blaze=False,
+        include_blaze=False,
         flux_density=True,
-        tellurics=True,
-        throughput=False,
+        include_tellurics=True,
+        include_throughput=False,
     )
 
     corrected = TelluricCorrectionPrimitive.call(
