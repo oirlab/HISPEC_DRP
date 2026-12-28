@@ -302,7 +302,8 @@ def setup_default_logging() -> None:
     except FileNotFoundError:
         cfg_dict = {}
 
-    level = _get_level(cfg_dict.get("level", "INFO"))
+    level = os.getenv("HISPECDRP_LOG_LEVEL") or cfg_dict.get("level", "INFO")
+    level = _get_level(level)
     handler = _make_stdout_handler(level)
     _install_handler_on_managed_loggers(handler, level)
 

@@ -54,8 +54,10 @@ class ProcessingComponent:
         Resolve and store ``self.log_config`` by merging (lowest → highest priority):
 
         1. Package defaults from ``hispecdrp/configs/logging.yaml``
-        2. ``logging`` attribute embedded in ``self.config``.
-        3. ``log_config`` kwarg passed at construction time (dict or file path/name)
+        2. The ``HISPECDRP_LOG_LEVEL``, ``HISPECDRP_LOG_ENABLE_STDOUT`` and
+           ``HISPECDRP_LOG_ENABLE_FILE`` environment variables, when they are set.
+        3. ``logging`` attribute embedded in ``self.config``.
+        4. ``log_config`` kwarg passed at construction time (dict or file path/name)
         """
 
         logging_file = os.path.join(get_config_dir(), self.LOG_CONFIG_FILE)
@@ -67,10 +69,20 @@ class ProcessingComponent:
             logger.warning(f"Logging config file not found: {logging_file}")
             defaults = {}
 
-        # 2. Embedded logging block inside the run config
+        # 2. Environment variables
+        env_log = {}
+        level = os.getenv("HISPECDRP_LOG_LEVEL")
+        if level:
+            env_log["level"] = level
+        for key in ("enable_stdout", "enable_file"):
+            value = os.getenv(f"HISPECDRP_LOG_{key.upper()}")
+            if value:
+                env_log[key] = value.lower() in {"1", "true", "yes", "on"}
+
+        # 3. Embedded logging block inside the run config
         config_log = self.config.logging
 
-        # 3. Runtime kwarg
+        # 4. Runtime kwarg
         if isinstance(log_config, str):
             # kwarg_log = read_config_file(get_config_path(log_config))
             kwarg_log = load_config_file(log_config)
@@ -79,7 +91,7 @@ class ProcessingComponent:
         else:
             kwarg_log = {}
 
-        self.log_config = defaults | config_log | kwarg_log
+        self.log_config = defaults | env_log | config_log | kwarg_log
 
     @classmethod
     def get_config(
