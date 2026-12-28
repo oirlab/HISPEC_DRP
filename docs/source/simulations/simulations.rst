@@ -18,10 +18,3 @@ Simulations require calibrations which are also generated with the Zemax model.
    :maxdepth: 1
 
    zemax_calibrations
-
-Additional runnable examples (simulation workflows and pipeline tests):
-
-.. toctree::
-   :maxdepth: 2
-
-   examples/examples

@@ -8,7 +8,7 @@ Overview
 
 **Output:** Level 1 (uncalibrated spectra) data.
 
-The stage 1 pipeline converts level 0 (rate map) data into level 1 (uncalibrated spectra) data. Since the Stage 0 pipeline handles all detector level calibrations, spectral extraction is the only task performed by the Stage 1 pipeline.
+The stage 1 pipeline converts level 0 (rate map) data into level 1 (uncalibrated spectra) data. Since the Stage 0 pipeline handles all detector level calibrations, the Stage 1 pipeline extracts the spectra and then sets their initial wavelength solution.
 
 
 Documentation

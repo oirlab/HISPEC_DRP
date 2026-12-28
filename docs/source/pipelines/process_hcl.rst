@@ -13,7 +13,7 @@ Process the level 1 (1D uncalibrated spectra) hollow cathode lamp (HCL) data to 
 Primitives
 ----------
 
-
+For each group of fibers, the pipeline coadds the spectra, corrects the blaze, fits the HCL lines (see :doc:`../algorithms/emission_line_fitting`), and fits the 2D Chebyshev wavelength solution (see :doc:`../algorithms/wavesol`) and registers it.
 
 Documentation
 -------------

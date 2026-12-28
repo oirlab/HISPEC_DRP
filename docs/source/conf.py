@@ -22,7 +22,10 @@ from hispecdrp import datamodels
 
 
 # Make the schematic figures of the stellar line mask and stellar RV CCF pages on every build
-runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "make_stellar_rv_figures.py"))
+runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "scripts" / "make_stellar_rv_figures.py"),
+    run_name="__main__",
+)
 
 
 # -- Project information -----------------------------------------------------

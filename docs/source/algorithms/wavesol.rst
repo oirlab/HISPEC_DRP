@@ -38,13 +38,13 @@ Each fitted line :math:`k` (see :doc:`emission_line_fitting`) gives a centroid :
 
    \chi^2 = \sum_k w_k \left( m_k \lambda_k - \sum_{ij} c_{ij}\, T_i(\tilde{x}_k)\, T_j(\tilde{m}_k) \right)^2,
 
-with :math:`w_k = 1/\sigma_k^2` (or uniform weights). This is linear in :math:`c_{ij}` and is solved with weighted linear least squares. The fit is then iterated with outlier rejection. With residuals :math:`\Delta\lambda_k = \lambda_k - \lambda(x_k, m_k)` and :math:`\Delta v_k = c\,\Delta\lambda_k / \lambda_k`, a line is kept if
+with :math:`w_k = 1/(m_k \sigma_k)^2`, the inverse variance of :math:`m_k \lambda_k` (or uniform weights). This is linear in :math:`c_{ij}` and is solved with weighted linear least squares. The fit is then iterated with outlier rejection. With residuals :math:`\Delta\lambda_k = \lambda_k - \lambda(x_k, m_k)`, each line's normalized residual is :math:`r_k = m_k\, \Delta\lambda_k \sqrt{w_k}`, which is :math:`\Delta\lambda_k / \sigma_k` with the default weights. With :math:`\Delta v_k = c\,\Delta\lambda_k / \lambda_k`, a line is kept if
 
 .. math::
 
-   |\Delta v_k| < v_\mathrm{max} \quad \text{and} \quad |\Delta\lambda_k| < \kappa\, \sigma_{\Delta\lambda},
+   |r_k| < \kappa\, \sigma_r \quad \text{and} \quad |\Delta v_k| < v_\mathrm{max},
 
-where :math:`\sigma_{\Delta\lambda}` is the standard deviation of the residuals, :math:`v_\mathrm{max} = 1000` m/s and :math:`\kappa = 4` by default. The iteration stops when the number of kept lines no longer changes, or after 100 iterations.
+where :math:`\sigma_r` is 1.4826 times the median absolute deviation of :math:`r_k` over the lines kept in the previous iteration, and :math:`\kappa = 4` by default. The velocity cut is :math:`v_\mathrm{max} = 1000` m/s by default for the LFC; the HCL has no velocity cut by default. The iteration stops when the set of kept lines no longer changes, or after 100 iterations.
 
 Documentation
 -------------

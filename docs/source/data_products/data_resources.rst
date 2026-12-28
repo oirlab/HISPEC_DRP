@@ -12,7 +12,7 @@ All files except stellar templates are stored on `Google Drive <https://drive.go
 Their Drive file IDs are in ``GDRIVE_FILE_IDS``
 (``hispecdrp/utils/resources.py``), keyed by file name.
 
-:func:`~hispecdrp.utils.resources.get_resource_path` downloads them into the ``resources/`` folder of the cache.
+:func:`~hispecdrp.utils.resources.get_resource_path` downloads them into the ``resources/`` folder of the cache. The Zemax files are the exception: :func:`~hispecdrp.simulations.simulate_rate_map.get_zemax_hdf_data` downloads them into the ``zemax/`` folder.
 
 Zemax Files
 -----------

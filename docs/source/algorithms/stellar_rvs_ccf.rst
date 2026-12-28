@@ -7,7 +7,7 @@ The RV of a star is measured by cross-correlating its L2 spectrum with a line ma
 The CCF
 -------
 
-The computed CCF represepents the average stellar line shape in velocity space. The mask lines are shifted by a grid of trial velocities, and the spectrum is read at each line's shifted center. The CCF is the weighted mean of those fluxes, with the line depths as weights.
+The computed CCF represents the average stellar line shape in velocity space. The mask lines are shifted by a grid of trial velocities, and the spectrum is read at each line's shifted center. The CCF is the weighted mean of those fluxes, with the line depths as weights.
 
 At a trial velocity :math:`v`, a mask line with rest wavelength :math:`\lambda_{j}` lands at
 
@@ -26,7 +26,7 @@ with the mask weights :math:`w_j`, which are the line depths relative to each li
 .. figure:: /_static/images/algorithms/stellar_rv_ccf_mask_shift.svg
    :width: 100%
 
-The CCF is computed on a velocity grid centered on ``ccf_input_velocity``, or the Gaia RV when that is None, or 0 when neither is set. The grid runs from ± ``vel_half_window=10 km/s`` about the center in steps of ``vel_step=40 m/s``. ``vel_half_window`` is further increased by :math:`v_{rot}\sin(i)` to cover rotationally broadenend lines.
+The CCF is computed on a velocity grid centered on ``ccf_input_velocity``, or the Gaia RV when that is None, or 0 when neither is set. The grid runs from ± ``vel_half_window=10 km/s`` about the center in steps of ``vel_step=40 m/s``. ``vel_half_window`` is further increased by :math:`v_{rot}\sin(i)` to cover rotationally broadened lines.
 
 Line Width
 ^^^^^^^^^^
@@ -73,8 +73,6 @@ The CCF of each chunk is fit once with a Gaussian plus a constant offset to dete
 
 .. figure:: /_static/images/algorithms/stellar_rv_gaussian_fit.svg
    :width: 90%
-
-   The RV is the center of the Gaussian and the FWHM is its full width at half maximum.
 
 RV and FWHM Errors from CCF
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^

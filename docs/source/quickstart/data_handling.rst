@@ -6,7 +6,7 @@ Saving and Opening Data Models
 
 The method :py:meth:`datamodels.open <hispecdrp.datamodels.utils.open>` reads in a file and constructs the appropriate data model class for that data product as specified by the header key `DATAMODL`.
 
-Saving a datamodel is done with :py:meth:`DataModel.save <hispecdrp.datamodels.DataModel.save>`:
+Saving a datamodel is done with :py:meth:`DataModel.save <hispecdrp.datamodels.DataModel.save>`.
 
 **Data arrays** are accessed with ``model.<attribute>`` where the attribute name is the extension name (case insensitive).
 
@@ -49,10 +49,11 @@ A file can also be passed to the :py:meth:`constructor <hispecdrp.datamodels.Dat
 Instantiate DataModel from Scratch
 ----------------------------------
 
-The above example instantiates a datamodel from scratch.
+The example below instantiates a datamodel from scratch.
 
 .. code-block:: python
 
+    import numpy as np
     from hispecdrp import datamodels
     model = datamodels.L0Model(
         rate=np.ones((4096, 4160), dtype=np.float32),
@@ -71,7 +72,7 @@ The ``exposure_type`` keyword should also be passed, although not all DRP module
 - DARK: Dark exposures.
 - BIAS: Bias exposures (**Note**: Bias exposures may be dropped because they are identical to dark exposure mode).
 - DETFLAT: Detector flat exposures where the full detector is illuminated with a white light source.
-- NONE: No exposure type is specified. This is the default if no exposure type is specified. The utility of this exposure 
+- NONE: No exposure type is specified. This is the default if no exposure type is specified.
 
 
 Auto Initialization
@@ -81,6 +82,7 @@ Datamodels containing array extensions can be auto initialized to a given shape 
 
 .. code-block:: python
 
+    import numpy as np
     from hispecdrp import datamodels
     model = datamodels.L0Model(
         rate=np.ones((4096, 4160), dtype=np.float32),

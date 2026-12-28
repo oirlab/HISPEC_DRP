@@ -1168,7 +1168,7 @@ def make_gaussian_fit_figure():
 
     v = vel / 1e3
     fig, ax = plt.subplots(figsize=(8, 4))
-    ax.plot(v[::5], ccf[::5], ".", color="gray", markersize=4, label="CCF (every 5th point)")
+    ax.plot(v, ccf, ".", color="gray", markersize=4, label="CCF")
     ax.plot(v, model, color=KEPT_COLOR, linewidth=1.8, label="Gaussian fit")
     ax.axhline(offset, color="dimgray", linestyle="--", linewidth=1)
     ax.text(-9.8, offset + 0.01, "offset", fontsize=8, color="dimgray")

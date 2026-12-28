@@ -13,9 +13,9 @@ __all__ = ["FitEtalonLinesPrimitive"]
 
 class FitEtalonLinesPrimitive(BasePrimitive):
     """
-    Fit each Fabry-Pérot etalon line with a Gaussian or Lorentzian (default) profile.
+    Fit each Fabry-Pérot etalon line with a Gaussian profile.
 
-    Each etalon line is first identified with `scipy.signal.find_peaks <https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.find_peaks.html>`_ then refined with a centroid. Then each line is fit with a Gaussian or Lorentzian (default) profile using `scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`_. The fit parameters are stored in a table in the output data model's attribute ``etalon_fitparams_fib#``.
+    Each etalon line is first identified with `scipy.signal.find_peaks <https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.find_peaks.html>`_ then refined with a centroid. Then each line is fit with a Gaussian profile using `scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`_. The fit parameters are stored in a table in the output data model's attribute ``etalon_fitparams_fib#``.
 
     Parameters
     ----------
@@ -36,8 +36,6 @@ class FitEtalonLinesPrimitive(BasePrimitive):
         List of fiber numbers to process. If None, all fibers will be processed.
     do_orders : list of int, optional
         List of echelle orders to process. If None, all orders will be processed.
-    profile_type : str, optional
-        The profile type to use for fitting the etalon lines. Options are 'gaussian' or 'lorentzian'. Default is 'lorentzian'.
 
     Returns
     -------
@@ -114,7 +112,7 @@ class FitEtalonLinesPrimitive(BasePrimitive):
                 params_table = getattr(output_model, f"etalon_fitparams_fib{fiber}")
                 if order in params_table["ORDER"]:
                     setattr(
-                        input_model,
+                        output_model,
                         f"etalon_fitparams_fib{fiber}",
                         params_table[params_table["ORDER"] != order],
                     )

@@ -62,8 +62,9 @@ and L2.
 Main parameters
 ---------------
 
-The star, the fibers, ``vel_star``, ``orders``, ``meta``, ``wavesol``, ``blaze``, ``throughput`` and
-``tellurics`` work as in :doc:`simulate_L0`. The parameters specific to ramps are:
+The star, the fibers, ``vel_star``, ``orders``, ``meta``, ``wavesol``, ``blaze`` and ``throughput``
+work as in :doc:`simulate_L0`. Tellurics are not implemented yet for ramps, so ``tellurics=True``
+raises an error. The parameters specific to ramps are:
 
 ``n_reads`` or ``max_snr``
    Give exactly one. ``n_reads`` is the number of reads, at least 2. With ``max_snr``, the number

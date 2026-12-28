@@ -4,13 +4,13 @@ Installation
 Python Environment
 ------------------
 
-It is highly recommended users create a new Python environment with either `venv <https://docs.python.org/3/library/venv.html>`_, `Anaconda <https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html>`_, or `uv <https://docs.astral.sh/uv/pip/environments/>`_. The pipeline supports Python versions 3.12 or newer.
+It is highly recommended users create a new Python environment with either `venv <https://docs.python.org/3/library/venv.html>`_, `Anaconda <https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html>`_, or `uv <https://docs.astral.sh/uv/pip/environments/>`_. The pipeline supports Python versions 3.14 or newer.
 
 To create a **uv** environment specifically for the latest stable release of ``hispecdrp`` (in this example, called **hispec**)::
 
-    uv venv hispec --python 3.13
+    uv venv hispec --python 3.14
 
-This will create a fresh Python 3.13 environment.
+This will create a fresh Python 3.14 environment.
 
 Once you have created your **uv** environment, activate it::
 
@@ -59,27 +59,40 @@ Calibrations are stored in ``calibrations/`` of the HISPEC DRP cache by default;
 Required for Remote Database Access
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-See the `Calibration configuration <calibrations/configure.html>`_ documentation for instructions on setting up the calibration cache and authenticating with the remote database at Keck. This requires having a Keck Observer account and API token autheticated through the browser.
+See the `Calibration configuration <calibrations/configure.html>`_ documentation for instructions on setting up the calibration cache and authenticating with the remote database at Keck. This requires having a Keck Observer account and API token authenticated through the browser.
 
 For most users, once authenticated, it is sufficient to:
 
 1. Optionally set the **KOA_CALIBRATION_CACHE** environment variable to a local directory where calibration files will be stored. When it is unset, calibrations go to ``calibrations/`` in the HISPEC DRP cache (see ``HISPECDRP_CACHE`` below).
 
-2. Install the package `python-dotenv <https://github.com/theskumar/python-dotenv>`_ to manage passwords through environemnt variables.
+2. Install the package `python-dotenv <https://github.com/theskumar/python-dotenv>`_ to manage passwords through environment variables.
 
 .. code-block:: bash
 
    uv pip install python-dotenv
 
-3. Define a file called ``.env`` in the same directory as your project.
+3. Define a file called ``.env`` in the same directory as your project, with your Keck Observer login:
+
+.. code-block:: text
+
+   KECK_OBSERVER_EMAIL=you@example.com
+   KECK_OBSERVER_PASSWORD=your_password
+
+4. The DRP does not read ``.env`` itself. Load it at the start of your script or notebook:
+
+.. code-block:: python
+
+   from dotenv import load_dotenv
+
+   load_dotenv()
 
 See :doc:`Calibration Examples <quickstart/calibration_examples>`.
 
 See the `Calibration database documentation <calibrations/calibration_database.html>`_ for more details on the calibration database.
 
 
-Simulatinon Dependencies
-------------------------
+Simulation Dependencies
+-----------------------
 
 It is possible to run simulations without any additional packages, but if you would like to run the pyechelle-based simulations,
 please install the `pyechelle`_ package as well. Currently, HISPEC_DRP simulations depend
@@ -102,7 +115,7 @@ To install pyechelle from the fork, run:
 Run the unit tests (optional)
 -----------------------------
 
-First install the testing dependencies. Quotes are needeed for some shells:
+First install the testing dependencies. Quotes are needed for some shells:
 
 .. code-block:: bash
 
@@ -126,19 +139,24 @@ HISPEC DRP
 ++++++++++
 
 - **HISPECDRP_CACHE** (Optional)
-  Root directory of the HISPEC DRP cache. Default: ``<astropy cache>/hispecdrp`` (usually ``~/.astropy/cache/hispecdrp``). It holds ``calibrations/`` (the calibration cache unless ``KOA_CALIBRATION_CACHE`` is set), ``phoenix/`` (downloaded PHOENIX spectra), ``test_data/`` (downloaded testing data), ``test_cal_db/`` (the simulated calibration database the tests build).
+  Root directory of the HISPEC DRP cache. Default: ``<astropy cache>/hispecdrp`` (usually ``~/.astropy/cache/hispecdrp``). It holds ``calibrations/`` (the calibration cache unless ``KOA_CALIBRATION_CACHE`` is set), ``phoenix/`` (downloaded PHOENIX spectra unless ``PHOENIX_CACHE`` is set), ``line_masks/`` (the stellar line masks made from PHOENIX spectra), ``resources/`` (downloaded data files), ``zemax/`` (the downloaded Zemax model files) and ``test_calibrations/`` (the simulated Zemax calibrations).
+
+- **PHOENIX_CACHE** (Optional)
+  Directory of downloaded PHOENIX spectra. Default: ``phoenix/`` in the HISPEC DRP cache.
 
 - **HISPECDRP_LOG_DIR** (Optional)
   Directory for HISPEC DRP log files. Default: the directory of the ``.py`` script that started Python, or the current working directory when there is no script (a notebook or an interactive session).
 
 - **HISPECDRP_LOG_LEVEL** (Optional)
-  Logging level for HISPEC DRP log files. Default: "INFO". Options are: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL".
+  Minimum level of the HISPEC DRP log records. Default: "INFO". Options are: "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL".
 
 - **HISPECDRP_LOG_ENABLE_STDOUT** (Optional)
-  Enable logging to standard output. Options are: 'true', 'false'.
+  Enable logging to standard output. Default: 'true'. Options are: 'true', 'false'.
 
 - **HISPECDRP_LOG_ENABLE_FILE** (Optional)
-  Enable logging to file. Options are: 'true', 'false'.
+  Enable logging to file. Default: 'false'. Options are: 'true', 'false'.
+
+These logging variables override the package defaults, and a config file's ``logging`` block or a ``log_config`` passed to a primitive or pipeline overrides them (see :doc:`development/configuration`).
 
 
 Calibrations
@@ -146,6 +164,9 @@ Calibrations
 
 - **KOA_CALIBRATION_CACHE** (Optional)
   Path to cached calibrations directory. Default: ``calibrations/`` in the HISPEC DRP cache (see ``HISPECDRP_CACHE``).
+
+- **KECK_OBSERVER_EMAIL**, **KECK_OBSERVER_PASSWORD** (Required for remote database access)
+  The email and password of your Keck Observer account.
 
 - **HISPECDRP_KOA_CONNECT_REMOTE** (Optional)
   Whether calibration stores connect to the remote KOA database ('true' or 'false'). Default: 'true'.

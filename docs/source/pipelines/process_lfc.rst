@@ -13,7 +13,7 @@ Process the level 1 (1D uncalibrated spectra) laser frequency comb (LFC) data to
 Primitives
 ----------
 
-
+For each group of fibers, the pipeline coadds the spectra, corrects the blaze, fits the LFC lines (see :doc:`../algorithms/emission_line_fitting`), fits the 2D Chebyshev wavelength solution (see :doc:`../algorithms/wavesol`) and registers it, and then fits the Gaussian LSF and registers it.
 
 Documentation
 -------------

@@ -23,7 +23,7 @@ Every pipeline must define the class attribute ``PRIMITIVES`` which is a diction
 
         PRIMITIVES = {
             'dark_sub': DarkSubtractionPrimitive,
-            'detflat': DetectorFlatPrimitive,
+            'detflat': DetectorFlatCorrectionPrimitive,
             ... # Additional primitives as needed.
         }
 
@@ -73,4 +73,4 @@ After implementing a pipeline, please also create corresponding tests in the tes
 
 Implement appropriate docstrings following the structure for other primitives.
 
-For pipelines, also create a new page in the documentation under `docs/source/pipelines/`. Populate this page according to the structure of existing pipeline documentation, and include a link to this page in the `pipelines/index.rst` file.
+For pipelines, also create a new page in the documentation under `docs/source/pipelines/`. Populate this page according to the structure of existing pipeline documentation, and include a link to this page in the `pipelines/pipelines.rst` file.

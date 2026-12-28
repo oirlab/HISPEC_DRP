@@ -88,7 +88,7 @@ Logging messages is done through the standard Python logging module.
 
 (Optional) The primitive can optionally implement the method :py:meth:`~hispecdrp.primitives.base_primitive.BasePrimitive._create_preview` to generate a preview of the results if either of the parameters ``save_preview`` or ``show_preview`` is True. Figures should be generated with the Plotly library.
 
-See the :py:class`~hispecdrp.primitives.dark_subtraction.make_dark_primitive.MakeDarkPrimitive` for a current example.
+See the :py:class:`~hispecdrp.primitives.dark_subtraction.make_dark_primitive.MakeDarkPrimitive` for a current example.
 
 6. Unit tests
 ~~~~~~~~~~~~~
