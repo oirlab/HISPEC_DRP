@@ -42,7 +42,10 @@ def recover_rvs(zemax_cals, template):
         model_L1.wave_fib1 = wave
         stage2_params = {
             "sky_sub": {"run": False},
-            "blaze_corr": {"fiberflat": cals["pixel_width_fiberflat"]},
+            "blaze_corr": {
+                "fiberflat": cals["pixel_width_fiberflat"],
+                "remove_lamp_spectrum": False,
+            },
             "stellar_rv": {
                 "mask": line_mask,
                 "rvsys": 0.0,

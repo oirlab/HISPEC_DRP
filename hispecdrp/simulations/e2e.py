@@ -40,10 +40,10 @@ def run_e2e_sim_stellar_rv(
     ``{'dark_sub': {'dark': path}}``. Its parameters go to the primitives as given, on top of the
     default calibrations from :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cal_paths`: the
     stage 0 detector cals, the Zemax trace position and trace profile cals, the ``zemax_wavesol``,
-    and the Zemax fiberflat. A
-    calibration given in the params replaces only that default. To
-    select a calibration from the cal DB that ``KOA_CALIBRATION_CACHE`` points at instead, give it
-    as None, for example ``{'blaze_corr': {'fiberflat': None}}``.
+    and the Zemax fiberflat. A calibration given in the params replaces only that default. The Zemax
+    fiberflat is an extracted 1000 K lamp, so Stage 2 blaze correction divides the lamp spectrum out
+    of it by default (``remove_lamp_spectrum``). With a fiberflat that holds no lamp spectrum, such
+    as the ``pixel_width_fiberflat``, give ``{'blaze_corr': {'remove_lamp_spectrum': False}}``.
 
     The stellar RV primitive needs a line mask: give ``stage2_params={'stellar_rv': {'mask': ...}}``,
     or a Gaia Teff in the input's ``meta.target_gaia_teff``.
@@ -91,7 +91,7 @@ def run_e2e_sim_stellar_rv(
         "set_wavesol": {"wavesol": cals["zemax_wavesol"]},
     }
     stage2_defaults = {
-        "blaze_corr": {"fiberflat": cals["fiberflat"]},
+        "blaze_corr": {"fiberflat": cals["fiberflat"], "remove_lamp_spectrum": True},
         "sky_sub": {"fiberflat": cals["fiberflat"]},
     }
 

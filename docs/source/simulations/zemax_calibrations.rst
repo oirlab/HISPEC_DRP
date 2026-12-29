@@ -148,23 +148,15 @@ By default, every pipeline uses the Zemax calibrations:
 
 - Stage 0 uses the detector calibrations.
 - Stage 1 extracts with the ``tracepos`` and ``traceprof`` and sets the ``zemax_wavesol``.
-- Stage 2 blaze corrects and sky subtracts with the ``fiberflat``.
+- Stage 2 blaze corrects and sky subtracts with the ``fiberflat``. The ``fiberflat`` is an
+  extracted 1000 K lamp, so the blaze correction divides the lamp spectrum out of it
+  (``remove_lamp_spectrum``), or the star would be left divided by that blackbody.
 
 To change a primitive's parameters, pass that pipeline's ``stage0_params``, ``stage1_params`` or
 ``stage2_params``. Each is a dict that maps a primitive to its parameters, given on top of the
-defaults above. A calibration given there replaces only that default. A calibration given as None
-is selected from the local calibration DB instead. For example, this measures the RV with a given
-line mask and takes the fiberflat from the calibration DB:
-
-.. code-block:: python
-
-   products = run_e2e_sim_stellar_rv(
-       model,
-       stage2_params={
-           'stellar_rv': {'mask': mask},
-           'blaze_corr': {'fiberflat': None},
-       },
-   )
+defaults above. A calibration given there replaces only that default. With a fiberflat that holds
+no lamp spectrum, such as the ``pixel_width_fiberflat``, also give
+``'remove_lamp_spectrum': False``.
 
 Measuring with an LFC wavelength solution
 +++++++++++++++++++++++++++++++++++++++++
@@ -174,9 +166,7 @@ To measure it instead with an LFC wavelength solution that went through the same
 star, use the LFC solution and fiberflat of the level the star was simulated at.
 
 **Stars simulated as L0s.** Simulate the star with ``wavesol=None``. Stage 1 sets the
-``lfc_wavesol_L0`` in place of the ``zemax_wavesol``. The ``fiberflat`` is an extracted 1000 K
-lamp, so Stage 2 divides the lamp spectrum out of it before the blaze correction
-(``remove_lamp_spectrum``), or the star would be left divided by that blackbody:
+``lfc_wavesol_L0`` in place of the ``zemax_wavesol``:
 
 .. code-block:: python
 
@@ -185,10 +175,7 @@ lamp, so Stage 2 divides the lamp spectrum out of it before the blaze correction
    products = run_e2e_sim_stellar_rv(
        model_L0,
        stage1_params={'set_wavesol': {'wavesol': cals['lfc_wavesol_L0']}},
-       stage2_params={
-           'stellar_rv': {'mask': mask},
-           'blaze_corr': {'remove_lamp_spectrum': True},
-       },
+       stage2_params={'stellar_rv': {'mask': mask}},
    )
 
 **Stars simulated as L1s.** Simulate the star on the ``zemax_wavesol`` with
@@ -213,7 +200,10 @@ the ``lfc_wavesol_L1`` before it runs:
        model_L1,
        stage2_params={
            'stellar_rv': {'mask': mask},
-           'blaze_corr': {'fiberflat': cals['pixel_width_fiberflat']},
+           'blaze_corr': {
+               'fiberflat': cals['pixel_width_fiberflat'],
+               'remove_lamp_spectrum': False,
+           },
        },
    )
 
