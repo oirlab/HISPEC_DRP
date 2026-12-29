@@ -12,6 +12,7 @@ from .comb_wavesol_geometry import (
     write_comb_wavesol_per_order_summary_png,
 )
 from .rv_order_scan import write_per_order_rv_scan_report
+from .rv_recovery import calc_line_bias, get_match, plot_line_bias, plot_rv_residuals
 from .stage1_extraction_noise import (
     collect_fiber_extraction_pulls,
     continuum_rate_from_spectral_smooth,
@@ -36,15 +37,19 @@ __all__ = [
     "DEFAULT_STAGE0_PULL_DQ_EXCLUDE",
     "DEFAULT_STAGE0_PULL_MIN_TRUTH",
     "analyze_line_bias_and_plot",
+    "calc_line_bias",
     "collect_fiber_extraction_pulls",
     "compute_line_bias_table",
     "continuum_rate_from_spectral_smooth",
     "diagnose_stage0_rate_noise",
+    "get_match",
     "order_extraction_residuals",
     "order_zoom_slice",
     "plot_extraction_pull_histogram",
     "plot_injected_vs_recovered_rv",
+    "plot_line_bias",
     "plot_order_extraction_zoom_triptych",
+    "plot_rv_residuals",
     "plot_stage0_rate_pull_histogram",
     "project_rate_onto_separable_model",
     "robust_gaussian_params",
