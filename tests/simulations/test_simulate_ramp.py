@@ -45,7 +45,7 @@ def test_simulate_ramp(zemax_cals):
         read_noise=rn.rn,
         seed=0,
     )
-    rate, peak_rate_fib1, _ = make_rate_map(
+    rate, peak_rate_fib1, _, _ = make_rate_map(
         spectrograph="BSPEC",
         template=(template_wave, template),
         mag_vega=4.0,

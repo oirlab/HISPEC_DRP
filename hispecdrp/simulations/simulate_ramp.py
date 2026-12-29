@@ -183,7 +183,7 @@ def simulate_ramp(
     meta["target_barycentric_velocity"] = berv
 
     # ---------------- Noiseless rate map ----------------
-    rate, peak_rate, object_fibers = make_rate_map(
+    rate, peak_rate, object_fibers, _ = make_rate_map(
         spectrograph=spectrograph,
         template=template,
         mag_ab=mag_ab,
