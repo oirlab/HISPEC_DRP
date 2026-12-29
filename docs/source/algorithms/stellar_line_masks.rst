@@ -34,7 +34,7 @@ The method :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`
 
 6. **Unconvolved line centers:** The absorption line centers :math:`\{\lambda_0\}` are identified in the unconvolved template :math:`F` with the criteria :math:`F' = 0` and :math:`F'' > 0` based on a spline representation.
 
-7. **Unresolved lines:** A line center :math:`\lambda_0` is kept only if a convolved line center :math:`\tilde\lambda_{0}` left after step 5 is within ``max_match_distance`` (default 0.1 km/s) of it. This drops the lines that blend with a neighbor at the HISPEC resolution.
+7. **Unresolved lines:** A line center :math:`\lambda_0` is kept only if a convolved line center :math:`\tilde\lambda_{0}` left after step 5 is within ``max_match_distance`` (default 0.2 km/s) of it. This drops the lines that blend with a neighbor at the HISPEC resolution.
 
    .. figure:: /_static/images/algorithms/line_mask_blended_minima.svg
       :width: 100%
@@ -131,7 +131,7 @@ The lines are filtered in each order, with the cuts in the order below. Each cut
 
 4. **Depth.** Lines with :math:`d <` ``mask_min_depth`` (default 0.02) are rejected. ``None`` or 0 turns this cut off.
 
-5. **Asymmetry.** Lines with :math:`A >` ``mask_max_asymmetry`` (default 0.075) are rejected. These are typically several lines blended into one minimum. ``None`` or ``np.inf`` turns this cut off.
+5. **Asymmetry.** Lines with :math:`A >` ``mask_max_asymmetry`` (default 0.2) are rejected. These are typically several lines blended into one minimum. ``None`` or ``np.inf`` turns this cut off.
 
 6. **Width.** Lines with :math:`\mathrm{FWHM}_\mathrm{eff} >` ``mask_max_line_width`` (default 5 km/s) are rejected. ``None`` or ``np.inf`` turns this cut off.
 
@@ -165,7 +165,7 @@ The mask can be a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` o
        vsini=0.0,
        max_blend_ratio=0.1,
        min_depth=0.02,
-       max_asymmetry=0.075,
+       max_asymmetry=0.2,
        max_line_width=5.0,
        min_prominence=0.01,
    )

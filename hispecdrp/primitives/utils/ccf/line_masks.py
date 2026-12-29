@@ -91,10 +91,11 @@ _KERNEL_HALF_WIDTH_SIGMAS = 5.0
 
 # The default farthest distance in m/s between a minimum of the PHOENIX spectrum at its native
 # resolution and a kept minimum of the convolved spectrum for the minimum to be a line (see
-# find_stellar_lines). Set by the user on 2026-12-24 from 250 m/s. For the 4000 K,
+# find_stellar_lines). Set by the user on 2026-12-28 from 100 m/s, which was set on 2026-12-24
+# from 250 m/s. For the 4000 K,
 # log g 4.5 PHOENIX model, 2% of the BSPEC lines that passed the prominence 0.04, depth 0.05,
 # asymmetry 0.075, width 4 km/s and tilt 0.5 cuts were more than 100 m/s from a convolved minimum.
-_MAX_MATCH_DISTANCE = 100.0
+_MAX_MATCH_DISTANCE = 200.0
 
 # How find_stellar_lines defines a line's asymmetry, saved in the mask's meta so that a cached mask
 # with another definition is made again.
@@ -1342,7 +1343,7 @@ def plot_line_mask(
 
         wave, flux = get_phoenix_template(params)
         line_mask = make_line_mask_from_template(params)
-        filtered_mask = filter_blended_lines(line_mask, 0.0, 0.1, 0.02, 0.075, 5.0, 0.01)
+        filtered_mask = filter_blended_lines(line_mask, 0.0, 0.1, 0.02, 0.2, 5.0, 0.01)
         fig = plot_line_mask(line_mask, wave, flux, filtered_mask)
 
     Parameters

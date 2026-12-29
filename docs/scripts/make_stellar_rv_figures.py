@@ -33,7 +33,7 @@ OUTPUT_DIR = Path(__file__).resolve().parents[1] / "source" / "_static" / "image
 # The primitive's default blend, depth, asymmetry and tilt cuts
 MAX_BLEND_RATIO = 0.1
 MIN_DEPTH = 0.02
-MAX_ASYMMETRY = 0.075
+MAX_ASYMMETRY = 0.2
 MAX_TILT = 0.5
 
 # The LSF FWHM in km/s the made-up lines are broadened by: the median FWHM of the 4409 LFC lines of
@@ -319,12 +319,12 @@ def make_line_mask_example():
     """Makes the figure of the lines a mask holds over its spectrum, and which ones the CCF keeps."""
     # Lines 1 km/s wide (sigma), like PHOENIX lines at their native resolution, on a velocity axis
     vel = np.arange(-90.0, 110.0, 0.02)
-    centers = [-65.0, -40.0, -8.0, -4.5, 30.0, 31.8, 55.0, 85.0]
+    centers = [-65.0, -40.0, -8.0, -4.5, 30.0, 32.1, 55.0, 85.0]
     depths = [0.55, 0.30, 0.50, 0.35, 0.60, 0.40, 0.015, 0.45]
     flux = make_gaussian_lines(vel, centers, depths, 1.0)
     spline = CubicSpline(vel, flux)
 
-    # The lines of the mask, its minima. The lines at 30 and 31.8 km/s blend into a single minimum,
+    # The lines of the mask, its minima. The lines at 30 and 32.1 km/s blend into a single minimum,
     # which is the mask's only line there.
     line_vel = np.array(
         [
@@ -400,7 +400,7 @@ def make_line_mask_example():
 def make_asymmetric_line_figure():
     """Makes the figure of two nearly blended lines with a single minimum, which the asymmetry cut rejects."""
     vel = np.arange(-40.0, 40.0, 0.02)
-    flux = make_gaussian_lines(vel, [0.0, 1.8], [0.6, 0.4], 1.0)
+    flux = make_gaussian_lines(vel, [0.0, 2.1], [0.6, 0.4], 1.0)
     spline = CubicSpline(vel, flux)
     bottom = find_bottom(spline, -2.0, 4.0)
     continuum, _, _, left, right = calc_line_values(spline, vel, bottom)
@@ -424,7 +424,7 @@ def make_asymmetric_line_figure():
     )
     ax_line.plot(
         vel,
-        make_gaussian_lines(vel, [1.8], [0.4], 1.0),
+        make_gaussian_lines(vel, [2.1], [0.4], 1.0),
         color="gray",
         linestyle="--",
         linewidth=1,

@@ -125,7 +125,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         used. It is applied after the blend test, so a line too shallow to be used still rejects
         its neighbors. ``None`` or ``0`` turns the cut off.
     mask_max_asymmetry : float or None
-        **Default:** ``0.075``. **Mask algorithm only:** the largest asymmetry of a mask line that is
+        **Default:** ``0.2``. **Mask algorithm only:** the largest asymmetry of a mask line that is
         used, 0 for a symmetric line. The asymmetry is stored in PHOENIX masks from
         :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`, measured in the
         PHOENIX spectrum convolved with a Gaussian of the median Zemax resolution of the line's
@@ -229,7 +229,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "mask_min_line_sep": 0.0,  # km/s; None -> vel_half_window, 0 -> no separation cut
         "mask_max_blend_ratio": 0.1,  # None or np.inf -> no blend test
         "mask_min_depth": 0.02,  # None or 0 -> no depth cut
-        "mask_max_asymmetry": 0.075,  # None or np.inf -> no asymmetry cut
+        "mask_max_asymmetry": 0.2,  # None or np.inf -> no asymmetry cut
         "mask_max_line_width": 5.0,  # FWHM in km/s; None or np.inf -> no line width cut
         "mask_max_tilt": 0.5,  # None or np.inf -> no tilt cut
         "vsini": None,  # km/s; None -> meta.target_gaia_vbroad (0 if unset)
