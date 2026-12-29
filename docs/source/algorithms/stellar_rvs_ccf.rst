@@ -143,6 +143,7 @@ The primitive writes two tables to the output L2 model for the star's fiber.
 
 ``RVCCF_FIB#`` has one row per chunk:
 
+- **MBJDW**, **BERVW**: the ``MBJD`` and ``BERV`` (in m/s) of the fiber's ``BARYCORR_FIB#`` table, the same for every chunk.
 - **RV**, **RV_ERR**: the chunk's RV and its error, in m/s.
 - **WEIGHT**: the summed mask weight of the chunk's kept lines.
 - **ORDER**: the echelle order of the chunk.
@@ -158,11 +159,12 @@ The primitive writes two tables to the output L2 model for the star's fiber.
 
 **To be implemented**:
 
-The schema of the table also has ``MBJDW``, ``BERVW``, ``RESOLUTION``, ``TELL_ABS``, ``RV_ABS`` and ``RV_ABS_ERR``, which the line-mask CCF doesn't fill yet.
+The schema of the table also has ``RESOLUTION``, ``TELL_ABS``, ``RV_ABS`` and ``RV_ABS_ERR``, which the line-mask CCF doesn't fill yet.
 
 
 ``RVCCFAVG_FIB#`` has one row, with these values over the chunks used (see `Combining the Chunks`_):
 
+- **MBJDW**, **BERVW**: the means of the chunks' ``MBJDW`` and ``BERVW``.
 - **RV**, **RV_ERR**: the combined RV and its error, in m/s.
 - **WAVECENTER**: the mean ``WAVECENTER`` of the chunks, in µm.
 - **FWHM**, **FWHM_ERR**: the combined FWHM and its error, in m/s.
@@ -172,7 +174,7 @@ The schema of the table also has ``MBJDW``, ``BERVW``, ``RESOLUTION``, ``TELL_AB
 
 **To be implemented**:
 
-Its ``MBJDW``, ``BERVW``, ``RESOLUTION``, ``TELL_ABS``, ``RV_ABS`` and ``RV_ABS_ERR`` are not computed yet and are NaN.
+Its ``RESOLUTION``, ``TELL_ABS``, ``RV_ABS`` and ``RV_ABS_ERR`` are not computed yet and are NaN.
 
 
 
