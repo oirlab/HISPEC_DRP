@@ -567,7 +567,7 @@ RVCCF_CCF_ELEM_DTYPE = np.float64
 RVCCF_HDU = TABLE_HDU(
     {
         "MBJDW": np.float64,  # flux-weighted modified BJD
-        "BERVW": np.float64,  # flux-weighted barycentric correction (km/s)
+        "BERVW": np.float64,  # flux-weighted barycentric correction (m/s)
         "RV": np.float64,  # chunk RV (m/s)
         "RV_ERR": np.float64,  # chunk RV uncertainty (m/s)
         "WEIGHT": np.float64,  # summed mask weight of the lines in the chunk (line mask only)

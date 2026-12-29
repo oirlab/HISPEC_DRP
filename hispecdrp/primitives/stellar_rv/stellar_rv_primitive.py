@@ -595,7 +595,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
         Returns
         -------
         astropy.table.Table
-            The ``RVCCF_FIB*`` table of the fiber, with one row per chunk.
+            The ``RVCCF_FIB*`` table of the fiber, with one row per chunk. Every chunk's MBJDW and
+            BERVW (m/s) are the MBJD and BERV of the fiber's ``barycorr_fib*`` table.
         """
 
         # The spectrum of each order
@@ -623,6 +624,11 @@ class StellarRVCCFPrimitive(BasePrimitive):
             max_cores=self.max_cores,
         )
 
+        # The exposure's MBJD and BERV from the barycentric correction, the same for every chunk
+        barycorr = getattr(model, f"barycorr_fib{fiber}")
+        rvccf_table["MBJDW"] = barycorr["MBJD"][0]
+        rvccf_table["BERVW"] = barycorr["BERV"][0]
+
         return rvccf_table
 
     def run_algorithm_template(self, *args, **kwargs):
@@ -645,10 +651,10 @@ class StellarRVCCFPrimitive(BasePrimitive):
         and these values over the chunks used, so no outlier enters any of them: FWHM and
         FWHM_ERR, and BIS and BIS_ERR, combined like the RV
         (:func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.calc_weighted_mean`), the BIS over
-        the chunks used whose BIS and BIS_ERR are finite (NaN if none); WAVECENTER, the mean
-        WAVECENTER; and CCF, the mean of the CCFs weighted by WEIGHT, on the grid of VEL_MIN,
-        VEL_MAX and VEL_STEP. MBJDW, BERVW, RESOLUTION,
-        TELL_ABS, RV_ABS and RV_ABS_ERR are not computed yet and are NaN.
+        the chunks used whose BIS and BIS_ERR are finite (NaN if none); WAVECENTER, MBJDW and
+        BERVW, the unweighted means of those columns; and CCF, the mean of the CCFs weighted by
+        WEIGHT, on the grid of VEL_MIN, VEL_MAX and VEL_STEP. RESOLUTION, TELL_ABS, RV_ABS and
+        RV_ABS_ERR are not computed yet and are NaN.
 
         Parameters
         ----------
@@ -664,6 +670,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
         rv_errs = np.asarray(table["RV_ERR"], dtype=np.float64)
         weights = np.asarray(table["WEIGHT"], dtype=np.float64)
         wavelengths = np.asarray(table["WAVECENTER"], dtype=np.float64)
+        mbjds = np.asarray(table["MBJDW"], dtype=np.float64)
+        bervs = np.asarray(table["BERVW"], dtype=np.float64)
 
         # The chunks that can be combined, less the outliers
         inlier = np.isfinite(rvs) & np.isfinite(rv_errs) & (weights > 0)
@@ -696,6 +704,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
             rv, rv_err = calc_weighted_mean(rvs[inlier], rv_errs[inlier], w)
             fwhm, fwhm_err = calc_weighted_mean(fwhms[inlier], fwhm_errs[inlier], w)
             wavelength = np.mean(wavelengths[inlier])
+            mbjd = np.mean(mbjds[inlier])
+            berv = np.mean(bervs[inlier])
             ccfs = np.stack(table["CCF"][inlier])
             ccf = np.sum(w[:, None] * ccfs, axis=0) / np.sum(w)
             vel_min, vel_max, vel_step = (
@@ -706,6 +716,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         else:
             logger.warning(f"No chunk RVs to combine for fiber {fiber}.")
             rv, rv_err, wavelength, fwhm, fwhm_err = np.nan, np.nan, np.nan, np.nan, np.nan
+            mbjd, berv = np.nan, np.nan
             ccf = np.array([], dtype=np.float64)
             vel_min, vel_max, vel_step = np.nan, np.nan, np.nan
         logger.info(
@@ -718,8 +729,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
 
         avg_table = astropy.table.Table(
             {
-                "MBJDW": [np.nan],
-                "BERVW": [np.nan],
+                "MBJDW": [mbjd],
+                "BERVW": [berv],
                 "RV": [rv],
                 "RV_ERR": [rv_err],
                 "WAVECENTER": [wavelength],
