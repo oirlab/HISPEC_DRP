@@ -11,7 +11,7 @@ from hispecdrp.primitives.utils.ccf.line_masks import (
 
 
 def test_filtered_line_mask():
-    """Checks that the 3000 K and 4000 K PHOENIX masks of a star with no rotation keep a reasonable number of lines after the primitive's default prominence, separation, blend, depth, asymmetry, width and tilt cuts, and that no two kept lines are closer than 4 km/s."""
+    """Checks that the 3000 K and 4000 K PHOENIX masks keep a reasonable number of lines after the primitive's default prominence, separation, depth, asymmetry, width and tilt cuts, and that no two kept lines are closer than 4 km/s."""
     params = StellarRVCCFPrimitive.PARAMETERS
     for teff, min_lines, max_lines in [(3000, 5000, 5500), (4000, 4500, 5000)]:
         line_mask = make_line_mask_from_template(
@@ -19,8 +19,6 @@ def test_filtered_line_mask():
         )
         lines = filter_blended_lines(
             line_mask,
-            0.0,
-            params["mask_max_blend_ratio"],
             params["mask_min_depth"],
             params["mask_max_asymmetry"],
             params["mask_max_line_width"],

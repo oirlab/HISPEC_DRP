@@ -123,21 +123,19 @@ A mask made from a PHOENIX model holds every line found in `Making a Mask`_, and
 
 The lines are filtered in each order, with the cuts in the order below. Each cut is set by a parameter of :class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVCCFPrimitive`. A cut is skipped when the mask doesn't have the relevant column(s). A mask with only centers and weights gets only the separation cut, the depth cut and the cut on order edges and bad pixels. A line's observed wavelength is approximately :math:`\lambda_0 (1 + v_\mathrm{sys}/c)`.
 
-1. **Prominence.** Lines with :math:`P <` ``mask_min_prominence`` (default 0.01) are dropped. This comes before the separation cut and the blend test, so small ripples on the wings of other lines don't count as neighbors. A PHOENIX mask made with the default ``min_prominence`` of 0.01 already has no such lines, so this cut matters only for a larger ``mask_min_prominence`` or a mask made another way. ``None`` or 0 turns this cut off.
+1. **Prominence.** Lines with :math:`P <` ``mask_min_prominence`` (default 0.01) are dropped. This comes before the separation cut, so small ripples on the wings of other lines don't count as neighbors. A PHOENIX mask made with the default ``min_prominence`` of 0.01 already has no such lines, so this cut matters only for a larger ``mask_min_prominence`` or a mask made another way. ``None`` or 0 turns this cut off.
 
 2. **Separation.** When two neighboring lines are closer than ``mask_min_line_sep`` (in km/s, default 0), both are rejected, whatever their depths. ``None`` uses ``vel_half_window``, and 0 turns the cut off. This cut runs on every line that passes the prominence cut, so a line rejected by a later cut still rejects its neighbors.
 
-3. **Blends.** Each line is broadened by :math:`v \sin i`, which is added in quadrature to its :math:`\mathrm{FWHM}_\mathrm{eff}` to give its observed :math:`\mathrm{FWHM}_\mathrm{obs}`. The broadening keeps the line's area, so its depth drops by the ratio :math:`\mathrm{FWHM}_\mathrm{eff} / \mathrm{FWHM}_\mathrm{obs}`. A neighbor within 30 km/s blends the line when, broadened the same way and modeled as a Gaussian, it absorbs more than ``mask_max_blend_ratio`` (default 0.1) of the line's broadened depth at the line's half maximum on the neighbor's side. The neighbor's absorption is set by its prominence rather than its depth, so a small line on the wing of a deep one doesn't count as deep. When the mask has no prominences, the depth is used. Two lines of similar depth that blend each other are both rejected. Like the separation cut, this test runs on every line that passes the prominence cut. ``None`` or ``np.inf`` turns the test off.
+3. **Depth.** Lines with :math:`d <` ``mask_min_depth`` (default 0.02) are rejected. ``None`` or 0 turns this cut off.
 
-4. **Depth.** Lines with :math:`d <` ``mask_min_depth`` (default 0.02) are rejected. ``None`` or 0 turns this cut off.
+4. **Asymmetry.** Lines with :math:`A >` ``mask_max_asymmetry`` (default 0.2) are rejected. These are typically several lines blended into one minimum. ``None`` or ``np.inf`` turns this cut off.
 
-5. **Asymmetry.** Lines with :math:`A >` ``mask_max_asymmetry`` (default 0.2) are rejected. These are typically several lines blended into one minimum. ``None`` or ``np.inf`` turns this cut off.
+5. **Width.** Lines with :math:`\mathrm{FWHM}_\mathrm{eff} >` ``mask_max_line_width`` (default 5 km/s) are rejected. ``None`` or ``np.inf`` turns this cut off.
 
-6. **Width.** Lines with :math:`\mathrm{FWHM}_\mathrm{eff} >` ``mask_max_line_width`` (default 5 km/s) are rejected. ``None`` or ``np.inf`` turns this cut off.
+6. **Tilt.** Lines with :math:`T >` ``mask_max_tilt`` (default 0.5) are rejected. A line with a large tilt sits on the sloping wing of a neighbor. ``None`` or ``np.inf`` turns the cut off.
 
-7. **Tilt.** Lines with :math:`T >` ``mask_max_tilt`` (default 0.5) are rejected. A line with a large tilt sits on the sloping wing of a neighbor. ``None`` or ``np.inf`` turns the cut off.
-
-8. **Order edges and bad pixels.** In each order, a line is kept only if :math:`\lambda_0 (1 + v/c)` falls on the order's usable pixels for every
+7. **Order edges and bad pixels.** In each order, a line is kept only if :math:`\lambda_0 (1 + v/c)` falls on the order's usable pixels for every
 
    .. math::
 
@@ -150,7 +148,7 @@ Viewing Line Masks
 
 :func:`~hispecdrp.primitives.utils.ccf.line_masks.plot_line_mask` plots a mask over its template as an interactive Plotly figure. The template is plotted in its own flux unit with no continuum divided out: as :math:`\tilde F` with ``convolved=True`` (the default), and as :math:`F` with ``convolved=False``. Each line is a stick from its ``CONTINUUM`` :math:`F_c` down to :math:`F_c (1 - d)`. :math:`d` and :math:`F_c` are measured in :math:`\tilde F`, so a stick ends at its line's center in :math:`\tilde F`, and is shorter than its line in :math:`F`. Hovering over the bottom of a stick shows the line's center and weight.
 
-The mask can be a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` or the path of a ``.mask.fits`` file, filtered or not. The template can be arrays, with the wavelengths in microns, or the Quantities that :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template` returns. The plot does no filtering of its own. Without ``filtered_mask``, every line is red. With ``filtered_mask``, a filtered copy of the mask, the lines in it are red and the others are gray. To see the lines that pass the prominence, separation, blend, depth, asymmetry and width cuts, filter the mask with :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`:
+The mask can be a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` or the path of a ``.mask.fits`` file, filtered or not. The template can be arrays, with the wavelengths in microns, or the Quantities that :func:`~hispecdrp.primitives.utils.phoenix.get_phoenix_template` returns. The plot does no filtering of its own. Without ``filtered_mask``, every line is red. With ``filtered_mask``, a filtered copy of the mask, the lines in it are red and the others are gray. To see the lines that pass the prominence, separation, depth, asymmetry and width cuts, filter the mask with :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`:
 
 .. code-block:: python
 
@@ -162,8 +160,6 @@ The mask can be a :class:`~hispecdrp.primitives.utils.ccf.line_masks.LineMask` o
    line_mask = make_line_mask_from_template(params)
    filtered_mask = filter_blended_lines(
        line_mask,
-       vsini=0.0,
-       max_blend_ratio=0.1,
        min_depth=0.02,
        max_asymmetry=0.2,
        max_line_width=5.0,

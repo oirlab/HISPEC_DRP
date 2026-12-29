@@ -30,8 +30,7 @@ from hispecdrp.primitives.utils.phoenix import get_phoenix_template
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1] / "source" / "_static" / "images" / "algorithms"
 
-# The primitive's default blend, depth, asymmetry and tilt cuts
-MAX_BLEND_RATIO = 0.1
+# The primitive's default depth, asymmetry and tilt cuts
 MIN_DEPTH = 0.02
 MAX_ASYMMETRY = 0.2
 MAX_TILT = 0.5
@@ -43,9 +42,7 @@ LSF_FWHM = 2.28
 # The FWHM of a Gaussian of sigma 1
 FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
-# The blend search distance in km/s, and the half width of the tilt window in observed FWHMs, as in
-# line_masks.py
-BLEND_SEARCH_DISTANCE = 30.0
+# The half width of the tilt window in observed FWHMs, as in line_masks.py
 TILT_WINDOW_WIDTHS = 1.5
 
 # The farthest distance in km/s at which a line's local continuum is looked for, as in line_masks.py
@@ -153,28 +150,6 @@ def calc_line_asymmetry(spline, bottom, continuum, left, right):
     f_asym = 0.5 * (f_red - f_blue)
     asymmetry = np.trapezoid(np.abs(f_asym), shift) / np.trapezoid(np.abs(1.0 - f_sym), shift)
     return asymmetry, v_a
-
-
-def calc_line_neighbor_absorption(centers, prominences, widths):
-    """
-    Returns the largest modeled absorption of a neighbor at each line's near half maximum, as the blend test of the line mask page models it.
-
-    The centers and the intrinsic FWHMs ``widths`` are in km/s, and each line is broadened by
-    ``LSF_FWHM``.
-    """
-    observed_widths = np.hypot(widths, LSF_FWHM)
-    observed_prominences = prominences * widths / observed_widths
-    absorption = np.zeros(len(centers))
-    for i in range(len(centers)):
-        distance = np.abs(centers - centers[i])
-        is_neighbor = (distance > 0) & (distance < BLEND_SEARCH_DISTANCE)
-        reach = np.maximum(distance[is_neighbor] - 0.5 * observed_widths[i], 0.0)
-        if np.any(is_neighbor):
-            absorption[i] = np.max(
-                observed_prominences[is_neighbor]
-                * np.exp(-4 * np.log(2) * reach**2 / observed_widths[is_neighbor] ** 2),
-            )
-    return absorption
 
 
 def calc_line_tilt(spline, center, observed_width):
@@ -342,20 +317,16 @@ def make_line_mask_example():
     )
     values = [calc_line_values(spline, vel, v) for v in line_vel]
     line_depths = np.array([value[1] for value in values])
-    prominences = np.array([value[2] for value in values])
     widths = np.full(len(line_vel), FWHM_PER_SIGMA)
 
     # Why the CCF keeps or rejects each line, with the cuts in the order the CCF applies them
-    absorption = calc_line_neighbor_absorption(line_vel, prominences, widths)
     observed_widths = np.hypot(widths, LSF_FWHM)
     broadened_flux = broaden_gaussian_lines(vel, centers, depths, np.ones(len(centers)))
     broadened_spline = CubicSpline(vel, broadened_flux)
     reasons = []
     for i, (v, value) in enumerate(zip(line_vel, values)):
         asymmetry = calc_line_asymmetry(spline, v, value[0], value[3], value[4])[0]
-        if absorption[i] > MAX_BLEND_RATIO * line_depths[i] * widths[i] / observed_widths[i]:
-            reasons.append("blended")
-        elif line_depths[i] < MIN_DEPTH:
+        if line_depths[i] < MIN_DEPTH:
             reasons.append("shallow")
         elif asymmetry > MAX_ASYMMETRY:
             reasons.append(f"asymmetric\n({asymmetry:.3f})")
@@ -366,18 +337,19 @@ def make_line_mask_example():
 
     fig, ax = plt.subplots(figsize=(10, 3.4))
     ax.plot(vel, flux, color="black", linewidth=1)
-    n_blended = 0
-    for v, depth, reason in zip(line_vel, line_depths, reasons):
+    for i, (v, depth, reason) in enumerate(zip(line_vel, line_depths, reasons)):
         is_kept = reason == "kept"
         color = KEPT_COLOR if is_kept else REJECTED_COLOR
         ax.plot([v, v], [1.0, 1.0 - depth], color=color, linewidth=2.5)
+        # The two lines of a close pair are labeled on their outer sides, so the labels don't overlap
         xytext = (0, -14)
         ha = "center"
-        if reason == "blended":
-            # The two lines of the blended pair are labeled on their outer sides
-            xytext = (-6, -14) if n_blended == 0 else (6, -14)
-            ha = "right" if n_blended == 0 else "left"
-            n_blended += 1
+        if i < len(line_vel) - 1 and line_vel[i + 1] - v < 5.0:
+            xytext = (-6, -14)
+            ha = "right"
+        elif i > 0 and v - line_vel[i - 1] < 5.0:
+            xytext = (6, -14)
+            ha = "left"
         ax.annotate(
             reason,
             (v, 1.0 - depth),

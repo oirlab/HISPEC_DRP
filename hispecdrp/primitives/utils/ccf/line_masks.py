@@ -10,13 +10,13 @@ A PHOENIX mask's centers come from the PHOENIX spectrum at its native resolution
 prominence, FWHM, asymmetry and tilt (:func:`calc_line_tilt`) are measured in the PHOENIX spectrum
 convolved with a Gaussian of the median Zemax resolution of the line's order, as the CCF sees the
 line (see :func:`find_stellar_lines`).
-Whether a line is blended also depends on the star's vsini, which only the CCF knows. So a mask
-keeps every line, blended or not, and the CCF picks the lines it uses in each order with
+A mask keeps every line, and the CCF picks the lines it uses in each order with
 :func:`filter_lines` before it uses the mask. :func:`filter_lines` rejects the small ripples and
-the blended, shallow, asymmetric and wide lines with :func:`filter_blended_lines`, the lines that
+the close, shallow, asymmetric and wide lines with :func:`filter_blended_lines`, the lines that
 run off their order or onto a bad pixel with :func:`drop_lines_off_usable_pixels`, and the tilted
 lines. :func:`plot_line_mask` plots a mask over its template and, given a filtered copy of it,
-shows which lines are kept.
+shows which lines are kept. :func:`plot_line_quantities` plots histograms of the quantities the
+cuts use.
 
 The mask of a PHOENIX model is its **intrinsic** mask: every absorption line that
 :func:`find_stellar_lines` finds directly in the PHOENIX spectrum at its native, very high
@@ -31,6 +31,7 @@ from pathlib import Path
 from astropy.io import fits
 from astropy.table import Table
 import astropy.units as u
+import matplotlib.pyplot as plt
 import numpy as np
 import plotly.graph_objects as go
 import scipy.constants
@@ -57,6 +58,7 @@ __all__ = [
     "get_line_mask_path",
     "make_line_mask_from_template",
     "plot_line_mask",
+    "plot_line_quantities",
 ]
 
 # The largest barycentric velocity correction at Maunakea, 31 km/s, in m/s. filter_lines keeps a line
@@ -116,11 +118,6 @@ _CONTINUUM_STEP = 100.0
 # with another definition is made again.
 _LINE_WIDTH_DEFINITION = "FWHM in km/s at half the depth of the convolved F, with its own F_c"
 
-# How far in m/s from a line filter_blended_lines looks for the neighbors that may blend it. It is no
-# cut: a neighbor's modeled absorption falls off with its observed width, and twice this distance
-# keeps the same lines of the 3000 K, log g 4.5 PHOENIX mask with the BSPEC Zemax LSF.
-_BLEND_SEARCH_DISTANCE = 30.0e3
-
 # The half width of the window calc_line_tilt measures a line's tilt over, in units of the line's
 # observed FWHM. 1.5 separates the BSPEC lines of the 3000 K, log g 4.5 PHOENIX mask whose lbl CCF
 # fits hit the velocity bound, with a 4 km/s CCF half window, best of 0.75 to 3.
@@ -152,7 +149,7 @@ class LineMask(Table):
       other lines, so identical lines may all have weight 1.
     - ``ASYMMETRY`` (optional): how much the line's two sides differ, 0 for a symmetric line.
     - ``PROMINENCE`` (optional): the line's depth below the flux on either side of it rather than
-      below the continuum. The blend test uses it as the line's depth when the line is a neighbor.
+      below the continuum.
     - ``LINE_WIDTH`` (optional): the line's FWHM in km/s, NaN when it can't be measured.
     - ``TILT`` (optional): how much the flux slopes under the line (:func:`calc_line_tilt`), NaN
       when it can't be measured.
@@ -841,63 +838,34 @@ def find_stellar_lines(
 
 def filter_blended_lines(
     line_mask: LineMask,
-    vsini: float,
-    max_blend_ratio: float | None,
     min_depth: float | None,
     max_asymmetry: float | None,
     max_line_width: float | None = np.inf,
     min_prominence: float | None = 0.0,
     min_line_sep: float = 0.0,
 ) -> LineMask:
-    r"""
-    Returns the lines of a mask that are neither small ripples, close to another line, blended, shallow, asymmetric nor wide.
+    """
+    Returns the lines of a mask that are neither small ripples, close to another line, shallow, asymmetric nor wide.
 
     The lines whose prominence is below ``min_prominence`` are dropped first, so that a small ripple
-    on another line's wing doesn't count as a neighbor in the separation cut or the blend test.
+    on another line's wing doesn't count as a neighbor in the separation cut.
 
     Of every two neighboring lines closer than ``min_line_sep``, both are rejected, whatever their
-    depths. Like the blend test, the separation cut is applied among all the remaining lines of the
-    mask, so a neighbor that a later cut rejects still rejects a line.
-
-    The blend test models each line as a Gaussian as it is observed. A line's observed FWHM is
-    :math:`W = \sqrt{w^2 + (v \sin i)^2}`, with :math:`w` its ``LINE_WIDTH``. For a PHOENIX mask,
-    ``LINE_WIDTH`` is already measured at the HISPEC resolution, so vsini is the only broadening
-    left. Convolving a Gaussian line keeps its area, so its
-    observed depth is its depth times :math:`w / W`. A neighbor
-    :math:`j` at a distance :math:`\Delta v` blends line :math:`i` when its modeled absorption at
-    the near half maximum of line :math:`i`,
-
-    .. math::
-
-        P_j \frac{w_j}{W_j} \exp\left(-4 \ln 2 \, \frac{\max(|\Delta v| - W_i / 2, 0)^2}{W_j^2}\right),
-
-    is more than ``max_blend_ratio`` times the observed depth of line :math:`i`,
-    :math:`d_i w_i / W_i`. :math:`P_j` is the neighbor's prominence, its depth without the wing of
-    a deeper line it may sit on (see :func:`find_stellar_lines`), so a small ripple on the wing of a
-    deep line doesn't blend it, and :math:`d_i` is the line's weight. The neighbors are looked for
-    within ``_BLEND_SEARCH_DISTANCE``. The blends are found among all the remaining lines of the mask,
-    before the lines shallower than ``min_depth``, more asymmetric than ``max_asymmetry`` or wider
-    than ``max_line_width`` are dropped, so that a neighbor that can't be used itself still rejects
-    a line. An asymmetric line (see :func:`find_stellar_lines`) is several lines blended into one
+    depths. The separation cut is applied among all the lines that pass the prominence cut, before
+    the lines shallower than ``min_depth``, more asymmetric than ``max_asymmetry`` or wider than
+    ``max_line_width`` are dropped, so that a neighbor that can't be used itself still rejects a
+    line. An asymmetric line (see :func:`find_stellar_lines`) is several lines blended into one
     minimum.
 
-    A line or neighbor whose width is NaN rejects the line. Each cut is skipped when the mask
-    doesn't have the column it needs: the prominence cut without ``PROMINENCE``, the asymmetry cut
-    without ``ASYMMETRY``, and the blend test and width cut without ``LINE_WIDTH``. Without
-    ``PROMINENCE``, the blend test takes a neighbor's weight as its prominence.
+    Each cut is skipped when the mask doesn't have the column it needs: the prominence cut without
+    ``PROMINENCE``, the asymmetry cut without ``ASYMMETRY``, and the width cut without
+    ``LINE_WIDTH``.
 
     Parameters
     ----------
     line_mask : LineMask
         The line mask, whose weights are the line depths, with its lines in increasing order of
         ``CENTER``.
-    vsini : float
-        The projected rotation velocity of the star in m/s, which broadens every line in the
-        observed spectrum beyond its ``LINE_WIDTH``.
-    max_blend_ratio : float or None
-        The largest modeled absorption of a neighbor at a line's near half maximum, as a fraction of
-        the line's observed depth, for which the line still counts as unblended. ``None`` or
-        ``np.inf`` turns the test off.
     min_depth : float or None
         The smallest weight of a line that is kept. ``None`` or 0 turns the cut off.
     max_asymmetry : float or None
@@ -932,38 +900,6 @@ def filter_blended_lines(
     keep &= ~(np.r_[is_close, False] | np.r_[False, is_close])
 
     if "LINE_WIDTH" in line_mask.colnames:
-        if "PROMINENCE" in line_mask.colnames:
-            prominences = line_mask["PROMINENCE"].data
-        else:
-            prominences = depths
-        width = 1e3 * line_mask["LINE_WIDTH"].data
-        observed_width = np.sqrt(width**2 + vsini**2)
-        observed_prominence = prominences * width / observed_width
-        observed_depth = depths * width / observed_width
-
-        # The largest modeled absorption of a neighbor at each line's near half maximum
-        if max_blend_ratio is not None:
-            lo = np.searchsorted(
-                centers,
-                centers * (1 - _BLEND_SEARCH_DISTANCE / scipy.constants.c),
-            )
-            hi = np.searchsorted(
-                centers,
-                centers * (1 + _BLEND_SEARCH_DISTANCE / scipy.constants.c),
-            )
-            neighbor_absorption = np.zeros(len(centers))
-            for i in range(len(centers)):
-                neighbors = np.r_[lo[i] : i, i + 1 : hi[i]]
-                if len(neighbors) == 0:
-                    continue
-                distance = np.abs(centers[neighbors] / centers[i] - 1) * scipy.constants.c
-                reach = np.maximum(distance - 0.5 * observed_width[i], 0.0)
-                neighbor_absorption[i] = np.max(
-                    observed_prominence[neighbors]
-                    * np.exp(-4 * np.log(2) * reach**2 / observed_width[neighbors] ** 2),
-                )
-            keep &= neighbor_absorption <= max_blend_ratio * observed_depth
-
         if max_line_width is None:
             max_line_width = np.inf
         if np.isfinite(max_line_width):
@@ -1164,10 +1100,8 @@ def filter_lines(
     fiber,
     orders: list[int],
     vel_half_window: float,
-    vsini: float,
     rvsys: float,
     line_width: float = 0.0,
-    max_blend_ratio: float | None = 0.1,
     min_depth: float | None = 0.0,
     max_asymmetry: float | None = np.inf,
     max_tilt: float | None = np.inf,
@@ -1182,13 +1116,11 @@ def filter_lines(
     at ``rvsys``, without the barycentric velocity.
 
     1. :func:`filter_blended_lines` drops the lines whose prominence is below ``min_prominence``,
-       and then rejects the lines closer than ``min_line_sep`` to a neighbor and the blended,
-       shallow, asymmetric and wide lines, with each line broadened by ``vsini``. The widths of a PHOENIX mask are measured at the HISPEC resolution (see
-       :func:`find_stellar_lines`), so they already hold the instrument's broadening. A line is shallow when its weight, its depth
-       for a PHOENIX mask, is below ``min_depth``, asymmetric when its asymmetry (see
-       :func:`find_stellar_lines`) is above ``max_asymmetry``, and wide when its FWHM is above
-       ``max_line_width``. The prominence and asymmetry cuts are skipped when the mask has no
-       ``PROMINENCE`` or ``ASYMMETRY``, and the blend test and width cut when it has no
+       and then rejects the lines closer than ``min_line_sep`` to a neighbor and the shallow,
+       asymmetric and wide lines. A line is shallow when its weight, its depth for a PHOENIX mask,
+       is below ``min_depth``, asymmetric when its asymmetry (see :func:`find_stellar_lines`) is
+       above ``max_asymmetry``, and wide when its FWHM is above ``max_line_width``. The prominence,
+       asymmetry and width cuts are skipped when the mask has no ``PROMINENCE``, ``ASYMMETRY`` or
        ``LINE_WIDTH``.
     2. The lines whose ``TILT``, measured when the mask was made (see :func:`find_stellar_lines`),
        is above ``max_tilt`` or NaN are dropped. The cut is skipped when the mask has no ``TILT``.
@@ -1216,16 +1148,10 @@ def filter_lines(
         The echelle orders to filter the lines for.
     vel_half_window : float
         The half width of the CCF velocity grid in m/s.
-    vsini : float
-        The projected rotation velocity of the star in m/s.
     rvsys : float
         The systemic RV of the star in m/s.
     line_width : float
         The full width of each line in m/s (0 for delta lines).
-    max_blend_ratio : float or None
-        The largest modeled absorption of a neighbor at a line's near half maximum, as a fraction of
-        the line's observed depth, for which the line still counts as unblended (see
-        :func:`filter_blended_lines`). ``None`` or ``np.inf`` turns the test off.
     min_depth : float or None
         The smallest weight of a line that is kept. ``None`` or 0 turns the cut off.
     max_asymmetry : float or None
@@ -1272,7 +1198,7 @@ def filter_lines(
     rv_factor = 1.0 + rvsys / scipy.constants.c
     centers = line_mask["CENTER"].data * rv_factor
     # How far past an order's ends a line can be and still be a neighbor of one it keeps
-    reach = 1.0 + (MAX_BERV_M_S + vel_half_window + _BLEND_SEARCH_DISTANCE) / scipy.constants.c
+    reach = 1.0 + (MAX_BERV_M_S + vel_half_window + min_line_sep) / scipy.constants.c
     order_vec = list(model.make_order_vec())
     vel_min = rvsys - MAX_BERV_M_S - vel_half_window
     vel_max = rvsys + MAX_BERV_M_S + vel_half_window
@@ -1283,11 +1209,9 @@ def filter_lines(
         near = (centers >= order_wave.min() / reach) & (centers <= order_wave.max() * reach)
         order_lines = line_mask[near]
 
-        # 1. The separation, blend, depth, asymmetry and width cuts, with each line broadened by vsini
+        # 1. The prominence, separation, depth, asymmetry and width cuts
         unblended = filter_blended_lines(
             order_lines,
-            vsini,
-            max_blend_ratio,
             min_depth,
             max_asymmetry,
             max_line_width,
@@ -1343,7 +1267,7 @@ def plot_line_mask(
 
         wave, flux = get_phoenix_template(params)
         line_mask = make_line_mask_from_template(params)
-        filtered_mask = filter_blended_lines(line_mask, 0.0, 0.1, 0.02, 0.2, 5.0, 0.01)
+        filtered_mask = filter_blended_lines(line_mask, 0.02, 0.2, 5.0, 0.01)
         fig = plot_line_mask(line_mask, wave, flux, filtered_mask)
 
     Parameters
@@ -1461,6 +1385,84 @@ def plot_line_mask(
         template="plotly_white",
     )
     return fig
+
+
+def plot_line_quantities(
+    line_mask: LineMask | str | Path,
+    min_prominence: float,
+    min_depth: float,
+    max_asymmetry: float,
+    max_line_width: float,
+    max_tilt: float,
+    path: str | Path,
+    title: str = "Line mask",
+) -> None:
+    """
+    Plots a histogram of each quantity of a mask's lines with a vertical line at its cut, and saves the figure as a PNG.
+
+    The quantities are the prominence, depth (``WEIGHT``), asymmetry, FWHM (``LINE_WIDTH``) and
+    tilt, in the order :func:`filter_lines` applies their cuts. Each panel shows only the lines that
+    pass all the cuts before it, and its title says how many lines come in and how many its cut
+    keeps. The separation cut and the cut on order edges and bad pixels are not shown, because the
+    mask holds no value of its own for them, so the counts can be larger than the ones the CCF
+    keeps. The bins are a twentieth of the cut wide and run from 0 to the 99th
+    percentile of the panel's finite values, which is also the x range.
+
+    Parameters
+    ----------
+    line_mask : LineMask, str or Path
+        The line mask or the path of its ``.mask.fits`` file, with ``PROMINENCE``, ``WEIGHT``,
+        ``ASYMMETRY``, ``LINE_WIDTH`` and ``TILT`` columns.
+    min_prominence : float
+        The smallest prominence of a kept line.
+    min_depth : float
+        The smallest depth of a kept line.
+    max_asymmetry : float
+        The largest asymmetry of a kept line.
+    max_line_width : float
+        The largest FWHM of a kept line, in km/s.
+    max_tilt : float
+        The largest tilt of a kept line.
+    path : str or Path
+        The PNG file the figure is saved to.
+    title : str
+        The start of the figure's title, which goes on with the number of lines.
+    """
+    if isinstance(line_mask, (str, Path)):
+        line_mask = LineMask.load(line_mask)
+    panels = [
+        ("PROMINENCE", "PROMINENCE", min_prominence, "min"),
+        ("WEIGHT", "DEPTH", min_depth, "min"),
+        ("ASYMMETRY", "ASYMMETRY", max_asymmetry, "max"),
+        ("LINE_WIDTH", "FWHM_eff (km/s)", max_line_width, "max"),
+        ("TILT", "TILT", max_tilt, "max"),
+    ]
+    fig, axes = plt.subplots(2, 3, figsize=(14, 9.5))
+    lines = line_mask
+    for ax, (column, label, threshold, kind) in zip(axes.flat, panels):
+        Nin = len(lines)
+        values = lines[column].data
+        if kind == "min":
+            lines = lines[values >= threshold]
+        else:
+            lines = lines[values <= threshold]
+        finite = values[np.isfinite(values)]
+        x_max = np.percentile(finite, 99)
+        bins = np.arange(0.0, x_max + threshold / 20, threshold / 20)
+        ax.hist(finite[finite <= x_max], bins=bins, color="gray")
+        ax.axvline(threshold, color="red")
+        ax.set_xlim(0.0, x_max)
+        ax.set_xlabel(label)
+        ax.set_ylabel("Lines")
+        ax.set_title(f"{label}\n{Nin} in, {kind} {threshold:g} keeps {len(lines)}", fontsize=11)
+    axes.flat[-1].axis("off")
+    fig.suptitle(
+        f"{title}: {len(line_mask)} lines, {len(lines)} pass these cuts\n"
+        "(before the separation cut and the cut on order edges and bad pixels)",
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
 
 
 def get_line_mask_path(params: dict) -> Path:

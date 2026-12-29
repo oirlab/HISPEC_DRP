@@ -96,8 +96,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
         :func:`~hispecdrp.primitives.utils.ccf.ccf_fitting.calc_ccf_metrics`.
     mask_min_prominence : float or None
         **Default:** ``0.01``. **Mask algorithm only:** the smallest prominence of a mask line that is
-        used. It is applied before the blend test, so a small ripple on another line's wing doesn't
-        count as a neighbor. ``None`` or ``0`` turns the cut off, and it is skipped for a mask without
+        used. It is applied before the separation cut, so a small ripple on another line's wing
+        doesn't count as a neighbor. ``None`` or ``0`` turns the cut off, and it is skipped for a mask without
         prominences. A PHOENIX mask made by
         :func:`~hispecdrp.primitives.utils.ccf.line_masks.make_line_mask_from_template` with its
         default ``min_prominence`` of 0.01 has no less prominent lines, so the cut matters only
@@ -108,22 +108,14 @@ class StellarRVCCFPrimitive(BasePrimitive):
         rejected, whatever their depths. ``None`` uses ``vel_half_window``, and ``0`` turns the cut
         off. It is applied after the prominence cut, so a small ripple doesn't count as a neighbor,
         and before the other cuts, so a neighbor that can't be used itself still rejects a line.
-    mask_max_blend_ratio : float or None
-        **Default:** ``0.1``. **Mask algorithm only:** the blend test. Each mask line is modeled as
-        a Gaussian of its FWHM in the mask, which a PHOENIX mask measures at the HISPEC resolution,
-        broadened by ``vsini`` in quadrature. A line is rejected when a neighbor's
-        modeled absorption at the line's near half maximum is more than this fraction of the line's
-        observed depth (see :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_blended_lines`).
         The CCF picks the lines it uses in each order with
-        :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies this blend
-        test, the depth, asymmetry, line width and tilt cuts below, and the order-edge and bad-pixel
-        cut described under ``rvsys``. ``None`` or ``np.inf`` turns the blend test off, and it is skipped for a mask without widths. Masks from
-        :mod:`~hispecdrp.primitives.utils.ccf.line_masks` keep every line, blended or not, so set
-        this and ``mask_min_depth`` for them.
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies the
+        prominence cut, this separation cut, the depth, asymmetry, line width and tilt cuts below,
+        and the order-edge and bad-pixel cut described under ``rvsys``.
     mask_min_depth : float or None
         **Default:** ``0.02``. **Mask algorithm only:** the smallest weight of a mask line that is
-        used. It is applied after the blend test, so a line too shallow to be used still rejects
-        its neighbors. ``None`` or ``0`` turns the cut off.
+        used. It is applied after the separation cut, so a line too shallow to be used still
+        rejects its neighbors. ``None`` or ``0`` turns the cut off.
     mask_max_asymmetry : float or None
         **Default:** ``0.2``. **Mask algorithm only:** the largest asymmetry of a mask line that is
         used, 0 for a symmetric line. The asymmetry is stored in PHOENIX masks from
@@ -131,16 +123,16 @@ class StellarRVCCFPrimitive(BasePrimitive):
         PHOENIX spectrum convolved with a Gaussian of the median Zemax resolution of the line's
         order: a line whose two sides differ is several lines blended into one minimum, or sits on
         a neighbor's wing.
-        The cut is skipped for a mask without asymmetries. It is applied after the blend test, so an
-        asymmetric line still rejects its neighbors. ``None`` or ``np.inf`` turns the cut off.
+        The cut is skipped for a mask without asymmetries. It is applied after the separation cut,
+        so an asymmetric line still rejects its neighbors. ``None`` or ``np.inf`` turns the cut off.
     mask_max_line_width : float or None
         **Default:** ``5.0``. **Mask algorithm only:** the largest FWHM in km/s of a mask line that
         is used. The FWHM is stored in PHOENIX masks from
         :func:`~hispecdrp.primitives.utils.ccf.line_masks.find_stellar_lines`, measured in the
         PHOENIX spectrum convolved with a Gaussian of the median Zemax resolution of the line's
         order. ``None`` or ``np.inf`` turns the cut off, and it is
-        skipped for a mask without widths. It is applied after the blend test, so a wide line still
-        rejects its neighbors.
+        skipped for a mask without widths. It is applied after the separation cut, so a wide line
+        still rejects its neighbors.
     mask_max_tilt : float or None
         **Default:** ``0.5``. **Mask algorithm only:** the largest tilt of a mask line that is
         used. The tilt is stored in PHOENIX masks from
@@ -153,8 +145,8 @@ class StellarRVCCFPrimitive(BasePrimitive):
         skipped for a mask without ``TILT``. ``None`` or ``np.inf`` turns the cut off.
     vsini : float or None
         **Default:** ``None``. The projected rotation velocity of the star in km/s. It is added in
-        quadrature to each line's FWHM, as a Gaussian of FWHM ``vsini``, in the blend test and in
-        the FWHM bounds of the CCF's Gaussian fits, and it widens the half width of the CCF
+        quadrature to each line's FWHM, as a Gaussian of FWHM ``vsini``, in the FWHM bounds of the
+        CCF's Gaussian fits, and it widens the half width of the CCF
         velocity grid by ``vsini``.
         ``None`` uses the target's Gaia ``vbroad``, ``meta.target_gaia_vbroad``, or 0 when that
         isn't set.
@@ -227,7 +219,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "mask_interp": "spline",  # "lanczos" (Lanczos-3), "linear" or "spline"
         "mask_min_prominence": 0.01,  # None or 0 -> no prominence cut
         "mask_min_line_sep": 0.0,  # km/s; None -> vel_half_window, 0 -> no separation cut
-        "mask_max_blend_ratio": 0.1,  # None or np.inf -> no blend test
         "mask_min_depth": 0.02,  # None or 0 -> no depth cut
         "mask_max_asymmetry": 0.2,  # None or np.inf -> no asymmetry cut
         "mask_max_line_width": 5.0,  # FWHM in km/s; None or np.inf -> no line width cut
@@ -386,9 +377,9 @@ class StellarRVCCFPrimitive(BasePrimitive):
         time it is needed.
 
         With ``split_orders`` True, the mask is passed through
-        :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies the prominence, separation, blend, depth, asymmetry, line width and tilt
-        cuts (``mask_min_prominence``, ``mask_min_line_sep``, ``mask_max_blend_ratio``, ``mask_min_depth``,
-        ``mask_max_asymmetry``, ``mask_max_line_width``, ``mask_max_tilt`` and ``vsini``) and keeps
+        :func:`~hispecdrp.primitives.utils.ccf.line_masks.filter_lines`, which applies the prominence, separation, depth, asymmetry, line width and tilt
+        cuts (``mask_min_prominence``, ``mask_min_line_sep``, ``mask_min_depth``,
+        ``mask_max_asymmetry``, ``mask_max_line_width`` and ``mask_max_tilt``) and keeps
         in each order only the lines that stay on its usable pixels around ``rvsys``.
 
         Parameters
@@ -425,7 +416,6 @@ class StellarRVCCFPrimitive(BasePrimitive):
             return line_mask
 
         # filter_lines takes every velocity in m/s
-        vsini = self.get_vsini(model)
         rvsys = self.get_rvsys(model)
 
         # Line width
@@ -447,14 +437,12 @@ class StellarRVCCFPrimitive(BasePrimitive):
             orders,
             vel_half_window=vel_half_window + self.vel_step,
             line_width=line_width,
-            max_blend_ratio=self.mask_max_blend_ratio,
             min_depth=self.mask_min_depth,
             max_asymmetry=self.mask_max_asymmetry,
             max_tilt=self.mask_max_tilt,
             max_line_width=self.mask_max_line_width,
             min_prominence=self.mask_min_prominence,
             min_line_sep=1000.0 * min_line_sep,
-            vsini=vsini,
             rvsys=rvsys,
         )
 
