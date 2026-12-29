@@ -18,3 +18,10 @@ Simulations require calibrations which are also generated with the Zemax model.
    :maxdepth: 1
 
    zemax_calibrations
+
+To simulate an exposure and run it through the pipelines:
+
+.. toctree::
+   :maxdepth: 1
+
+   e2e
