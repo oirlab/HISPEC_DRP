@@ -13,7 +13,7 @@ import numpy as np
 if TYPE_CHECKING:
     from typing import Any
 
-    from ..datamodels import DataModel
+    from ..datamodels.base_model import DataModel
 
 import logging
 
