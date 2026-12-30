@@ -14,11 +14,12 @@ def plot_rv_residuals(
     path: str | Path,
 ) -> None:
     """
-    Plots RV_injected - RV_recovered against RV_injected, and saves it as a PNG.
+    Plots RV_recovered - RV_injected against RV_injected, and saves it as a PNG.
 
-    The residuals are markers with the RV errors as error bars, and the y range is centered on
-    their mean, which is a dashed line. The title's second line gives the mean recovered RV in m/s
-    and the standard deviation of the residuals in cm/s.
+    The residuals have the sign of the line bias of :func:`plot_line_bias`. They are markers with
+    the RV errors as error bars, and the y range is centered on their mean, which is a dashed line.
+    The title's second line gives the mean of the residuals in m/s and their standard deviation in
+    cm/s.
 
     Parameters
     ----------
@@ -33,7 +34,7 @@ def plot_rv_residuals(
     path : str or Path
         The PNG file the figure is saved to.
     """
-    residual = vel_star - rv
+    residual = rv - vel_star
     fig, ax = plt.subplots(figsize=(9, 5))
     ax.errorbar(vel_star / 1e3, residual, yerr=rv_err, fmt="o", markersize=3, elinewidth=0.8)
     mean = np.mean(residual)
@@ -43,12 +44,12 @@ def plot_rv_residuals(
     ax.set_ylim(mean - half_range, mean + half_range)
     ax.set_title(
         f"{title}\n"
-        rf"Mean $\mathrm{{RV_{{rec}}}}$ = {np.mean(rv):.5f} m/s, "
-        rf"std($\mathrm{{RV_{{inj}}}} - \mathrm{{RV_{{rec}}}}$) = {np.std(residual) * 100:.3f} cm/s",
+        rf"mean($\mathrm{{RV_{{rec}}}} - \mathrm{{RV_{{inj}}}}$) = {mean:.5f} m/s, "
+        rf"std($\mathrm{{RV_{{rec}}}} - \mathrm{{RV_{{inj}}}}$) = {np.std(residual) * 100:.3f} cm/s",
         fontsize=11,
     )
     ax.set_xlabel("RV_injected (km/s)")
-    ax.set_ylabel(r"$\mathrm{RV_{inj}} - \mathrm{RV_{rec}}$ (m/s)")
+    ax.set_ylabel(r"$\mathrm{RV_{rec}} - \mathrm{RV_{inj}}$ (m/s)")
     fig.tight_layout()
     fig.savefig(path, dpi=150)
     plt.close(fig)
