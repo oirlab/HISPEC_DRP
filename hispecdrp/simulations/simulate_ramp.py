@@ -68,8 +68,8 @@ def simulate_ramp(
     given as a value, or turned off.
 
     The length of the ramp is set by ``max_snr`` or by ``n_reads``; give exactly one of them. With
-    ``max_snr``, the exposure time is chosen as in ``simulate_L0``, so the brightest pixel of the
-    science fibers (of all fibers without a science fiber) collects ``max_snr**2`` electrons, and
+    ``max_snr``, the exposure time is chosen so the brightest detector pixel of the science fibers
+    (of all fibers without a science fiber) collects ``max_snr**2`` electrons, and
     the number of reads is rounded up to cover it. The signal collects between the first and the
     last read, so the exposure time is ``(n_reads - 1) * readtime``.
 

@@ -62,7 +62,6 @@ def simulate_L1(
     meta: dict | None = None,
     exposure_time: float | None = None,
     max_snr: float | None = None,
-    snr: float | None = None,
     wavesol: Any = "lfc",
     lsf: Any = "zemax",
     fibers: dict | None = None,
@@ -95,14 +94,11 @@ def simulate_L1(
     brightest pixel equals the brightest pixel of the science fibers, or without a science fiber,
     the brightest pixel of the brightest calibration source.
 
-    The magnitude always sets the flux. Noise is added only when ``max_snr`` or ``snr`` is given:
-    the exposure time is then chosen so the brightest pixel of the science fibers (of all fibers
-    without a science fiber) has a Poisson SNR of ``max_snr``, or so the science fibers have an
-    average Poisson SNR of ``snr`` per pixel, and Poisson noise for that exposure time is added to
-    all fibers. The average SNR for an exposure time t is mean(sqrt(rate * t)) over the finite
-    pixels of the science fibers. Without ``max_snr`` and ``snr`` the spectrum is noiseless, its
-    errors are 0, and ``exposure_time`` (0 if unset) goes in the metadata and sets the time of the
-    BERV.
+    The magnitude always sets the flux. Noise is added only when ``max_snr`` is given: the exposure
+    time is then chosen so the brightest pixel of the science fibers (of all fibers without a
+    science fiber) has a Poisson SNR of ``max_snr``, and Poisson noise for that exposure time is
+    added to all fibers. Without ``max_snr`` the spectrum is noiseless, its errors are 0, and
+    ``exposure_time`` (0 if unset) goes in the metadata and sets the time of the BERV.
 
     The science target is Doppler shifted by ``vel_target`` and by the exposure's barycentric
     velocity (BERV),
@@ -135,15 +131,11 @@ def simulate_L1(
         Metadata of the exposure, as for ``simulate_L0``.
     exposure_time : float or None
         The exposure time in seconds of a noiseless spectrum, which also sets the time of the
-        BERV. If None, 0 is used. It can't be combined with ``max_snr`` or ``snr``.
+        BERV. If None, 0 is used. It can't be combined with ``max_snr``.
     max_snr : float or None
         The Poisson SNR of the brightest pixel of the science fibers, or of all fibers without a
         science fiber. If given, the exposure time is set from it and Poisson noise is added. It
-        can't be combined with ``exposure_time`` or ``snr``.
-    snr : float or None
-        The average Poisson SNR per pixel of the science fibers. If given, the exposure time is set
-        from it and Poisson noise is added. It needs a science fiber, and can't be combined with
-        ``exposure_time`` or ``max_snr``.
+        can't be combined with ``exposure_time``.
     wavesol : str or CalibrationModel
         The wavelength solution. 'lfc' selects the ``lfc_wavesol`` from the calibration DB and
         'zemax' selects the ``zemax_wavesol``. A cal ID, a path or a calibration model is used as
@@ -212,12 +204,6 @@ def simulate_L1(
         raise ValueError(f"exposure_time must be positive, got {exposure_time}.")
     if max_snr is not None and max_snr <= 0:
         raise ValueError(f"max_snr must be positive, got {max_snr}.")
-    if snr is not None and (exposure_time is not None or max_snr is not None):
-        raise ValueError("Set snr without exposure_time or max_snr.")
-    if snr is not None and snr <= 0:
-        raise ValueError(f"snr must be positive, got {snr}.")
-    if snr is not None and len(science_fibers) == 0:
-        raise ValueError("snr needs a fiber with the science target.")
     if template is not None:
         mag_ab, filter_band = resolve_twomass_mag_ab(
             mag_ab=mag_ab,
@@ -246,7 +232,7 @@ def simulate_L1(
     mjd_start = meta["mjd_start"]
     berv = _get_sim_berv(meta, mjd_start + (exposure_time or 0.0) / 2 / 86400)
     meta["target_barycentric_velocity"] = berv
-    meta["noiseless"] = max_snr is None and snr is None
+    meta["noiseless"] = max_snr is None
     object_fibers = _get_object_fiber_labels(fiber_sources, spectrograph)
     for fiber, label in object_fibers.items():
         meta[f"object_fiber{fiber}"] = label
@@ -422,26 +408,20 @@ def simulate_L1(
         snr_fibers = science_fibers
     else:
         snr_fibers = list(fiber_sources)
-    noiseless = max_snr is None and snr is None
-    if noiseless:
+    if max_snr is None:
         if exposure_time is None:
             exposure_time = 0.0
-    elif max_snr is not None:
+    else:
         peak_rate = max(np.nanmax(rate[fiber]) for fiber in snr_fibers)
         exposure_time = float(max_snr) ** 2 / peak_rate
         logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
-    else:
-        science_rate = np.concatenate([rate[fiber].ravel() for fiber in science_fibers])
-        science_rate = science_rate[np.isfinite(science_rate)]
-        exposure_time = (snr / np.mean(np.sqrt(science_rate))) ** 2
-        logger.info("snr=%.1f gives exposure_time=%.4g s.", snr, exposure_time)
     rng = np.random.default_rng(seed)
     mid_time = mjd_start + exposure_time / 2 / 86400
     l1.meta.exposure_time = float(exposure_time)
     l1.meta.mjd_mid = mid_time
     for fiber in fiber_sources:
         r = rate[fiber]
-        if noiseless:
+        if max_snr is None:
             spec = r
             var_poisson = np.zeros_like(r)
             spec_err = np.zeros_like(r)

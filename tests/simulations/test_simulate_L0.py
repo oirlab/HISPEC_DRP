@@ -6,7 +6,7 @@ import numpy as np
 from hispecdrp import datamodels
 from hispecdrp.datamodels.hispec_config import HISPECConfig
 from hispecdrp.primitives.spectral_extraction.extract_box import extract_spectrum_box
-from hispecdrp.simulations.simulate_level0 import simulate_L0
+from hispecdrp.simulations.simulate_level0 import make_rate_map, simulate_L0
 
 
 # Five BSPEC orders spread across the band (1.00 to 1.29 microns), to keep the simulations fast.
@@ -77,7 +77,18 @@ def test_simulate_L0_flatspec(zemax_cals):
     throughput_fraction = rate.sum() / model_no_throughput.rate.astype(np.float64).sum()
     assert 0.03 < throughput_fraction < 0.08
 
-    # One magnitude fainter with max_snr: the exposure time gives an SNR of max_snr in the brightest pixel.
+    # One magnitude fainter with max_snr: the exposure time gives an SNR of max_snr in the brightest
+    # pixel of the 1D spectrum, the rate map summed over the 10-pixel box on each trace.
+    _, _, _, spectrum_rate = make_rate_map(
+        spectrograph="BSPEC",
+        template=(template_wave, template),
+        mag_vega=4.0,
+        filter_band="J",
+        orders=ORDERS,
+        wavesol=None,
+        fibers={1: "science"},
+        return_spectrum_rate=True,
+    )
     max_snr = 300
     model_snr = simulate_L0(
         spectrograph="BSPEC",
@@ -89,9 +100,9 @@ def test_simulate_L0_flatspec(zemax_cals):
         max_snr=max_snr,
         seed=0,
     )
-    peak_rate = rate.max() * 10**-0.4
+    peak_rate = spectrum_rate.max() * 10**-0.4
     np.testing.assert_allclose(model_snr.meta.exposure_time, max_snr**2 / peak_rate, rtol=1e-4)
-    # The noisy total flux matches the noiseless one to ~7 sigma of its Poisson noise (1 sigma ~ 1.8e-5).
+    # The noisy total flux matches the noiseless one to ~4 sigma of its Poisson noise (1 sigma ~ 3.3e-5).
     np.testing.assert_allclose(model_snr.rate.sum(), rate.sum() * 10**-0.4, rtol=1.3e-4)
 
 

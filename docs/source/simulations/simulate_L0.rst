@@ -63,14 +63,14 @@ Main parameters
    science fibers, or without a science fiber, the brightest pixel of the brightest of them.
 
 ``max_snr`` or ``exposure_time``
-   Give at most one. With ``max_snr``, the exposure time is chosen so the brightest pixel of the
-   science fibers (of all fibers without a science fiber) has a Poisson SNR of ``max_snr``, and
-   Poisson noise for that exposure time is added. The barycentric velocity is then computed at
-   ``mjd_start``, since the exposure time is only known after the science target is rendered.
-   Without it, the rate map is
-   noiseless with zero errors, and
-   ``exposure_time`` (0 by default) goes in the metadata and sets the time of the barycentric
-   velocity. Read noise is never added; use :doc:`simulate_ramp` for detector noise.
+   Give at most one. With ``max_snr``, the exposure time is chosen so the brightest pixel of the 1D
+   spectrum of the science fibers (of all fibers without a science fiber) has a Poisson SNR of
+   ``max_snr``. A pixel of the 1D spectrum is the sum of a 10-pixel box centered on the Zemax trace
+   in one detector row. Poisson noise for that exposure time is added, and the barycentric velocity
+   is computed at ``mjd_start``, since the exposure time is only known after the science target is
+   rendered. Without it, the rate map is noiseless with zero errors, and ``exposure_time`` (0 by default) goes in the metadata and sets
+   the time of the barycentric velocity. Read noise is never added; use :doc:`simulate_ramp` for
+   detector noise.
 
 ``wavesol``
    The wavelength solution that places the light on the detector. None uses the Zemax model's own

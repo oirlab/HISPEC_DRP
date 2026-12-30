@@ -70,7 +70,7 @@ The science target, the fibers, ``vel_target``, ``orders``, ``meta``, ``wavesol`
 
 ``n_reads`` or ``max_snr``
    Give exactly one. ``n_reads`` is the number of reads, at least 2. With ``max_snr``, the number
-   of reads is the smallest that lets the brightest pixel of the science fibers (of all fibers
+   of reads is the smallest that lets the brightest detector pixel of the science fibers (of all fibers
    without a science fiber) collect ``max_snr**2`` electrons, and the barycentric velocity is computed at
    ``mjd_start``. With ``n_reads``, it is computed at the middle of the ramp. The exposure time is
    ``(n_reads - 1) * readtime``.

@@ -57,8 +57,8 @@ logger = logging.getLogger(__name__)
 __all__ = ["make_rate_map", "simulate_L0"]
 
 # The width in pixels of the box around each order's Zemax trace that is summed in each detector
-# row for the 1D spectrum of a science fiber (see make_rate_map). Set by the user on 2026-12-29.
-# For BSPEC it holds 99.3% to 99.6% of each order's flux.
+# row for the 1D spectrum whose brightest pixel max_snr sets (see make_rate_map). Set by the user on
+# 2026-12-29. For BSPEC it holds 99.3% to 99.6% of each order's flux.
 _SPECTRUM_BOX_WIDTH = 10
 
 
@@ -73,7 +73,6 @@ def simulate_L0(
     meta: dict | None = None,
     exposure_time: float | None = None,
     max_snr: float | None = None,
-    snr: float | None = None,
     wavesol: Any = "lfc",
     fibers: dict | None = None,
     include_sky: bool = False,
@@ -91,24 +90,20 @@ def simulate_L0(
     wavelengths.
 
     With a science target, its magnitude sets the flux, in e-/s, of every fiber. Noise is added
-    only when ``max_snr`` or ``snr`` is given: the exposure time is then chosen so the brightest
-    pixel of the science fibers (of all fibers without a science fiber) has a Poisson SNR of
-    ``max_snr``, or so the 1D spectrum of the science fibers has an average Poisson SNR of ``snr``
-    per spectral pixel, and Poisson noise for that exposure time is added to all fibers. The 1D
-    spectrum is the noiseless rate map of each science fiber summed in each detector row over a
-    10-pixel box centred on each order's Zemax trace, which holds about 99% of the order's flux.
-    Its average SNR for an exposure time t is mean(sqrt(rate * t)) over its pixels.
-    Without ``max_snr`` and ``snr`` the rate map is noiseless, its errors are 0, and
-    ``exposure_time`` (0 if unset) goes in the metadata and sets the time of the BERV. Read noise
-    is not simulated.
+    only when ``max_snr`` is given: the exposure time is then chosen so the brightest pixel of the
+    1D spectrum of the science fibers (of all fibers without a science fiber) has a Poisson SNR of
+    ``max_snr``, and Poisson noise for that exposure time is added to all fibers. The 1D spectrum
+    is the noiseless rate map of each fiber summed in each detector row over a 10-pixel box centred
+    on each order's Zemax trace, which holds about 99% of the order's flux. Without ``max_snr`` the
+    rate map is noiseless, its errors are 0, and ``exposure_time`` (0 if unset) goes in the
+    metadata and sets the time of the BERV. Read noise is not simulated.
 
     The science target is Doppler shifted by ``vel_target`` and by the exposure's barycentric
     velocity (BERV),
     which is written to ``meta.target_barycentric_velocity`` so Stage 2 uses the same value. The
     BERV is ``meta['target_barycentric_velocity']`` if given. Otherwise, for a Gaia target, it is
     computed with barycorrpy at ``mjd_start`` plus half of ``exposure_time`` (0 if unset, also
-    with ``max_snr`` or ``snr``, whose exposure time is only known after rendering). Otherwise it
-    is 0.
+    with ``max_snr``, whose exposure time is only known after rendering). Otherwise it is 0.
 
     Parameters
     ----------
@@ -139,15 +134,11 @@ def simulate_L0(
         ``airmass_end`` (required with ``include_tellurics``).
     exposure_time : float or None
         The exposure time in seconds of a noiseless rate map, which also sets the time of the
-        BERV. If None, 0 is used. It can't be combined with ``max_snr`` or ``snr``.
+        BERV. If None, 0 is used. It can't be combined with ``max_snr``.
     max_snr : float or None
-        The Poisson SNR of the brightest pixel of the science fibers, or of all fibers without a
-        science fiber. If given, the exposure time is set from it and Poisson noise is added. It
-        can't be combined with ``exposure_time`` or ``snr``.
-    snr : float or None
-        The average Poisson SNR per spectral pixel of the 1D spectrum of the science fibers. If
-        given, the exposure time is set from it and Poisson noise is added. It needs a science
-        fiber, and can't be combined with ``exposure_time`` or ``max_snr``.
+        The Poisson SNR of the brightest pixel of the 1D spectrum of the science fibers, or of all
+        fibers without a science fiber. If given, the exposure time is set from it and Poisson
+        noise is added. It can't be combined with ``exposure_time``.
     wavesol : str, CalibrationModel or None
         The wavelength solution that places the light on the detector. 'lfc' selects the
         ``lfc_wavesol`` from the calibration DB and 'zemax' selects the ``zemax_wavesol``. A cal ID,
@@ -184,10 +175,6 @@ def simulate_L0(
         raise ValueError(f"exposure_time must be positive, got {exposure_time}.")
     if max_snr is not None and max_snr <= 0:
         raise ValueError(f"max_snr must be positive, got {max_snr}.")
-    if snr is not None and (exposure_time is not None or max_snr is not None):
-        raise ValueError("Set snr without exposure_time or max_snr.")
-    if snr is not None and snr <= 0:
-        raise ValueError(f"snr must be positive, got {snr}.")
 
     # ---------------- Metadata and BERV ----------------
     meta = _make_sim_meta(spectrograph, meta)
@@ -195,7 +182,7 @@ def simulate_L0(
     meta["target_barycentric_velocity"] = berv
 
     # ---------------- Noiseless rate map ----------------
-    rate, peak_rate, object_fibers, spectrum_rate = make_rate_map(
+    rate, _, object_fibers, spectrum_rate = make_rate_map(
         spectrograph=spectrograph,
         template=template,
         mag_ab=mag_ab,
@@ -211,22 +198,18 @@ def simulate_L0(
         include_tellurics=include_tellurics,
         include_blaze=include_blaze,
         include_throughput=include_throughput,
-        return_spectrum_rate=snr is not None,
+        return_spectrum_rate=max_snr is not None,
     )
 
     # ---------------- Noise ----------------
-    noiseless = max_snr is None and snr is None
+    noiseless = max_snr is None
     if noiseless:
         if exposure_time is None:
             exposure_time = 0.0
         var_poisson = np.zeros_like(rate)
     else:
-        if max_snr is not None:
-            exposure_time = float(max_snr) ** 2 / peak_rate
-            logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
-        else:
-            exposure_time = (snr / np.mean(np.sqrt(spectrum_rate))) ** 2
-            logger.info("snr=%.1f gives exposure_time=%.4g s.", snr, exposure_time)
+        exposure_time = float(max_snr) ** 2 / np.max(spectrum_rate)
+        logger.info("max_snr=%.1f gives exposure_time=%.4g s.", max_snr, exposure_time)
         # The PSF interpolation leaves tiny negative rates (< 1e-4 of the peak) between lines and
         # traces. Clip them so they can be Poisson expectations.
         rate = np.clip(rate, 0.0, None)
@@ -303,35 +286,33 @@ def make_rate_map(
         None, the science target is put alone in fiber 1. Each fiber's ``object_fiber`` label
         comes from its source.
     return_spectrum_rate : bool
-        Whether to also return the 1D spectrum of the science fibers, which then needs a science
-        fiber.
+        Whether to also return the 1D spectrum of the science fibers, or of all fibers without a
+        science fiber.
 
     Returns
     -------
     rate : np.ndarray
         The noiseless rate map of the full detector in e-/s per pixel, with shape (Nrows, Ncols).
     peak_rate : float
-        The rate in e-/s of the brightest pixel of the science fibers, or of the whole rate map
-        without a science fiber, which sets the exposure time for a given ``max_snr``.
+        The rate in e-/s of the brightest detector pixel of the science fibers, or of the whole
+        rate map without a science fiber, which sets the number of reads of
+        :func:`~hispecdrp.simulations.simulate_ramp.simulate_ramp` for a given ``max_snr``.
     object_fibers : dict
         The ``object_fiber`` label of each fiber, keyed by fiber number, such as 'SCIENCE', 'SKY',
         'ETALON-B', 'LFC-B', 'HCL' or 'BLOCKED'.
     spectrum_rate : np.ndarray or None
-        With ``return_spectrum_rate``, the 1D spectrum of the science fibers in e-/s per spectral
-        pixel: the noiseless rate map of each science fiber summed in each detector row over a
-        10-pixel box centred on each order's Zemax trace, with shape (Nfibers, Norders, Nrows).
-        The science fibers and orders are in the order of ``fibers`` and ``orders``. Otherwise
-        None.
+        With ``return_spectrum_rate``, the 1D spectrum of the science fibers, or of all fibers
+        without a science fiber, in e-/s per spectral pixel: the noiseless rate map of each fiber
+        summed in each detector row over a 10-pixel box centred on each order's Zemax trace, with
+        shape (Nfibers, Norders, Nrows). Its brightest pixel sets the exposure time of
+        :func:`simulate_L0` for a given ``max_snr``. The fibers and orders are in the order of
+        ``fibers`` and ``orders``. Otherwise None.
     """
     spectrograph = spectrograph.upper()
 
     # ---------------- Validate options ----------------
     fiber_sources = _get_fiber_sources(fibers, include_sky)
     science_fibers = [fiber for fiber, sources in fiber_sources.items() if sources[0] == "science"]
-    if return_spectrum_rate and len(science_fibers) == 0:
-        raise ValueError(
-            "The 1D spectrum of the science fibers needs a fiber with the science target.",
-        )
     if len(science_fibers) > 0 and template is None:
         raise ValueError(f"Fibers {science_fibers} hold the science target, so give a template.")
     if len(science_fibers) == 0 and template is not None:
@@ -417,9 +398,8 @@ def make_rate_map(
     # ---------------- Render each science and sky fiber ----------------
     rate = 0.0
     peak_rate = 0.0
-    spectrum_rate = None
-    if return_spectrum_rate:
-        spectrum_rate = []
+    # The 1D spectrum of each fiber, with return_spectrum_rate
+    fiber_spectra = {}
     for fiber, sources in fiber_sources.items():
         if sources[0] not in ("science", "sky"):
             continue
@@ -438,13 +418,12 @@ def make_rate_map(
             )
         if sources[0] == "science":
             peak_rate = max(peak_rate, np.max(fiber_rate))
-            if return_spectrum_rate:
-                spectrum_rate.append(_sum_trace_boxes(fiber_rate, spectrograph, fiber, orders))
+        if return_spectrum_rate:
+            fiber_spectra[fiber] = _sum_trace_boxes(fiber_rate, spectrograph, fiber, orders)
         rate = rate + fiber_rate
-    if return_spectrum_rate:
-        spectrum_rate = np.array(spectrum_rate)
 
     # ---------------- Render the calibration sources ----------------
+    cal_fibers = []
     cal_rates = []
     for fiber, sources in fiber_sources.items():
         if sources[0] in ("etalon", "lfc", "hcl"):
@@ -459,6 +438,7 @@ def make_rate_map(
                 include_blaze,
                 wavesol_model,
             )
+            cal_fibers.append(fiber)
             cal_rates.append(cal_rate)
     # Each is scaled so its brightest pixel equals the brightest pixel of the science fibers (with
     # their sky), or without a science fiber, the brightest pixel of the brightest one.
@@ -466,10 +446,21 @@ def make_rate_map(
         cal_peak = peak_rate
     elif len(cal_rates) > 0:
         cal_peak = max(cal_rate.max() for cal_rate in cal_rates)
-    for cal_rate in cal_rates:
-        rate = rate + cal_rate * (cal_peak / cal_rate.max())
+    for fiber, cal_rate in zip(cal_fibers, cal_rates):
+        cal_rate = cal_rate * (cal_peak / cal_rate.max())
+        if return_spectrum_rate:
+            fiber_spectra[fiber] = _sum_trace_boxes(cal_rate, spectrograph, fiber, orders)
+        rate = rate + cal_rate
     if len(science_fibers) == 0:
         peak_rate = np.max(rate)
+
+    # The 1D spectrum of the science fibers, or of all fibers without a science fiber
+    spectrum_rate = None
+    if return_spectrum_rate:
+        spectrum_fibers = science_fibers
+        if len(science_fibers) == 0:
+            spectrum_fibers = list(fiber_spectra)
+        spectrum_rate = np.array([fiber_spectra[fiber] for fiber in spectrum_fibers])
 
     object_fibers = _get_object_fiber_labels(fiber_sources, spectrograph)
     return rate, peak_rate, object_fibers, spectrum_rate

@@ -55,8 +55,10 @@ Main parameters
 
 The science target, the fibers, ``vel_target``, ``max_snr`` or ``exposure_time``, ``orders``,
 ``meta``, ``include_sky``, ``include_tellurics``, ``include_blaze``, ``include_throughput`` and
-``seed`` work as in :doc:`simulate_L0`. Like ``simulate_L0``, it adds only Poisson noise. The L1 always has a row for every order; the orders that are not simulated are
-NaN and flagged DO_NOT_USE. The parameters specific to L1 are:
+``seed`` work as in :doc:`simulate_L0`, except that the spectral pixels of ``max_snr`` are the
+pixels of the L1 itself. Like ``simulate_L0``, it adds only Poisson noise. The L1 always has a
+row for every order; the orders that are not simulated are NaN and flagged DO_NOT_USE. The
+parameters specific to L1 are:
 
 ``wavesol``
    The wavelength solution whose pixels the spectrum is sampled at. ``'lfc'`` (the default) and
