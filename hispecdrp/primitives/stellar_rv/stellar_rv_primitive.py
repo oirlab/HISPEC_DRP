@@ -175,14 +175,14 @@ class StellarRVCCFPrimitive(BasePrimitive):
         :func:`~hispecdrp.primitives.utils.ccf.rv_combine_utils.combine_rvs_median_mad`).
         ``None`` rejects none.
     vel_step : float
-        **Default:** ``40.0``. The step (m/s) of the CCF velocity grid.
+        **Default:** ``50.0``. The step (m/s) of the CCF velocity grid.
     ccf_input_velocity : float or None
         **Default:** ``None``. The center velocity (m/s) of the CCF velocity grid, which runs from
         center − (``vel_half_window`` + vsini) to center + (``vel_half_window`` + vsini) in steps
         of ``vel_step``. ``None`` uses the Gaia RV of the input model, ``meta.target_gaia_rvsys``
         (stored in km/s), or 0 when that isn't set. See :meth:`get_initial_velocity`.
     vel_half_window : float
-        **Default:** ``10.0``. The half width (km/s) of the CCF velocity grid about the center
+        **Default:** ``5.0``. The half width (km/s) of the CCF velocity grid about the center
         velocity, before ``vsini`` is added (see :meth:`get_vel_half_window`).
     vel_bc : float or None
         **Default:** ``None``. **Both algorithms:** the barycentric velocity (m/s). ``None`` uses
@@ -231,7 +231,7 @@ class StellarRVCCFPrimitive(BasePrimitive):
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
         "vel_step": 50.0,  # m/s; step of the CCF velocity grid
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
-        "vel_half_window": 8.0,  # km/s; half width of the CCF velocity grid, before vsini is added
+        "vel_half_window": 5.0,  # km/s; half width of the CCF velocity grid, before vsini is added
         "vel_bc": None,  # m/s; None -> meta.target_barycentric_velocity
         # --- Output & compute ---
         "output_model": "L2Model",

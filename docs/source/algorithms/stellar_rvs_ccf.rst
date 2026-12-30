@@ -26,7 +26,7 @@ with the mask weights :math:`w_j`, which are the line depths relative to each li
 .. figure:: /_static/images/algorithms/stellar_rv_ccf_mask_shift.svg
    :width: 100%
 
-The CCF is computed on a velocity grid centered on ``ccf_input_velocity``, or the Gaia RV when that is None, or 0 when neither is set. The grid runs from ± ``vel_half_window=8 km/s`` about the center in steps of ``vel_step=50 m/s``. ``vel_half_window`` is further increased by :math:`v_{rot}\sin(i)` to cover rotationally broadened lines.
+The CCF is computed on a velocity grid centered on ``ccf_input_velocity``, or the Gaia RV when that is None, or 0 when neither is set. The grid runs from ± ``vel_half_window=5 km/s`` about the center in steps of ``vel_step=50 m/s``. ``vel_half_window`` is further increased by :math:`v_{rot}\sin(i)` to cover rotationally broadened lines.
 
 Line Width
 ^^^^^^^^^^
