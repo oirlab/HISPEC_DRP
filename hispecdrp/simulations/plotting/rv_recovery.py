@@ -40,7 +40,7 @@ def plot_rv_residuals(
     mean = np.mean(residual)
     ax.axhline(mean, color="gray", lw=0.8, ls="--")
     # The limits follow the spread of the points and their error bars.
-    half_range = 1.5 * max(np.max(np.abs(residual - mean) + rv_err), 0.005)
+    half_range = 1.5 * np.max(np.abs(residual - mean) + rv_err)
     ax.set_ylim(mean - half_range, mean + half_range)
     ax.set_title(
         f"{title}\n"
