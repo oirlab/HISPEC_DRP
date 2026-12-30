@@ -229,9 +229,9 @@ class StellarRVCCFPrimitive(BasePrimitive):
         "chunk_mode": "order",  # "order" or None (one chunk per order), or "lbl" (one chunk per line)
         "rv_outlier_sigma": None,  # None -> no outlier rejection
         # --- CCF velocity grid & shared CCF analysis (both algorithms) ---
-        "vel_step": 40.0,  # m/s; step of the CCF velocity grid
+        "vel_step": 50.0,  # m/s; step of the CCF velocity grid
         "ccf_input_velocity": None,  # m/s; None -> meta.target_gaia_rvsys, else 0
-        "vel_half_window": 10.0,  # km/s; half width of the CCF velocity grid, before vsini is added
+        "vel_half_window": 8.0,  # km/s; half width of the CCF velocity grid, before vsini is added
         "vel_bc": None,  # m/s; None -> meta.target_barycentric_velocity
         # --- Output & compute ---
         "output_model": "L2Model",
