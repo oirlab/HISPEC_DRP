@@ -1477,9 +1477,7 @@ def plot_line_quantities(
     ax.text(
         0.0,
         1.0,
-        f"SEPARATION: {Nin} in, min {min_line_sep:g} km/s keeps {len(lines)}\n\n"
-        "ORDER EDGES: not counted (needs a spectrum)\n\n"
-        "BAD PIXELS: not counted (needs a spectrum)",
+        f"SEPARATION: {Nin} in, min {min_line_sep:g} km/s keeps {len(lines)}",
         transform=ax.transAxes,
         va="top",
         fontsize=11,
