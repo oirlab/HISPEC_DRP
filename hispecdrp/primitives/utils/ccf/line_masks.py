@@ -1396,6 +1396,7 @@ def plot_line_quantities(
     max_tilt: float,
     path: str | Path,
     title: str = "Line mask",
+    min_line_sep: float = 0.0,
 ) -> None:
     """
     Plots a histogram of each quantity of a mask's lines with a vertical line at its cut, and saves the figure as a PNG.
@@ -1403,10 +1404,13 @@ def plot_line_quantities(
     The quantities are the prominence, depth (``WEIGHT``), asymmetry, FWHM (``LINE_WIDTH``) and
     tilt, in the order :func:`filter_lines` applies their cuts. Each panel shows only the lines that
     pass all the cuts before it, and its title says how many lines come in and how many its cut
-    keeps. The separation cut and the cut on order edges and bad pixels are not shown, because the
-    mask holds no value of its own for them, so the counts can be larger than the ones the CCF
-    keeps. The bins are a twentieth of the cut wide and run from 0 to the 99th
-    percentile of the panel's finite values, which is also the x range.
+    keeps. The bins are a twentieth of the cut wide and run from 0 to the 99th percentile of the
+    panel's finite values, which is also the x range.
+
+    The last panel gives, as text, how many of the lines that pass the tilt cut also pass the
+    separation cut. As in :func:`filter_blended_lines`, a line's neighbors are the lines that pass
+    the prominence cut. The cut on order edges and bad pixels is not counted, because it needs a
+    spectrum, so the final count can be larger than the one the CCF keeps.
 
     Parameters
     ----------
@@ -1427,6 +1431,9 @@ def plot_line_quantities(
         The PNG file the figure is saved to.
     title : str
         The start of the figure's title, which goes on with the number of lines.
+    min_line_sep : float
+        The smallest distance in km/s from a line to its nearest neighbor for which the line is
+        kept. 0 turns the cut off.
     """
     if isinstance(line_mask, (str, Path)):
         line_mask = LineMask.load(line_mask)
@@ -1455,10 +1462,31 @@ def plot_line_quantities(
         ax.set_xlabel(label)
         ax.set_ylabel("Lines")
         ax.set_title(f"{label}\n{Nin} in, {kind} {threshold:g} keeps {len(lines)}", fontsize=11)
-    axes.flat[-1].axis("off")
+
+    # Both lines of every neighboring pair of prominent lines closer than min_line_sep
+    prominent = line_mask[line_mask["PROMINENCE"] >= min_prominence]
+    centers = prominent["CENTER"].data
+    separation = np.diff(centers) / centers[:-1] * scipy.constants.c
+    is_close = separation < 1000.0 * min_line_sep
+    close_centers = centers[np.r_[is_close, False] | np.r_[False, is_close]]
+    Nin = len(lines)
+    lines = lines[~np.isin(lines["CENTER"].data, close_centers)]
+
+    ax = axes.flat[-1]
+    ax.axis("off")
+    ax.text(
+        0.0,
+        1.0,
+        f"SEPARATION: {Nin} in, min {min_line_sep:g} km/s keeps {len(lines)}\n\n"
+        "ORDER EDGES: not counted (needs a spectrum)\n\n"
+        "BAD PIXELS: not counted (needs a spectrum)",
+        transform=ax.transAxes,
+        va="top",
+        fontsize=11,
+    )
     fig.suptitle(
         f"{title}: {len(line_mask)} lines, {len(lines)} pass these cuts\n"
-        "(before the separation cut and the cut on order edges and bad pixels)",
+        "(before the cut on order edges and bad pixels)",
     )
     fig.tight_layout()
     fig.savefig(path, dpi=150)
