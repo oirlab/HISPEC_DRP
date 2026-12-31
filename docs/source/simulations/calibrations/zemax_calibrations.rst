@@ -10,12 +10,36 @@ Retrieving Zemax Calibrations
 :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cal_paths` returns the file path of
 each calibration, keyed by name:
 
+.. raw:: html
+
+   <p class="download-notebook">
+     <a class="download-notebook-btn"
+        href="../../_static/notebooks/zemax_calibrations.ipynb"
+        data-notebook-download="zemax_calibrations.ipynb"
+        download="zemax_calibrations.ipynb">Download as notebook</a>
+   </p>
+
+Replace ``/path/to/test_data/zemax_calibrations`` with an absolute directory outside this repository.
+
+.. code-block:: python
+
+   import os
+   from pathlib import Path
+
+   OUT = Path("/path/to/test_data/zemax_calibrations")
+   OUT.mkdir(parents=True, exist_ok=True)
+   os.environ.setdefault("HISPECDRP_CACHE", str(OUT / "cache"))
+   os.environ.setdefault("KOA_CALIBRATION_CACHE", str(OUT / "koa_calibration_cache"))
+   os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "false"
+   print("OUT", OUT)
+   print("HISPECDRP_CACHE", os.environ["HISPECDRP_CACHE"])
+
 .. code-block:: python
 
    from hispecdrp.simulations.simulate_cals import get_zemax_sim_cal_paths
 
-   cals = get_zemax_sim_cal_paths('BSPEC')
-   cals['zemax_wavesol']
+   cals = get_zemax_sim_cal_paths("BSPEC")
+   print(cals["zemax_wavesol"])
 
 The first call builds them with :func:`~hispecdrp.simulations.simulate_cals.get_zemax_sim_cals`
 and saves them as ``<name>.fits`` in ``$HISPECDRP_CACHE/test_calibrations/<spectrograph>/``. Later calls reuse the files, unless one is missing or ``remake=True`` is
@@ -132,8 +156,8 @@ The Zemax calibrations match a simulation that places the light with the Zemax w
 The simulators' defaults do not use them. By default, ``wavesol='lfc'`` selects the
 ``lfc_wavesol`` from the local calibration DB (``KOA_CALIBRATION_CACHE``), ``simulate_L1`` selects
 its LSF from it, and ``simulate_ramp`` selects its detector calibrations from it. Without such a
-DB, pass the Zemax calibrations explicitly, as the examples on :doc:`simulate_ramp`,
-:doc:`simulate_L0` and :doc:`simulate_L1` do.
+DB, pass the Zemax calibrations explicitly, as the examples on :doc:`/simulations/generating/simulate_ramp`,
+:doc:`/simulations/generating/simulate_L0` and :doc:`/simulations/generating/simulate_L1` do.
 
 Using Zemax Calibrations
 ------------------------
@@ -163,7 +187,8 @@ Measuring with an LFC wavelength solution
 
 The defaults above give the star the ``zemax_wavesol``, the same wavelengths it was placed with.
 To measure it instead with an LFC wavelength solution that went through the same steps as the
-star, use the LFC solution and fiberflat of the level the star was simulated at.
+star, use the LFC solution and fiberflat of the level the star was simulated at. These examples
+put the star alone in fiber 1, so sky subtraction is skipped with ``'sky_sub': {'run': False}``.
 
 **Stars simulated as L0s.** Simulate the star with ``wavesol=None``. Stage 1 sets the
 ``lfc_wavesol_L0`` in place of the ``zemax_wavesol``:
@@ -175,7 +200,9 @@ star, use the LFC solution and fiberflat of the level the star was simulated at.
    products = run_e2e_sim_stellar_rv(
        model_L0,
        stage1_params={'set_wavesol': {'wavesol': cals['lfc_wavesol_L0']}},
-       stage2_params={'stellar_rv': {'mask': mask}},
+       stage2_params={'sky_sub': {'run': False}, 'stellar_rv': {'mask': mask}},
+       output_dir=str(OUT),
+       save_result=False,
    )
 
 **Stars simulated as L1s.** Simulate the star on the ``zemax_wavesol`` with
@@ -199,12 +226,15 @@ the ``lfc_wavesol_L1`` before it runs:
    products = run_e2e_sim_stellar_rv(
        model_L1,
        stage2_params={
+           'sky_sub': {'run': False},
            'stellar_rv': {'mask': mask},
            'blaze_corr': {
                'fiberflat': cals['pixel_width_fiberflat'],
                'remove_lamp_spectrum': False,
            },
        },
+       output_dir=str(OUT),
+       save_result=False,
    )
 
 Each path is consistent only with itself: the two LFC solutions differ by a few m/s along each

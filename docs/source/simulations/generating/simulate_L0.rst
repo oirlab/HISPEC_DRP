@@ -1,5 +1,5 @@
-Simulating Echellograms (L0)
-============================
+Simulating Up-the-ramp Data
+===========================
 
 :func:`~hispecdrp.simulations.simulate_level0.simulate_L0` simulates an L0: a rate map of the full
 detector in e-/s per pixel, as Stage 0 would give it, without simulating the reads. The source of
@@ -10,7 +10,31 @@ Example
 -------
 
 This simulates a 4000 K star in fiber 1 with the sky added to it, the sky in fiber 2 and the
-etalon in fiber 3, and then runs Stage 1 and 2 on it with the :doc:`zemax_calibrations`.
+etalon in fiber 3, and then runs Stage 1 and 2 on it with the :doc:`/simulations/calibrations/zemax_calibrations`.
+
+.. raw:: html
+
+   <p class="download-notebook">
+     <a class="download-notebook-btn"
+        href="../../_static/notebooks/simulate_L0.ipynb"
+        data-notebook-download="simulate_L0.ipynb"
+        download="simulate_L0.ipynb">Download as notebook</a>
+   </p>
+
+Replace ``/path/to/test_data/simulate_L0`` with an absolute directory outside this repository.
+
+.. code-block:: python
+
+   import os
+   from pathlib import Path
+
+   OUT = Path("/path/to/test_data/simulate_L0")
+   OUT.mkdir(parents=True, exist_ok=True)
+   os.environ.setdefault("HISPECDRP_CACHE", str(OUT / "cache"))
+   os.environ.setdefault("KOA_CALIBRATION_CACHE", str(OUT / "koa_calibration_cache"))
+   os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "false"
+   print("OUT", OUT)
+   print("HISPECDRP_CACHE", os.environ["HISPECDRP_CACHE"])
 
 .. code-block:: python
 
@@ -18,24 +42,25 @@ etalon in fiber 3, and then runs Stage 1 and 2 on it with the :doc:`zemax_calibr
    from hispecdrp.simulations.e2e import run_e2e_sim_stellar_rv
    from hispecdrp.simulations.simulate_level0 import simulate_L0
 
-   template = {'teff': 4000, 'logg': 4.5, 'metallicity': 0.0, 'alpha': 0.0}
+   template = {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
 
    model_L0 = simulate_L0(
-       spectrograph='BSPEC',
+       spectrograph="BSPEC",
        template=template,
        mag_vega=8.0,
-       filter_band='J',
+       filter_band="J",
        vel_target=1000.0,
        max_snr=300,
        wavesol=None,
-       fibers={1: 'science', 2: 'sky', 3: 'etalon'},
+       fibers={1: "science", 2: "sky", 3: "etalon"},
        include_sky=True,
        seed=0,
    )
 
    products = run_e2e_sim_stellar_rv(
        model_L0,
-       stage2_params={'stellar_rv': {'mask': make_line_mask_from_template(template)}},
+       stage2_params={"stellar_rv": {"mask": make_line_mask_from_template(template)}},
+       output_dir=str(OUT),
        save_result=False,
    )
    print(products['L2'].rvccfavg_fib1)
@@ -70,7 +95,7 @@ Main parameters
    Without it, the rate map is
    noiseless with zero errors, and
    ``exposure_time`` (0 by default) goes in the metadata and sets the time of the barycentric
-   velocity. Read noise is never added; use :doc:`simulate_ramp` for detector noise.
+   velocity. Read noise is never added; use :doc:`/simulations/generating/simulate_ramp` for detector noise.
 
 ``wavesol``
    The wavelength solution that places the light on the detector. None uses the Zemax model's own

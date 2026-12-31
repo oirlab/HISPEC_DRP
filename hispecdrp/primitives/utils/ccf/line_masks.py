@@ -57,6 +57,7 @@ __all__ = [
     "get_line_mask_path",
     "make_line_mask_from_template",
     "plot_line_mask",
+    "plot_line_quantities",
 ]
 
 # The largest barycentric velocity correction at Maunakea, 31 km/s, in m/s. filter_lines keeps a line
@@ -1595,3 +1596,76 @@ def make_line_mask_from_template(
     )
     line_mask.save(path)
     return line_mask
+
+
+def plot_line_quantities(
+    mask_path,
+    min_prominence,
+    min_depth,
+    max_asymmetry,
+    max_line_width,
+    max_tilt,
+    path,
+    title: str | None = None,
+    min_line_sep: float = 0.0,
+):
+    """
+    Plot the prominence, depth, asymmetry, width and tilt of a mask and save a PNG.
+
+    Lines that pass ``filter_blended_lines`` and the tilt cut are drawn in color. The
+    others are gray. Vertical or horizontal lines mark the cuts used by the RV recovery
+    test.
+    """
+    import matplotlib.pyplot as plt
+
+    line_mask = LineMask.load(mask_path)
+    kept = filter_blended_lines(
+        line_mask,
+        vsini=0.0,
+        max_blend_ratio=0.1,
+        min_depth=min_depth,
+        max_asymmetry=max_asymmetry,
+        max_line_width=max_line_width,
+        min_prominence=min_prominence,
+        min_line_sep=0.0 if min_line_sep is None else float(min_line_sep),
+    )
+    if max_tilt is not None and np.isfinite(max_tilt) and "TILT" in kept.colnames:
+        kept = kept[np.isfinite(kept["TILT"]) & (kept["TILT"] <= max_tilt)]
+    kept_centers = set(np.round(np.asarray(kept["CENTER"], dtype=float), 8))
+    is_kept = np.array(
+        [round(float(center), 8) in kept_centers for center in line_mask["CENTER"]],
+    )
+
+    panels = [
+        ("PROMINENCE", "Prominence", min_prominence, "min"),
+        ("WEIGHT", "Depth", min_depth, "min"),
+        ("ASYMMETRY", "Asymmetry", max_asymmetry, "max"),
+        ("LINE_WIDTH", "Line width (km/s)", max_line_width, "max"),
+        ("TILT", "Tilt", max_tilt, "max"),
+    ]
+    fig, axes = plt.subplots(2, 3, figsize=(11.5, 6.8))
+    axes = axes.ravel()
+    wave = np.asarray(line_mask["CENTER"], dtype=float)
+    for ax, (column, label, cut, sense) in zip(axes, panels):
+        if column not in line_mask.colnames:
+            ax.set_visible(False)
+            continue
+        values = np.asarray(line_mask[column], dtype=float)
+        finite = np.isfinite(values) & np.isfinite(wave)
+        ax.scatter(wave[finite & ~is_kept], values[finite & ~is_kept], s=6, c="0.7", label="rejected")
+        ax.scatter(wave[finite & is_kept], values[finite & is_kept], s=8, c="C0", label="kept")
+        if cut is not None and np.isfinite(cut):
+            ax.axhline(cut, color="C3", lw=1.0, ls="--", label=f"{sense} {cut:g}")
+        ax.set_xlabel("Wavelength (um)")
+        ax.set_ylabel(label)
+        ax.grid(True, alpha=0.3)
+    axes[0].legend(fontsize=8)
+    axes[-1].set_visible(False)
+    fig.suptitle(title or Path(mask_path).name)
+    fig.tight_layout()
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    return path
+

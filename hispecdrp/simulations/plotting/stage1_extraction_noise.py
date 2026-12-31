@@ -128,6 +128,22 @@ def make_separable_model(
     return model, mask
 
 
+def _require_horne_extraction(method: str = "horne", shear: np.ndarray | None = None) -> str:
+    """Stage 1 optimal extraction is unsheared Horne on this branch."""
+    method_l = str(method).strip().lower()
+    if method_l not in ("horne", "optimal", "auto"):
+        raise ValueError(
+            f"Stage 1 optimal extraction supports method='horne' only, got {method!r}.",
+        )
+    if shear is not None:
+        shear_arr = np.asarray(shear, dtype=np.float64)
+        if np.any(np.isfinite(shear_arr) & (np.abs(shear_arr) > 1.0e-12)):
+            raise ValueError(
+                "Stage 1 optimal extraction is unsheared Horne; shear must be None or zero.",
+            )
+    return "horne"
+
+
 def extract_order_optimal(
     rate: np.ndarray,
     rate_err: np.ndarray,
@@ -137,10 +153,13 @@ def extract_order_optimal(
     trace_y: np.ndarray,
     profile: np.ndarray,
     extraction_aperture: float,
+    shear: np.ndarray | None = None,
+    method: str = "horne",
+    orders_are_vertical: bool = True,
 ) -> dict[str, np.ndarray]:
     """Optimal-extracts (Horne) one echelle order from a full 2-D L0 rate frame and returns the extraction dict."""
-    ny, nx = rate.shape
-    mid = np.zeros((ny, nx), dtype=np.float64)
+    _require_horne_extraction(method=method, shear=shear)
+    mid = np.zeros(np.asarray(rate).shape, dtype=np.float64)
     return extract_spectrum_optimal(
         input_data=np.asarray(rate, dtype=np.float64),
         input_err=np.asarray(rate_err, dtype=np.float64),
@@ -151,7 +170,7 @@ def extract_order_optimal(
         trace_positions=np.asarray(trace_y, dtype=np.float64),
         profile=np.asarray(profile, dtype=np.float64),
         extraction_aperture=float(extraction_aperture),
-        orders_are_vertical=True,
+        orders_are_vertical=bool(orders_are_vertical),
     )
 
 
@@ -162,6 +181,7 @@ def model_and_sigma_from_extract(
     profile_img: np.ndarray,
     extraction_aperture: float,
     n_cross: int,
+    shear: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Build 2-D model, per-pixel σ, and aperture mask from a 1-D extraction.
@@ -169,6 +189,7 @@ def model_and_sigma_from_extract(
     Uses :func:`make_separable_model` for both the model and σ.
     """
     del n_cross  # shape taken from profile_img
+    _require_horne_extraction(shear=shear)
     model, mask = make_separable_model(
         spec,
         profile_img,
@@ -190,6 +211,7 @@ def project_rate_onto_separable_model(
     profile_rate: np.ndarray,
     trace_y: np.ndarray,
     extraction_aperture: float,
+    shear: np.ndarray | None = None,
     continuum_smooth_pix: int | None = 81,
 ) -> dict[str, Any]:
     """
@@ -199,6 +221,7 @@ def project_rate_onto_separable_model(
     ``model = A f``.  ``rms(rate - model)`` is the irreducible Horne/SP model
     floor against a full PSF-deposited scene.
     """
+    _require_horne_extraction(shear=shear)
     rate = np.asarray(rate, dtype=np.float64)
     profile_rate = np.asarray(profile_rate, dtype=np.float64)
     if continuum_smooth_pix is not None and int(continuum_smooth_pix) > 1:
@@ -259,7 +282,10 @@ def order_extraction_residuals(
     profile_rate: np.ndarray,
     trace_y: np.ndarray,
     extraction_aperture: float,
+    shear: np.ndarray | None = None,
     continuum_smooth_pix: int | None = None,
+    method: str = "horne",
+    orders_are_vertical: bool = True,
 ) -> dict[str, Any]:
     """
     Optimal extract one order, subtract the profile model, return 2-D maps and pulls.
@@ -267,7 +293,9 @@ def order_extraction_residuals(
     ``profile_rate`` should be a **continuum-like** 2-D map (fiberflat rate or
     spectrally smoothed science rate). If ``continuum_smooth_pix`` is set, the
     map is re-smoothed along the spectral axis inside the aperture before use.
+    Extraction uses the current Stage 1 Horne primitive.
     """
+    method = _require_horne_extraction(method=method, shear=shear)
     rate = np.asarray(rate, dtype=np.float64)
     profile_rate = np.asarray(profile_rate, dtype=np.float64)
     ny, nx = rate.shape
@@ -294,6 +322,9 @@ def order_extraction_residuals(
         trace_y,
         profile_img,
         extraction_aperture=extraction_aperture,
+        shear=shear,
+        method=method,
+        orders_are_vertical=orders_are_vertical,
     )
     spec = np.asarray(extracted["spec"], dtype=np.float64)
     spec_err = np.asarray(extracted["err"], dtype=np.float64)
@@ -348,6 +379,8 @@ def order_extraction_residuals(
         "good_mask_pixel": good_pixel,
         "good_mask_spec": good_spec,
         "aperture_mask": aperture_mask,
+        "shear": None if shear is None else np.asarray(shear, dtype=np.float64),
+        "method": method,
     }
 
 
@@ -383,7 +416,10 @@ def collect_fiber_extraction_pulls(
     extraction_aperture: float = 8.0,
     error_mode: str = "both",
     store_maps_orders: list[int] | None = None,
+    shear: np.ndarray | None = None,
     continuum_smooth_pix: int | None = 81,
+    method: str = "horne",
+    orders_are_vertical: bool = True,
 ) -> dict[str, Any]:
     """Run per-order optimal extraction residuals and concatenate pulls.
 
@@ -397,7 +433,10 @@ def collect_fiber_extraction_pulls(
         If set (>1), spectrally smooth ``profile_rate`` per order before use.
     ``store_maps_orders``:
         If set, keep full 2-D residual maps only for those echelle orders.
+    ``shear``, ``method``:
+        Kept for call compatibility. Current Stage 1 extraction is unsheared Horne.
     """
+    method = _require_horne_extraction(method=method, shear=shear)
     mode = str(error_mode).strip().lower()
     if mode not in ("pixel", "spec_profile", "both"):
         raise ValueError(
@@ -408,6 +447,7 @@ def collect_fiber_extraction_pulls(
     if orders is None:
         orders = hispec_config.HISPECConfig.get_order_list(str(spectrograph).upper())
     keep_maps = None if store_maps_orders is None else {int(o) for o in store_maps_orders}
+    shear_arr = None if shear is None else np.asarray(shear, dtype=np.float64)
 
     all_pulls_pixel: list[np.ndarray] = []
     all_pulls_spec: list[np.ndarray] = []
@@ -418,6 +458,9 @@ def collect_fiber_extraction_pulls(
         if row < 0 or row >= tracepos.shape[0]:
             continue
         trace_y = tracepos[row]
+        order_shear = None
+        if shear_arr is not None and row < shear_arr.shape[0]:
+            order_shear = shear_arr[row]
         result = order_extraction_residuals(
             rate,
             rate_err,
@@ -427,7 +470,10 @@ def collect_fiber_extraction_pulls(
             profile_rate,
             trace_y,
             extraction_aperture=extraction_aperture,
+            shear=order_shear,
             continuum_smooth_pix=continuum_smooth_pix,
+            method=method,
+            orders_are_vertical=orders_are_vertical,
         )
         n_orders += 1
         pulls_pix = extraction_pull_samples(

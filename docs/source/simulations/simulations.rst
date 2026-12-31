@@ -3,25 +3,12 @@ Simulations
 
 The module :mod:`hispecdrp.simulations` builds synthetic HISPEC data products based on the Zemax model of the instrument.
 
-There are three simulators, one for each level of data:
+Each example writes its products under an absolute path such as ``/path/to/test_data/...``. Replace that prefix with a directory outside this repository so the files are not written into the docs or the HISPEC_DRP tree. Each page also has a **Download as notebook** button. The notebook contains the same code as the documented example, split into cells.
 
 .. toctree::
-   :maxdepth: 1
+   :maxdepth: 2
 
-   simulate_ramp
-   simulate_L0
-   simulate_L1
-
-Simulations require calibrations which are also generated with the Zemax model.
-
-.. toctree::
-   :maxdepth: 1
-
-   zemax_calibrations
-
-To simulate an exposure and run it through the pipelines:
-
-.. toctree::
-   :maxdepth: 1
-
-   e2e
+   generating/generating
+   calibrations/calibrations
+   pipeline_stages/pipeline_stages
+   precision_rv/precision_rv

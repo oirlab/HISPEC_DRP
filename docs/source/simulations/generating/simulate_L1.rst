@@ -12,7 +12,31 @@ Example
 
 This simulates a 4000 K star in fiber 1 with the sky added to it, and the sky in fiber 2, on the
 ``zemax_wavesol``
-and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on it.
+and with the LFC LSF of the :doc:`/simulations/calibrations/zemax_calibrations`, and then runs Stage 2 on it.
+
+.. raw:: html
+
+   <p class="download-notebook">
+     <a class="download-notebook-btn"
+        href="../../_static/notebooks/simulate_L1.ipynb"
+        data-notebook-download="simulate_L1.ipynb"
+        download="simulate_L1.ipynb">Download as notebook</a>
+   </p>
+
+Replace ``/path/to/test_data/simulate_L1`` with an absolute directory outside this repository.
+
+.. code-block:: python
+
+   import os
+   from pathlib import Path
+
+   OUT = Path("/path/to/test_data/simulate_L1")
+   OUT.mkdir(parents=True, exist_ok=True)
+   os.environ.setdefault("HISPECDRP_CACHE", str(OUT / "cache"))
+   os.environ.setdefault("KOA_CALIBRATION_CACHE", str(OUT / "koa_calibration_cache"))
+   os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "false"
+   print("OUT", OUT)
+   print("HISPECDRP_CACHE", os.environ["HISPECDRP_CACHE"])
 
 .. code-block:: python
 
@@ -21,26 +45,27 @@ and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on 
    from hispecdrp.simulations.simulate_cals import get_zemax_sim_cal_paths
    from hispecdrp.simulations.simulate_level1 import simulate_L1
 
-   template = {'teff': 4000, 'logg': 4.5, 'metallicity': 0.0, 'alpha': 0.0}
-   cals = get_zemax_sim_cal_paths('BSPEC')
+   template = {"teff": 4000, "logg": 4.5, "metallicity": 0.0, "alpha": 0.0}
+   cals = get_zemax_sim_cal_paths("BSPEC")
 
    model_L1, sim_cals = simulate_L1(
-       spectrograph='BSPEC',
+       spectrograph="BSPEC",
        template=template,
        mag_vega=8.0,
-       filter_band='J',
+       filter_band="J",
        vel_target=1000.0,
        max_snr=300,
-       wavesol=cals['zemax_wavesol'],
-       lsf=cals['lsf'],
-       fibers={1: 'science', 2: 'sky'},
+       wavesol=cals["zemax_wavesol"],
+       lsf=cals["lsf"],
+       fibers={1: "science", 2: "sky"},
        include_sky=True,
        seed=0,
    )
 
    products = run_e2e_sim_stellar_rv(
        model_L1,
-       stage2_params={'stellar_rv': {'mask': make_line_mask_from_template(template)}},
+       stage2_params={"stellar_rv": {"mask": make_line_mask_from_template(template)}},
+       output_dir=str(OUT),
        save_result=False,
    )
    print(products['L2'].rvccfavg_fib1)
@@ -48,14 +73,14 @@ and with the LFC LSF of the :doc:`zemax_calibrations`, and then runs Stage 2 on 
 :func:`~hispecdrp.simulations.e2e.run_e2e_sim_stellar_rv` runs only Stage 2 on an L1, with the
 Zemax fiberflat for blaze correction by default. To simulate without the blaze and measure with
 the LFC wavelength solution of an L1 LFC, see "Measuring with an LFC wavelength solution" in
-:doc:`zemax_calibrations`.
+:doc:`/simulations/calibrations/zemax_calibrations`.
 
 Main parameters
 ---------------
 
 The science target, the fibers, ``vel_target``, ``max_snr`` or ``exposure_time``, ``orders``,
 ``meta``, ``include_sky``, ``include_tellurics``, ``include_blaze``, ``include_throughput`` and
-``seed`` work as in :doc:`simulate_L0`. Like ``simulate_L0``, it adds only Poisson noise. The L1 always has a row for every order; the orders that are not simulated are
+``seed`` work as in :doc:`/simulations/generating/simulate_L0`. Like ``simulate_L0``, it adds only Poisson noise. The L1 always has a row for every order; the orders that are not simulated are
 NaN and flagged DO_NOT_USE. The parameters specific to L1 are:
 
 ``wavesol``

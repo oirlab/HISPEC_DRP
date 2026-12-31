@@ -12,6 +12,7 @@ from .comb_wavesol_geometry import (
     write_comb_wavesol_per_order_summary_png,
 )
 from .rv_order_scan import write_per_order_rv_scan_report
+from .rv_recovery import calc_line_bias, get_match, plot_line_bias, plot_rv_residuals
 from .stage1_extraction_noise import (
     collect_fiber_extraction_pulls,
     continuum_rate_from_spectral_smooth,
@@ -56,4 +57,8 @@ __all__ = [
     "write_comb_wavesol_per_fiber_summary_png",
     "write_comb_wavesol_per_order_summary_png",
     "write_per_order_rv_scan_report",
+    "calc_line_bias",
+    "get_match",
+    "plot_line_bias",
+    "plot_rv_residuals",
 ]
