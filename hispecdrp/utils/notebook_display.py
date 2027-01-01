@@ -1,14 +1,13 @@
 """Helpers for displaying large local HTML products inside Jupyter / VS Code notebooks."""
 
-from __future__ import annotations
-
+from functools import partial
 import http.server
 import os
 import socket
 import threading
-from functools import partial
 from typing import Any
 from urllib.parse import quote
+
 
 __all__ = ["display_html_file"]
 
@@ -47,7 +46,6 @@ def _ensure_directory_server(directory: str) -> int:
 
 def display_html_file(
     path: str,
-    *,
     height: int = 900,
     width: str | int = "100%",
 ) -> Any:

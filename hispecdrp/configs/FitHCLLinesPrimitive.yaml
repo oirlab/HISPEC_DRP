@@ -1,0 +1,4 @@
+class: FitHCLLinesPrimitive
+description: Standard fit HCL lines configuration.
+context: {}
+parameters: {}

@@ -3,12 +3,13 @@ import math
 import os
 import re
 
-import numpy as np
-import astropy.units as u
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
+import astropy.units as u
+import numpy as np
 
 from hispecdrp import datamodels
+
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,8 @@ __all__ = [
     "_convert_epoch_gaia",
     "get_2mass_from_gaia",
     "get_2mass_data_vizier",
+    "populate_gaia_meta",
+    "query_random_bright_gaia_source_id",
     "query_vizier",
     "vizier_mirrors",
     "vizier_timeout",
@@ -25,8 +28,8 @@ __all__ = [
 ]
 
 _GAIA_EPOCHS = {
-    "DR3" : 2016.0,
-    "DR4" : 2017.5,
+    "DR3": 2016.0,
+    "DR4": 2017.5,
 }
 
 # VizieR mirror servers (hostnames only); tried in order when a query fails.
@@ -35,11 +38,11 @@ _GAIA_EPOCHS = {
 # silently falls through and then burns the full connect timeout on a dead mirror).
 VIZIER_MIRRORS = [
     "vizier.cfa.harvard.edu",  # CfA / Harvard, USA
-    "vizier.cds.unistra.fr",   # CDS / Strasbourg, France
-    "vizier.nao.ac.jp",        # ADAC / Tokyo, Japan
-    "vizier.inasan.ru",        # INASAN / Moscow, Russia
-    "vizier.iucaa.in",         # IUCAA / Pune, India
-    "vizier.idia.ac.za",       # IDIA / South Africa
+    "vizier.cds.unistra.fr",  # CDS / Strasbourg, France
+    "vizier.nao.ac.jp",  # ADAC / Tokyo, Japan
+    "vizier.inasan.ru",  # INASAN / Moscow, Russia
+    "vizier.iucaa.in",  # IUCAA / Pune, India
+    "vizier.idia.ac.za",  # IDIA / South Africa
 ]
 
 # Per-request socket timeout (seconds). A finite timeout is what makes the mirror
@@ -51,7 +54,7 @@ VIZIER_TIMEOUT_DEFAULT = 3.0
 VIZIER_MAX_ROUNDS_DEFAULT = 4
 
 # Gaia DR3 catalog backend: ESA TAP first (``astroquery.gaia``), then VizieR.
-# Override with ``HISPEC_DRP_GAIA_BACKEND`` = ``tap`` | ``vizier`` | ``auto``.
+# Override with ``HISPECDRP_GAIA_BACKEND`` = ``tap`` | ``vizier`` | ``auto``.
 GAIA_BACKEND_DEFAULT = "auto"
 GAIA_TAP_TABLE = "gaiadr3.gaia_source"
 # DR3 renamed the 2MASS cross-match (EDR3+); the old ``tmass_best_neighbour`` is gone.
@@ -69,11 +72,11 @@ TWOMASS_PSC_VIZIER_ID = "II/246"
 def vizier_mirrors() -> list[str]:
     """Return the VizieR servers to try, in order.
 
-    ``HISPEC_DRP_VIZIER_MIRRORS`` (comma-separated hostnames) overrides the built-in
+    ``HISPECDRP_VIZIER_MIRRORS`` (comma-separated hostnames) overrides the built-in
     list, which lets a site with a local VizieR/Gaia DR3 mirror (e.g. Keck's offline
     DR3) redirect every query in the DRP without code changes.
     """
-    raw = os.environ.get("HISPEC_DRP_VIZIER_MIRRORS", "").strip()
+    raw = os.environ.get("HISPECDRP_VIZIER_MIRRORS", "").strip()
     if not raw:
         return list(VIZIER_MIRRORS)
     servers = [s.strip() for s in raw.split(",") if s.strip()]
@@ -81,8 +84,8 @@ def vizier_mirrors() -> list[str]:
 
 
 def vizier_timeout() -> float:
-    """Per-request VizieR timeout in seconds (``HISPEC_DRP_VIZIER_TIMEOUT`` overrides)."""
-    raw = os.environ.get("HISPEC_DRP_VIZIER_TIMEOUT", "").strip()
+    """Per-request VizieR timeout in seconds (``HISPECDRP_VIZIER_TIMEOUT`` overrides)."""
+    raw = os.environ.get("HISPECDRP_VIZIER_TIMEOUT", "").strip()
     if raw:
         try:
             val = float(raw)
@@ -90,8 +93,9 @@ def vizier_timeout() -> float:
                 return val
         except ValueError:
             logger.warning(
-                "Ignoring invalid HISPEC_DRP_VIZIER_TIMEOUT=%r; using %.0fs",
-                raw, VIZIER_TIMEOUT_DEFAULT,
+                "Ignoring invalid HISPECDRP_VIZIER_TIMEOUT=%r; using %.0fs",
+                raw,
+                VIZIER_TIMEOUT_DEFAULT,
             )
     return VIZIER_TIMEOUT_DEFAULT
 
@@ -99,15 +103,15 @@ def vizier_timeout() -> float:
 def gaia_backend() -> str:
     """Return the Gaia catalog backend: ``tap``, ``vizier``, or ``auto``.
 
-    ``HISPEC_DRP_GAIA_BACKEND`` overrides the default (``auto`` = ESA TAP, then
+    ``HISPECDRP_GAIA_BACKEND`` overrides the default (``auto`` = ESA TAP, then
     VizieR on failure). Unknown values fall back to ``auto``.
     """
-    raw = os.environ.get("HISPEC_DRP_GAIA_BACKEND", "").strip().lower()
+    raw = os.environ.get("HISPECDRP_GAIA_BACKEND", "").strip().lower()
     if raw in {"tap", "vizier", "auto"}:
         return raw
     if raw:
         logger.warning(
-            "Ignoring invalid HISPEC_DRP_GAIA_BACKEND=%r; using %r",
+            "Ignoring invalid HISPECDRP_GAIA_BACKEND=%r; using %r",
             raw,
             GAIA_BACKEND_DEFAULT,
         )
@@ -135,7 +139,6 @@ def _gaia_class():
 
 
 def query_vizier(
-    *,
     catalog: str,
     columns: list[str] | None = None,
     center: SkyCoord | None = None,
@@ -216,7 +219,9 @@ def query_vizier(
                 vizier.ROW_LIMIT = row_limit
                 if center is not None:
                     result = vizier.query_region(
-                        center, radius=radius_deg * u.deg, catalog=catalog
+                        center,
+                        radius=radius_deg * u.deg,
+                        catalog=catalog,
                     )
                 else:
                     result = vizier.query_constraints(catalog=catalog, **constraints)
@@ -229,7 +234,10 @@ def query_vizier(
         if last_error is not None:
             logger.error(
                 "All VizieR mirrors failed for %s (round %d/%d); last error: %s",
-                label, round_idx + 1, rounds, last_error,
+                label,
+                round_idx + 1,
+                rounds,
+                last_error,
             )
     return None
 
@@ -292,7 +300,7 @@ def _cell(row, colname):
     """Extract a plain Python scalar from an astropy table cell, or ``None`` if masked/NaN."""
     try:
         val = row[colname]
-    except (KeyError, IndexError):
+    except KeyError, IndexError:
         return None
     if val is np.ma.masked:
         return None
@@ -302,7 +310,7 @@ def _cell(row, colname):
     if hasattr(val, "item"):
         try:
             val = val.item()
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             pass
     if isinstance(val, float) and math.isnan(val):
         return None
@@ -351,28 +359,37 @@ def _vizier_row_to_gaia_dict(row, colnames, release: str = "DR3") -> dict:
 _GAIA_COLUMNS = [
     # Astrometry
     "source_id",
-    "ra", "ra_error",
-    "dec", "dec_error",
-    "pmra", "pmra_error",
-    "pmdec", "pmdec_error",
-    "parallax", "parallax_error",
+    "ra",
+    "ra_error",
+    "dec",
+    "dec_error",
+    "pmra",
+    "pmra_error",
+    "pmdec",
+    "pmdec_error",
+    "parallax",
+    "parallax_error",
     "ref_epoch",
     "ruwe",
-
     # Radial velocity
-    "radial_velocity", "radial_velocity_error",
+    "radial_velocity",
+    "radial_velocity_error",
     "rv_nb_transits",
-
     # Broadening / v sin i proxy
-    "vbroad", "vbroad_error",
-
+    "vbroad",
+    "vbroad_error",
     # Astrophysical parameters — GSP-Phot (BP/RP spectra, ~470M stars)
-    "teff_gspphot", "teff_gspphot_lower", "teff_gspphot_upper",
-    "logg_gspphot", "logg_gspphot_lower", "logg_gspphot_upper",
-    "mh_gspphot",   "mh_gspphot_lower",   "mh_gspphot_upper",
+    "teff_gspphot",
+    "teff_gspphot_lower",
+    "teff_gspphot_upper",
+    "logg_gspphot",
+    "logg_gspphot_lower",
+    "logg_gspphot_upper",
+    "mh_gspphot",
+    "mh_gspphot_lower",
+    "mh_gspphot_upper",
     "distance_gspphot",
     "ebpminrp_gspphot",
-
     # Photometry
     "phot_g_mean_mag",
     "phot_bp_mean_mag",
@@ -399,7 +416,6 @@ def _tap_row_to_gaia_dict(row) -> dict:
 
 
 def _query_gaia_dr3_tap(
-    *,
     source_id: int | str | None = None,
     center: SkyCoord | None = None,
     radius_deg: float | None = None,
@@ -424,11 +440,7 @@ def _query_gaia_dr3_tap(
     cols = ", ".join(_GAIA_COLUMNS)
     if source_id is not None:
         sid = int(source_id)
-        adql = (
-            f"SELECT TOP {int(row_limit)} {cols} "
-            f"FROM {GAIA_TAP_TABLE} "
-            f"WHERE source_id = {sid}"
-        )
+        adql = f"SELECT TOP {int(row_limit)} {cols} FROM {GAIA_TAP_TABLE} WHERE source_id = {sid}"
         label = f"Gaia DR3 TAP source_id={sid}"
     else:
         ra = float(center.ra.deg)
@@ -459,7 +471,6 @@ def _query_gaia_dr3_tap(
 
 
 def _query_gaia_dr3_vizier(
-    *,
     source_id: int | str | None = None,
     center: SkyCoord | None = None,
     radius_deg: float | None = None,
@@ -500,7 +511,6 @@ def _query_gaia_dr3_vizier(
 
 
 def _query_gaia_dr3(
-    *,
     source_id: int | str | None = None,
     center: SkyCoord | None = None,
     radius_deg: float | None = None,
@@ -511,7 +521,7 @@ def _query_gaia_dr3(
     """Query Gaia DR3: ESA TAP by default, with VizieR fallback.
 
     Backend selection is controlled by :func:`gaia_backend` /
-    ``HISPEC_DRP_GAIA_BACKEND``:
+    ``HISPECDRP_GAIA_BACKEND``:
 
     * ``auto`` (default) — try TAP, then VizieR on TAP failure or empty result
       when the failure looks like a service/network problem (not "no match").
@@ -548,7 +558,8 @@ def _query_gaia_dr3(
             if backend == "tap":
                 raise
             logger.warning(
-                "Gaia TAP query failed (%s); falling back to VizieR.", e
+                "Gaia TAP query failed (%s); falling back to VizieR.",
+                e,
             )
 
     if try_vizier:
@@ -561,14 +572,17 @@ def _query_gaia_dr3(
         )
         if table is not None and len(table) > 0:
             results = _vizier_row_to_gaia_dict(
-                table[0], table.colnames, release=release
+                table[0],
+                table.colnames,
+                release=release,
             )
             if results.get("source_id") is not None:
                 results["source_id"] = str(results["source_id"])
             return results
         if tap_error is not None:
             logger.error(
-                "Gaia TAP and VizieR both failed; last TAP error: %s", tap_error
+                "Gaia TAP and VizieR both failed; last TAP error: %s",
+                tap_error,
             )
         return None
 
@@ -584,7 +598,7 @@ def get_stellar_data_gaia_by_coordinates(
     pmdec: float = 0.0,
     px: float = 0.0,
     rvsys: float = 0.0,
-    release : str = "DR3",
+    release: str = "DR3",
 ) -> dict | None:
     """
     Query Gaia DR3 for basic stellar properties nearest to the given coordinates.
@@ -636,11 +650,14 @@ def get_stellar_data_gaia_by_coordinates(
 
     center = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, frame="icrs")
     results = _query_gaia_dr3(
-        center=center, radius_deg=radius_deg, row_limit=50, release=release
+        center=center,
+        radius_deg=radius_deg,
+        row_limit=50,
+        release=release,
     )
 
     if results is None:
-        print(f"No Gaia {release.upper()} sources found within {radius_arcsec}\" of ({ra}, {dec})")
+        print(f'No Gaia {release.upper()} sources found within {radius_arcsec}" of ({ra}, {dec})')
         return None
 
     return results
@@ -704,7 +721,7 @@ def _convert_epoch_gaia(
     px: float = 0.0,
     rvsys: float = 0.0,
     to_gaia: bool = True,
-    release : str = "DR3",
+    release: str = "DR3",
 ) -> tuple[float, float]:
     """
     Convert epoch to Gaia epoch.
@@ -758,7 +775,11 @@ def _convert_epoch_gaia(
     if not has_dist:
         if has_pm:
             return _linear_pm_epoch_shift(
-                ra, dec, float(pmra), float(pmdec), dt_yr
+                ra,
+                dec,
+                float(pmra),
+                float(pmdec),
+                dt_yr,
             )
         return ra, dec
 
@@ -872,7 +893,8 @@ def get_2mass_from_gaia(source_id, radius_arcsec=1.0):
                 logger.warning("Gaia TAP 2MASS query failed: %s", e)
             else:
                 logger.warning(
-                    "Gaia TAP 2MASS query failed (%s); trying VizieR.", e
+                    "Gaia TAP 2MASS query failed (%s); trying VizieR.",
+                    e,
                 )
 
     if backend in {"auto", "vizier"}:
@@ -968,8 +990,15 @@ def _twomass_row_to_dict(row, colnames) -> dict:
 
 
 _TWOMASS_PSC_COLUMNS = [
-    "2MASS", "RAJ2000", "DEJ2000",
-    "Jmag", "e_Jmag", "Hmag", "e_Hmag", "Kmag", "e_Kmag",
+    "2MASS",
+    "RAJ2000",
+    "DEJ2000",
+    "Jmag",
+    "e_Jmag",
+    "Hmag",
+    "e_Hmag",
+    "Kmag",
+    "e_Kmag",
 ]
 
 
@@ -985,3 +1014,88 @@ def _query_2mass_by_designation(designation: str) -> dict | None:
     if table is None or len(table) == 0:
         return None
     return _twomass_row_to_dict(table[0], table.colnames)
+
+
+def populate_gaia_meta(model: datamodels.DataModel, gaia_id: int | str) -> datamodels.DataModel:
+    """
+    Sets the model's Gaia DR3 source ID and fills its Gaia and 2MASS target metadata from the
+    catalogs, and returns the model.
+
+    The metadata are the ``target_gaia_*`` fields (position, epoch, proper motion, parallax,
+    Teff, logg, systemic RV and line broadening) and the ``target_2mass_*`` fields (ID and J, H
+    and Ks magnitudes). Fields that are already set are kept. A model made with
+    ``meta={'target_gaia_id': ...}`` is filled the same way when it is created.
+
+    Parameters
+    ----------
+    model : DataModel
+        The model whose metadata to fill. It is changed in place.
+    gaia_id : int or str
+        The Gaia DR3 source ID of the target.
+
+    Returns
+    -------
+    DataModel
+        The same model, with its target metadata filled.
+    """
+    from ...datamodels.utils import _set_target_meta
+
+    model.meta.target_gaia_id = str(gaia_id)
+    return _set_target_meta(model)
+
+
+def query_random_bright_gaia_source_id(
+    max_g_mag: float = 8.0,
+    seed: int | None = None,
+    max_rounds: int = 25,
+) -> str:
+    """
+    Returns the Gaia DR3 source ID of a random bright star with a measured RV, found with VizieR.
+
+    Each round cone-searches the VizieR Gaia DR3 catalog (``I/355/gaiadr3``) at a random position,
+    uniform on the sphere, for stars with G < ``max_g_mag``, an RV and a positive parallax, and
+    returns a random match. An empty cone is retried at a new position.
+
+    Parameters
+    ----------
+    max_g_mag : float
+        The faintest G magnitude allowed.
+    seed : int or None
+        The seed of the random number generator.
+    max_rounds : int
+        The number of random cones to try before giving up.
+
+    Returns
+    -------
+    str
+        The Gaia DR3 source ID.
+    """
+    import random
+
+    rng = random.Random(seed)
+    column_filters = {
+        "Gmag": f"<{max_g_mag}",
+        "RV": ">-9000",  # A range constraint also excludes stars without an RV.
+        "Plx": ">0",
+    }
+    # A small cone keeps VizieR from scanning millions of faint stars before the G cut; bright
+    # stars with an RV are common enough that a 1.5 deg cone usually holds several.
+    for _ in range(max_rounds):
+        ra_deg = rng.uniform(0.0, 360.0)
+        dec_deg = float(np.degrees(np.arcsin(rng.uniform(-1.0, 1.0))))
+        center = SkyCoord(ra=ra_deg * u.deg, dec=dec_deg * u.deg, frame="icrs")
+        tbl = query_vizier(
+            catalog=GAIA_DR3_VIZIER_ID,
+            columns=["Source", "Gmag", "RV", "Plx"],
+            column_filters=column_filters,
+            center=center,
+            radius_deg=1.5,
+            row_limit=500,
+            max_rounds=1,
+            description="Gaia DR3 random bright-star cone",
+        )
+        if tbl is not None and len(tbl) > 0:
+            return str(tbl["Source"][rng.randrange(len(tbl))])
+    raise RuntimeError(
+        f"No Gaia DR3 star with G < {max_g_mag} and an RV was found in {max_rounds} random VizieR cone searches.",
+    )

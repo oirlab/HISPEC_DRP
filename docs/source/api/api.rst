@@ -12,5 +12,6 @@ API Reference
    pipelines
    datamodels
    calibrations
+   simulations
    driver
    utils

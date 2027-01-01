@@ -51,6 +51,7 @@ target_gaia_dec_unc,Gaia DR3 Dec uncertainty,TARGET,GAIAUDEC,number,mas,PRIMARY,
 target_gaia_decpm,Gaia DR3 proper motion in Dec,TARGET,GAIADCPM,number,degrees,PRIMARY,,ICS,,,first,False
 target_gaia_rapm,Gaia DR3 proper motion in RA,TARGET,GAIARAPM,number,degrees,PRIMARY,,ICS,,,first,False
 target_gaia_teff,Gaia DR3 effective temperature,TARGET,GAIATEFF,number,K,PRIMARY,,ICS,,,first,False
+target_gaia_logg,Gaia DR3 surface gravity,TARGET,GAIALOGG,number,log(cm/s^2),PRIMARY,,ICS,,,first,False
 target_gaia_rvsys,Gaia DR3 radial velocity,TARGET,GAIARVSY,number,km/s,PRIMARY,,ICS,,,first,False
 target_gaia_vbroad,Gaia DR3 broadening (vsini),TARGET,GAIAVBRO,number,km/s,PRIMARY,,ICS,,,first,False
 target_2mass_id,2MASS ID,TARGET,TMASSID,string,,PRIMARY,,ICS,,,first,False

@@ -1,15 +1,17 @@
+import logging
 
-from ..base_primitive import BasePrimitive
+from numba import njit, prange
+import numpy as np
+
 from ... import datamodels
 from ...calibrations import DetectorFlatSelector
 from ...utils.parallelization_utils import numba_thread_scope
-import numpy as np
-from numba import njit, prange
-import logging
+from ..base_primitive import BasePrimitive
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['DetectorFlatCorrectionPrimitive', 'detector_flat_correction']
+__all__ = ["DetectorFlatCorrectionPrimitive", "detector_flat_correction"]
 
 
 class DetectorFlatCorrectionPrimitive(BasePrimitive):
@@ -46,14 +48,14 @@ class DetectorFlatCorrectionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'detflatcorr',
+        "suffix": "detflatcorr",
     }
 
     CALIBRATIONS = {
-        'detflat': {
-            'selector': DetectorFlatSelector,
-            'selector_kwargs': {}
-        }
+        "detflat": {
+            "selector": DetectorFlatSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
@@ -62,23 +64,25 @@ class DetectorFlatCorrectionPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         # Get the detflat model
-        detflat, _ = self.get_calibration(input_model, 'detflat')
+        detflat, _ = self.get_calibration(input_model, "detflat")
         detflat_model = datamodels.open(detflat)
 
         # Output
         result = self.get_output_model(input_model)
 
-        if not hasattr(result, 'RATE'):
+        if not hasattr(result, "RATE"):
             raise Exception("RATE extension not found in input model for detector flat correction.")
-        if not hasattr(result, 'RATE_ERR'):
-            raise Exception("RATE_ERR extension not found in input model for detector flat correction.")
-        if not hasattr(result, 'DQ'):
+        if not hasattr(result, "RATE_ERR"):
+            raise Exception(
+                "RATE_ERR extension not found in input model for detector flat correction.",
+            )
+        if not hasattr(result, "DQ"):
             raise Exception("DQ extension not found in input model for detector flat correction.")
-        if not hasattr(detflat_model, 'FLAT'):
+        if not hasattr(detflat_model, "FLAT"):
             raise Exception("FLAT extension not found in flat model for dark subtraction.")
-        if not hasattr(detflat_model, 'FLAT_ERR'):
+        if not hasattr(detflat_model, "FLAT_ERR"):
             raise Exception("FLAT_ERR extension not found in flat model for dark subtraction.")
-        if not hasattr(detflat_model, 'DQ'):
+        if not hasattr(detflat_model, "DQ"):
             raise Exception("DQ extension not found in flat model for dark subtraction.")
 
         # Log
@@ -87,9 +91,13 @@ class DetectorFlatCorrectionPrimitive(BasePrimitive):
         # Perform detector flat correction in place
         max_cores = self.max_cores or 1
         detector_flat_correction(
-            result.rate, result.rate_err, result.dq,
-            detflat_model.flat, detflat_model.flat_err, detflat_model.dq,
-            max_cores=max_cores
+            result.rate,
+            result.rate_err,
+            result.dq,
+            detflat_model.flat,
+            detflat_model.flat_err,
+            detflat_model.dq,
+            max_cores=max_cores,
         )
 
         # Output
@@ -97,9 +105,13 @@ class DetectorFlatCorrectionPrimitive(BasePrimitive):
 
 
 def detector_flat_correction(
-    input_rate : np.ndarray, input_err : np.ndarray, input_dq : np.ndarray,
-    detflat : np.ndarray, detflat_err : np.ndarray, detflat_dq : np.ndarray,
-    max_cores : int = 1
+    input_rate: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    detflat: np.ndarray,
+    detflat_err: np.ndarray,
+    detflat_dq: np.ndarray,
+    max_cores: int = 1,
 ):
     """
     Correct the detector level flat field.
@@ -120,7 +132,7 @@ def detector_flat_correction(
         The data quality array associated with the detector flat field image.
     max_cores : int
         The number of CPU cores to use for processing.
-    
+
     Returns
     -------
     input_rate : ndarray
@@ -132,16 +144,24 @@ def detector_flat_correction(
     """
     with numba_thread_scope(max_cores):
         _detector_flat_correction_numba(
-            input_rate, input_err, input_dq,
-            detflat, detflat_err, detflat_dq
+            input_rate,
+            input_err,
+            input_dq,
+            detflat,
+            detflat_err,
+            detflat_dq,
         )
     return input_rate, input_err, input_dq
 
 
 @njit(nogil=True, parallel=True, cache=True)
 def _detector_flat_correction_numba(
-    input_rate : np.ndarray, input_err : np.ndarray, input_dq : np.ndarray,
-    flat : np.ndarray, flat_err : np.ndarray, flat_dq : np.ndarray
+    input_rate: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    flat: np.ndarray,
+    flat_err: np.ndarray,
+    flat_dq: np.ndarray,
 ):
     ny, nx = input_rate.shape
     for j in prange(ny):

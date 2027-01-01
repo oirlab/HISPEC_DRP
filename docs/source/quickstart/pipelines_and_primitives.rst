@@ -43,7 +43,7 @@ Parameters for pipelines and primitives are specified in each the class's ``PARA
 
 - **dataset**: The primary input, which can be anything a primitive/pipeline expects. This is typically a filepath, a datamodel, or a list of either. Default is ``None``.
 
-- **save_result**: Whether or not to save the results. Default is ``False`` for primitives, and ``True`` for pipelines.
+- **save_result**: Whether or not to save the results. Default is ``True`` for pipelines. For primitives the default is ``None``, which saves the results only when **output_dir** is set.
 
 - **output_dir**: The directory where output files will be saved. If ``None``, the output_dir is set to the input directory. If the input directory is also ``None``, the output_dir is set to the current working directory. Default is ``None``. If a primitive does not specify output_dir, it will adopt the value from the pipeline.
 
@@ -57,7 +57,7 @@ Parameters for pipelines and primitives are specified in each the class's ``PARA
 
 - **suffix**: A suffix to append to output filenames. Each primitive specifies a unique default suffix.
 
-- **output_model**: The output data model to use. See :py:meth:`~hispecdrp.datamodels.base_model.DataModel._get_output_model` for more information. The default for many primitives is ``'input'``, which means the output will be the same as the input.
+- **output_model**: The output data model to use. See :py:meth:`~hispecdrp.primitives.base_primitive.BasePrimitive.get_output_model` for more information. The default for many primitives is ``'input'``, which means the output will be the same as the input.
 
 - **save_preview**: Whether or not to save the preview of the results. Default is ``False``. If either **save_preview** or **show_preview** is ``True``, the primitive will generate a preview summary of the results, (typically a figure). The exact behavior depends on the primitive.
 

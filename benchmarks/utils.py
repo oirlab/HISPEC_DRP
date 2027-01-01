@@ -1,12 +1,13 @@
 from contextlib import contextmanager
-import time
 from datetime import datetime
-import psutil
 import os
 import threading
-from astropy.table import Table
-from hispecdrp import datamodels
+import time
 
+from astropy.table import Table
+import psutil
+
+from hispecdrp import datamodels
 
 
 @contextmanager
@@ -31,6 +32,7 @@ def benchmark_wrapper(**kwargs):
 
     records["RUNTIME"] = t
     records["PEAK_MEM_GB"] = peak_rss_gb
+
 
 class _RSSSampler:
     """
@@ -78,34 +80,41 @@ class _RSSSampler:
     def max_rss_bytes(self) -> int | None:
         return self._max_rss_bytes
 
+
 def _get_primitive_runtime(receipt, i):
-    prim_class = receipt[i]['CLASS']
-    dt1 = datetime.fromisoformat(receipt[i]['PROC_START_TIME'])
-    dt2 = datetime.fromisoformat(receipt[i]['PROC_END_TIME'])
+    prim_class = receipt[i]["CLASS"]
+    dt1 = datetime.fromisoformat(receipt[i]["PROC_START_TIME"])
+    dt2 = datetime.fromisoformat(receipt[i]["PROC_END_TIME"])
     runtime = (dt2 - dt1).total_seconds()
     return prim_class, runtime
 
 
 def _run_pipeline_perf(
-    pipeline_class : type,
-    input : datamodels.DataModel | str,
-    config_file : str,
+    pipeline_class: type,
+    input: datamodels.DataModel | str,
+    primitives: dict,
+    output_dir: str | None = None,
+    save_result: bool = True,
 ):
-
-    stage0_pipe = pipeline_class(config=config_file)
+    """Runs a pipeline on the input with the given primitive parameters and returns a table of the runtime of each primitive and of the whole pipeline, and the peak memory."""
 
     with benchmark_wrapper() as records:
-        model_result = stage0_pipe.apply(input)
+        model_result = pipeline_class.call(
+            input,
+            primitives=primitives,
+            output_dir=output_dir,
+            save_result=save_result,
+        )
 
     receipt = model_result.receipt
     results = Table(names=("CLASS", "RUNTIME", "PEAK_MEM_GB"), dtype=("U32", "f8", "f8"))
 
     for i in range(len(receipt)):
         prim_class, prim_runtime = _get_primitive_runtime(receipt, i)
-        prim_class = prim_class.split('.')[-1]
-        results.add_row((prim_class, prim_runtime, records['PEAK_MEM_GB']))
+        prim_class = prim_class.split(".")[-1]
+        results.add_row((prim_class, prim_runtime, records["PEAK_MEM_GB"]))
 
     # Total runtime
-    results.add_row((pipeline_class.__name__, records['RUNTIME'], records['PEAK_MEM_GB']))
+    results.add_row((pipeline_class.__name__, records["RUNTIME"], records["PEAK_MEM_GB"]))
 
     return results

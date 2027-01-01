@@ -1,12 +1,9 @@
-from ..base_primitive import BasePrimitive
 from ... import datamodels
-
 from ...calibrations import HISPECCalibrationStore
-from hispecdrp import __version__
+from ..base_primitive import BasePrimitive
 
-import os
 
-__all__ = ['RegisterCalibrationPrimitive']
+__all__ = ["RegisterCalibrationPrimitive"]
 
 
 class RegisterCalibrationPrimitive(BasePrimitive):
@@ -27,27 +24,28 @@ class RegisterCalibrationPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'origin' : 'LOCAL',
+        "origin": "LOCAL",
     }
 
     def _perform(self):
         cal_model = datamodels.open(self.dataset)
 
         assert isinstance(
-            cal_model, datamodels.CalibrationModel
+            cal_model,
+            datamodels.CalibrationModel,
         ), f"Input model must be a valid CalibrationModel, got {type(cal_model)}"
-        
+
         with HISPECCalibrationStore(
             instrument_name=cal_model.meta.instrument_name,
-            connect_remote=False
+            connect_remote=False,
         ) as store:
-            
             local_filepath, cal_record = store.register_calibration(
-                cal_model, origin=self.origin
+                cal_model,
+                origin=self.origin,
             )
 
         return dict(
             output=cal_model,
             cal_record=cal_record,
-            local_filepath=local_filepath
+            local_filepath=local_filepath,
         )

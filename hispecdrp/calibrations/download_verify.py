@@ -1,10 +1,9 @@
 """Post-download checks so KOA sync cannot report success without a real file."""
 
-from __future__ import annotations
-
 import os
 import shutil
 from typing import Any
+
 
 __all__ = [
     "MIN_CALIBRATION_BYTES",
@@ -40,7 +39,6 @@ def normalize_downloaded_calibration_path(
 
 def ensure_calibration_on_disk(
     path: str | None,
-    *,
     expected_filename: str | None = None,
     cal_record: dict[str, Any] | None = None,
     min_bytes: int = MIN_CALIBRATION_BYTES,
@@ -57,6 +55,6 @@ def ensure_calibration_on_disk(
     if int(size) < int(min_bytes):
         raise RuntimeError(
             f"{name} is too small ({size} bytes < {min_bytes}); "
-            "likely an empty/truncated download stub"
+            "likely an empty/truncated download stub",
         )
     return resolved

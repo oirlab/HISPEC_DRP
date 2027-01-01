@@ -48,6 +48,20 @@ properties:
     include_ancestors: true
     source: ICS
 
+  n_reads:
+    title: "Number of reads in the exposure"
+    fits_keyword: NREADS
+    type: integer
+    merge_rule: sum
+    include_ancestors: true
+    source: ICS
+
+  noiseless:
+    title: "Noiseless (infinite SNR) data? None if unknown, then primitives check the errors"
+    fits_keyword: NOISELES
+    type: boolean
+    source: DRP
+
   clock_rate:
     title: "Clock rate of the readout of the detector"
     fits_keyword: CLOCKRAT

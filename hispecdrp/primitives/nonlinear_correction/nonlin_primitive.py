@@ -1,14 +1,16 @@
-from ..base_primitive import BasePrimitive
-from ...calibrations import NonlinearCorrectionSelector
-from ... import datamodels
-import numpy as np
 import logging
 
+import numpy as np
+
+from ... import datamodels
+from ...calibrations import NonlinearCorrectionSelector
+from ..base_primitive import BasePrimitive
 from .nonlincorr_numba import correct_nonlinearity
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['NonlinearCorrectionPrimitive']
+__all__ = ["NonlinearCorrectionPrimitive"]
 
 
 class NonlinearCorrectionPrimitive(BasePrimitive):
@@ -23,7 +25,7 @@ class NonlinearCorrectionPrimitive(BasePrimitive):
 
         P(DN) = a0 + a1*DN + a2*DN^2 + ... + an*DN^n
         where P(DN) is the corrected signal, DN is the measured signal, and
-        
+
     [a0, a1, ..., an] are the polynomial coefficients provided in the
     non-linearity calibration file.
     Note that the ordering of the coefficients in the calibration file is from lowest
@@ -61,21 +63,21 @@ class NonlinearCorrectionPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'suffix' : 'nonlincorr',
+        "suffix": "nonlincorr",
     }
 
     CALIBRATIONS = {
-        'nonlin': {
-            'selector': NonlinearCorrectionSelector,
-            'selector_kwargs': {}
-        }
+        "nonlin": {
+            "selector": NonlinearCorrectionSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
 
         input_model = datamodels.open(self.dataset)
 
-        nonlin, _ = self.get_calibration(input_model, 'nonlin')
+        nonlin, _ = self.get_calibration(input_model, "nonlin")
         nonlin_model = datamodels.open(nonlin)
 
         result = self.get_output_model(input_model)
@@ -94,7 +96,7 @@ class NonlinearCorrectionPrimitive(BasePrimitive):
             nonlin_model.coeffs,
             nonlin_model.nonlin_max,
             nonlin_model.dq,
-            max_cores=max_cores
+            max_cores=max_cores,
         )
 
         return dict(output=result, nonlin=nonlin)

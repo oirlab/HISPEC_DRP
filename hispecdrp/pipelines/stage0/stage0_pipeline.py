@@ -1,11 +1,21 @@
 from hispecdrp import datamodels
-from ..base_pipeline import BasePipeline
-from ...primitives import (DQInitPrimitive, CheckSaturationPrimitive, NonlinearCorrectionPrimitive,
-                           JumpDetectionPrimitive, FitRampPrimitive, DarkSubtractionPrimitive,
-                           BiasSubtractionPrimitive, DetectorFlatCorrectionPrimitive, GainCorrectionPrimitive,
-                           RefPixelCorrectionPrimitive)
 
-__all__ = ['Stage0Pipeline']
+from ...primitives import (
+    BiasSubtractionPrimitive,
+    CheckSaturationPrimitive,
+    DarkSubtractionPrimitive,
+    DetectorFlatCorrectionPrimitive,
+    DQInitPrimitive,
+    FitRampPrimitive,
+    GainCorrectionPrimitive,
+    JumpDetectionPrimitive,
+    NonlinearCorrectionPrimitive,
+    RefPixelCorrectionPrimitive,
+)
+from ..base_pipeline import BasePipeline
+
+
+__all__ = ["Stage0Pipeline"]
 
 
 class Stage0Pipeline(BasePipeline):
@@ -28,16 +38,16 @@ class Stage0Pipeline(BasePipeline):
     """
 
     PRIMITIVES = {
-        'dq_init': DQInitPrimitive,
-        'saturation_check': CheckSaturationPrimitive,
-        'bias_sub': BiasSubtractionPrimitive,
-        'refpix_corr': RefPixelCorrectionPrimitive,
-        'nonlin_corr': NonlinearCorrectionPrimitive,
-        'jump_detec': JumpDetectionPrimitive,
-        'ramp_fit': FitRampPrimitive,
-        'dark_sub': DarkSubtractionPrimitive,
-        'gain_corr': GainCorrectionPrimitive,
-        'detflat_corr': DetectorFlatCorrectionPrimitive,
+        "dq_init": DQInitPrimitive,
+        "saturation_check": CheckSaturationPrimitive,
+        "bias_sub": BiasSubtractionPrimitive,
+        "refpix_corr": RefPixelCorrectionPrimitive,
+        "nonlin_corr": NonlinearCorrectionPrimitive,
+        "jump_detec": JumpDetectionPrimitive,
+        "ramp_fit": FitRampPrimitive,
+        "dark_sub": DarkSubtractionPrimitive,
+        "gain_corr": GainCorrectionPrimitive,
+        "detflat_corr": DetectorFlatCorrectionPrimitive,
     }
 
     def _perform(self):

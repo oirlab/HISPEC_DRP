@@ -33,25 +33,24 @@ from .lfcfitparams import *
 from .lfcwavesol import *
 from .gausslsf import *
 from .ref_etalon import *
+from .etalonwavesol import *
 from .tracepos import *
 from .traceprof import *
 from .fiberflat import *
 from .sim_wavesol import *
+from .hclfitparams import *
+from .gascellwavesol import *
+from .hclwavesol import *
 
-# Instrument config
-from .parvi_config import *
+# HISPEC instrument config
 from .hispec_config import *
-INSTRUMENT_CONFIGS = {
-    'hispec' : HISPECConfig,
-    'parvi'  : PARVIConfig
-}
 
 # Registry of models
 _local_dict = locals()
 MODEL_REGISTER = {
-    name : _local_dict[name]
-    for name in _local_dict 
-        if isinstance(_local_dict[name], type)
-            and issubclass(_local_dict[name], DataModel)
-            and _local_dict[name] not in (DataModel, CalibrationModel)
+    name: _local_dict[name]
+    for name in _local_dict
+    if isinstance(_local_dict[name], type)
+    and issubclass(_local_dict[name], DataModel)
+    and _local_dict[name] not in (DataModel, CalibrationModel)
 }

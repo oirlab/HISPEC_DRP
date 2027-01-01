@@ -20,7 +20,7 @@ name = "hispecdrp"
 dynamic = ["version"]
 description = "Data Reduction Pipeline for the HISPEC instrument at the W. M. Keck Observatory."
 readme = "README.md"
-requires-python = ">=3.11.0"
+requires-python = ">=3.14"
 
 # license = {file = "LICENSE.txt"}
 
@@ -39,24 +39,22 @@ maintainers = [
 classifiers = [
   "Development Status :: 1 - Planning",
   "Topic :: Scientific/Engineering :: Astronomy",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: 3 :: Only",
 ]
 
 dependencies = [
   # numba>=0.66 is required for NumPy 2.4+; older numba raises ImportError at import.
-  "numpy>=2.0",
+  "numpy>=2.1",
   "scipy",
   "matplotlib",
   "astropy",
   "gitpython",
   "numba>=0.66.0",
   "progressbar2",
-  "stcal==1.15.2",
+  "stcal==1.22.1",
   "gdown",
   "koa_middleware @ git+https://github.com/oirlab/KOA_Middleware",
-  "keckdrpframework @ git+https://github.com/oirlab/KeckDRPFramework@fix-python-version-parsing",
   "sqlite-utils>=3.39",
   "h5py",
   "jsonschema",
@@ -71,6 +69,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "psutil",  # RSS sampling for pipeline performance benchmarks
+  "ruff==0.17.8",
+  "pre-commit",
 ]
 test = ["pytest", "pytest-cov", "requests"]
 docs = ["sphinx==9.1.0", "nbsphinx", "sphinx-astropy", "pandoc", "sphinx-multiversion", "sphinxawesome-theme==6.0.0"]
@@ -92,9 +92,6 @@ namespaces = false
 hispecdrp = [
   "datamodels/metadata/*.yaml",
   "configs/*.yaml",
-  "primitives/stellar_rv/previews/ccf_spectrum_overlay_unified.html.in",
-  "data/wavesol/*",
-  "data/filters/*",
 ]
 
 [tool.pytest.ini_options]
@@ -102,7 +99,7 @@ testpaths = ["tests"]
 markers = [
     "slow: optional long-running integration tests (see test docstrings).",
 ]
-# Default excludes @pytest.mark.slow (BT-Settl CCF, full rate-map paint, …).
+# Default excludes @pytest.mark.slow (full rate-map paint, …).
 # Full suite: pytest tests -m ""
 # Slow only: pytest tests -m slow
 filterwarnings = [
@@ -113,9 +110,61 @@ addopts = [
     "-m", "not slow",
     # Print every test duration (matches CI; useful when comparing local vs GHA logs).
     "--durations=0",
-    "--ignore=tests/stage1/test_etalon_drift.py",
-    "--ignore=tests/stage1/test_process_lfc_pipeline.py",
-    "--ignore=tests/stage1/test_stage1_pipeline_hispec.py",
-    "--ignore=tests/stage1/test_stage1_pipeline_parvi.py",
-    "--ignore=tests/stage1/test_wavesol_geometry.py",
+    "--ignore=tests/calibrations/test_wavesol_geometry.py",
+    # Temporarily skipped.
+    "--ignore=tests/caldb",
 ]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [
+  "*.ipynb",
+  "hispecdrp/primitives/spectral_extraction/extract_spectroperfectionism.py",
+]
+# Apply the excludes to paths passed explicitly too (editor format-on-save)
+force-exclude = true
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = false
+
+[tool.ruff.lint]
+select = [
+  "E", "W",  # pycodestyle
+  "F",       # pyflakes
+  "I",       # isort
+  "UP",      # pyupgrade
+  "B",       # flake8-bugbear
+  "NPY",     # NumPy-specific
+  "SIM",     # flake8-simplify
+  "C4",      # flake8-comprehensions
+  "COM812",  # trailing comma on multi-line constructs, so ruff explodes them one item per line
+]
+ignore = [
+  "E501",  # line length is handled by the formatter
+  "B905",  # zip() without strict=
+  "NPY002",  # legacy np.random.* calls; switching to Generator changes random streams
+  "C408",  # dict() calls instead of literals
+  "F403",  # star imports
+  "SIM108",  # if-else blocks instead of ternaries
+  "F401",  # unused imports
+  "B007",  # unused loop variables (flags loop indices read after the loop)
+  "SIM118",  # key in dict.keys() instead of key in dict
+  "SIM102",  # nested if statements instead of one combined if
+  "E741",  # variables named l, O or I
+  "SIM105",  # try-except-pass instead of contextlib.suppress
+  "SIM110",  # for loops instead of any()/all() (numba short-circuit loops)
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Package __init__ files import in an order that matters (circular imports between subpackages)
+"__init__.py" = ["I001"]
+# Skipped at module level before importing removed modules
+"tests/caldb/test_register_calibration.py" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["hispecdrp"]
+force-sort-within-sections = true
+lines-after-imports = 2

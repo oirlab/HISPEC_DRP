@@ -8,9 +8,9 @@ from .calibration import *
 # Registry of pipelines
 _local_dict = locals()
 PIPELINE_REGISTER = {
-    name : _local_dict[name]
-    for name in _local_dict 
-        if isinstance(_local_dict[name], type)
-            and issubclass(_local_dict[name], BasePipeline)
-            and _local_dict[name] not in (BasePipeline,)
+    name: _local_dict[name]
+    for name in _local_dict
+    if isinstance(_local_dict[name], type)
+    and issubclass(_local_dict[name], BasePipeline)
+    and _local_dict[name] not in (BasePipeline,)
 }

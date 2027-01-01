@@ -1,7 +1,5 @@
 """Tests for KOA download on-disk verification helpers."""
 
-from __future__ import annotations
-
 import os
 
 import pytest

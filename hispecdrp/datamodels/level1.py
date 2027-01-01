@@ -1,8 +1,16 @@
 from .base_model import DataModel
+from .extensions import (
+    create_barycorr_extensions,
+    create_dataspec_extensions,
+    create_midtime_extensions,
+    create_specdq_extensions,
+    create_wave_extensions,
+)
 from .mixins import FiberAttributeProxyMixin
-from .extensions import create_dataspec_extensions, create_specdq_extensions, create_wave_extensions, create_midtime_extensions, create_barycorr_extensions
 
-__all__ = ['L1Model']
+
+__all__ = ["L1Model"]
+
 
 class L1Model(FiberAttributeProxyMixin, DataModel):
     """
@@ -10,20 +18,27 @@ class L1Model(FiberAttributeProxyMixin, DataModel):
     """
 
     EXTENSIONS = {
-        **create_dataspec_extensions(prefix='SPEC_UNCAL', title='Extracted 1D spectra.', units='e-/s'),
-        **create_specdq_extensions(prefix='SPEC_UNCAL', title='Uncalibrated spectrum data-quality flags.'),
-        **create_wave_extensions(title='Wavelength solution.'),
+        **create_dataspec_extensions(
+            prefix="SPEC_UNCAL",
+            title="Extracted 1D spectra.",
+            units="e-/s",
+        ),
+        **create_specdq_extensions(
+            prefix="SPEC_UNCAL",
+            title="Uncalibrated spectrum data-quality flags.",
+        ),
+        **create_wave_extensions(title="Wavelength solution."),
         **create_midtime_extensions(),
         **create_barycorr_extensions(),
     }
 
     @property
     def data_level_suffix(self):
-        return 'specuncal'
+        return "specuncal"
 
     @property
     def primary_extension_name(self):
         for fiber in range(1, self.config.num_fibers + 1):
-            if self.has_extension_value(f'spec_uncal_fib{fiber}'):
-                return f'spec_uncal_fib{fiber}'
+            if self.has_extension_value(f"spec_uncal_fib{fiber}"):
+                return f"spec_uncal_fib{fiber}"
         return None

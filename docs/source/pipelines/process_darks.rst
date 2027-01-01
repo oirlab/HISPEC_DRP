@@ -7,7 +7,7 @@ Overview
 
 **Input:** Raw UTR data.
 
-**Cal. Outputs:** Dark and readnoise calibrations. Also optionally bias calibration TBD.
+**Cal. Outputs:** Dark and readnoise calibrations.
 
 **Other Output:** Rate map in e-/s (Level 0).
 

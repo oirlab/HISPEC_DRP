@@ -1,30 +1,27 @@
 Simulations
 ===========
 
-The :mod:`hispecdrp.simulations` package builds synthetic HISPEC exposures and
-reduces them with the same Stage 0–2 pipelines used on real data.
+The module :mod:`hispecdrp.simulations` builds synthetic HISPEC data products based on the Zemax model of the instrument.
 
-Start with the short worked example:
-
-.. toctree::
-   :maxdepth: 1
-
-   basic_usage
-
-Additional runnable examples (simulation workflows and pipeline tests):
-
-.. toctree::
-   :maxdepth: 2
-
-   examples/examples
-
-For lower-level rate-map builders without the full pipeline, see also
-:doc:`../quickstart/create_simulations`.
-
-Reference
----------
+There are three simulators, one for each level of data:
 
 .. toctree::
    :maxdepth: 1
 
-   limitations
+   simulate_ramp
+   simulate_L0
+   simulate_L1
+
+Simulations require calibrations which are also generated with the Zemax model.
+
+.. toctree::
+   :maxdepth: 1
+
+   zemax_calibrations
+
+To simulate an exposure and run it through the pipelines:
+
+.. toctree::
+   :maxdepth: 1
+
+   e2e

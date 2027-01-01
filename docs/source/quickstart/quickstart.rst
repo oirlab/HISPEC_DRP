@@ -10,4 +10,5 @@ Ensure you have followed the :doc:`installation instructions <../installation>` 
    pipelines_and_primitives
    data_handling
    calibration_examples
-   create_simulations
+
+To simulate HISPEC data, see :doc:`../simulations/simulations`.

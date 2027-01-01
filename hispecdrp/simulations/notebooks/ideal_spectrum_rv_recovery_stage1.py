@@ -6,7 +6,7 @@ Standalone script version of ``ideal_spectrum_rv_recovery_stage1.ipynb``.
 
 This is a physical-path variant of ``ideal_spectrum_rv_recovery.ipynb``. Instead of
 painting the Doppler-shifted BT-Settl lte040 template directly onto an L2
-wavelength grid with ``build_l2``, this script simulates a native BSPEC rate
+wavelength grid with ``make_l2``, this script simulates a native BSPEC rate
 map (Level 0) for each injected RV, runs it through Stage 1
 (``SpectralExtractionPrimitive`` + ``SetInitialWLSPrimitive``: box extraction +
 wavelength solution), blaze-corrects to Level 2, and then recovers the RV with
@@ -15,7 +15,7 @@ mask used in the ideal-spectrum notebook.
 
 No ramp, no detector calibrations, anywhere. A rate map (e-/s) is a pure
 photon/optics simulation: load the template, Doppler-shift it
-(``SimulateRateMap.apply_radial_velocity``), and paint it onto the detector
+(``spectral_utils.doppler_shift_wave``), and paint it onto the detector
 (``SimulateRateMap.create_native_rate_map``) -- none of that touches gain,
 bias, dark, read noise, or flat-field models. Those detector calibrations
 only matter if you simulate a synthetic up-the-ramp readout *from* a rate map
@@ -48,35 +48,35 @@ way they do in the notebook::
     python ideal_spectrum_rv_recovery_stage1.py
 """
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 
-import astropy.units as u
-import numpy as np
 from dotenv import load_dotenv
 from joblib import Parallel, delayed
+import numpy as np
 
 import hispecdrp
 from hispecdrp import datamodels
 from hispecdrp.calibrations import HISPECCalibrationStore
+from hispecdrp.driver.logging import quiet_pipeline_logging
 from hispecdrp.pipelines import Stage1Pipeline
 from hispecdrp.primitives import BlazeCorrectionPrimitive
-from hispecdrp.primitives.utils.spectral_utils import (
-    get_spectrum_path,
-    load_btsettl_spectrum,
-    normalize_2mass_band,
-)
+from hispecdrp.primitives.utils.spectral_utils import doppler_shift_wave
 from hispecdrp.simulations.e2e_gaia import resolve_e2e_mjd_start
 from hispecdrp.simulations.e2e_support import templates_data_dir
 from hispecdrp.simulations.plotting import plot_ideal_spectrum_rv_recovery
 from hispecdrp.simulations.simulate_rate_map import DEFAULT_RATE_MAP_FILENAME, SimulateRateMap
-from hispecdrp.simulations.spectra import quiet_pipeline_logging, recover_stellar_rv
+from hispecdrp.simulations.simulate_spectra import recover_stellar_rv
 from hispecdrp.utils.line_mask_utils import (
     paired_line_mask_path_for_template,
     read_mask_generation_meta,
 )
+from hispecdrp.utils.photometry import normalize_2mass_band
+from hispecdrp.utils.spectral_template_utils import (
+    get_spectral_template_path,
+    load_btsettl_spectrum,
+)
+
 
 # --- Configuration -----------------------------------------------------
 # Same packaged lte040 template and full-band native *.ccfopt.delta.mas line
@@ -86,7 +86,7 @@ from hispecdrp.utils.line_mask_utils import (
 OUT = Path("output")
 SPECTROGRAPH = "BSPEC"
 FIBER = 1
-#BULK_RV_KM_S = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
+# BULK_RV_KM_S = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0]
 BULK_RV_KM_S = np.arange(-50, 51, 1)
 TEMPLATE = "lte040.0-4.5-0.0a+0.0.BT-Settl.spec.7.h5"
 TEMPLATE_MAG_AB = 3.05
@@ -120,9 +120,10 @@ def _configure_environment() -> None:
     # script (or here) if it is not already exported in your environment.
     print(
         "KOA_CALIBRATION_CACHE:",
-        os.environ.get("KOA_CALIBRATION_CACHE") or "(unset -- will fall back to a default, likely-empty cache)",
+        os.environ.get("KOA_CALIBRATION_CACHE")
+        or "(unset -- will fall back to a default, likely-empty cache)",
     )
-    os.environ["HISPEC_KOA_CONNECT_REMOTE"] = "0"  # never touch the network
+    os.environ["HISPECDRP_KOA_CONNECT_REMOTE"] = "0"  # never touch the network
 
 
 def _resolve_target() -> None:
@@ -135,7 +136,7 @@ def _resolve_target() -> None:
     print(f"mask: {MASK_PATH}")
     print(
         f"n_lines={meta.get('n_lines')}  n_seed={meta.get('n_seed_lines')}  "
-        f"n_drop={meta.get('n_dropped_lines')}"
+        f"n_drop={meta.get('n_dropped_lines')}",
     )
     print(f"mjd_start={MJD_START}  instrument_era={INSTRUMENT_ERA}")
 
@@ -146,12 +147,12 @@ def bulk_run_label(bulk_km_s: float) -> str:
     return f"bulk_{sign}{abs(bulk_km_s):06.1f}kms".replace(".", "p")
 
 
-def build_native_rate_map(bulk_km_s: float, *, output_dir: str) -> np.ndarray:
+def build_native_rate_map(bulk_km_s: float, output_dir: str) -> np.ndarray:
     """Template -> Doppler shift -> native BSPEC rate map. No ramp, no cals."""
     if not (-500.0 <= bulk_km_s <= 500.0):
         raise ValueError(f"bulk_km_s must be in [-500, 500], got {bulk_km_s}")
 
-    template_path = get_spectrum_path(TEMPLATE, base_dir=templates_data_dir())
+    template_path = get_spectral_template_path(TEMPLATE, base_dir=templates_data_dir())
     wl, flux = load_btsettl_spectrum(
         template_path,
         mag_ab=TEMPLATE_MAG_AB,
@@ -173,7 +174,10 @@ def build_native_rate_map(bulk_km_s: float, *, output_dir: str) -> np.ndarray:
         continuous=False,
     )
     if bulk_km_s != 0.0:
-        srm.apply_radial_velocity(fiber_number=FIBER, rv=bulk_km_s * u.km / u.s)
+        srm.fibers[FIBER]["wavelength"] = doppler_shift_wave(
+            srm.fibers[FIBER]["wavelength"],
+            bulk_km_s * 1000.0,
+        )
 
     return srm.create_native_rate_map(
         spectrograph=SPECTROGRAPH,
@@ -182,10 +186,14 @@ def build_native_rate_map(bulk_km_s: float, *, output_dir: str) -> np.ndarray:
     )
 
 
-def rate_map_to_level0(rate_map: np.ndarray, *, spectrograph: str, mjd_start: float) -> "datamodels.L0Model":
+def rate_map_to_level0(
+    rate_map: np.ndarray,
+    spectrograph: str,
+    mjd_start: float,
+) -> datamodels.L0Model:
     """Wrap a native e-/s rate map directly as a Level-0 product (no Stage 0)."""
     rate = np.asarray(rate_map, dtype=np.float32)
-    # Near-noiseless error floor, same convention as build_l2() spec_err.
+    # Near-noiseless error floor, same convention as make_l2() spec_err.
     rate_err = np.maximum(1.0e-6 * np.abs(rate), 1.0e-6).astype(np.float32)
     return datamodels.L0Model(
         RATE=rate,
@@ -199,7 +207,7 @@ def rate_map_to_level0(rate_map: np.ndarray, *, spectrograph: str, mjd_start: fl
     )
 
 
-def run_one_injection(bulk_km_s: float, *, mjd_start: float, mask_path: Path) -> dict:
+def run_one_injection(bulk_km_s: float, mjd_start: float, mask_path: Path) -> dict:
     """Rate map (Level 0) -> Stage 1 -> blaze -> RV recovery for one bulk RV.
 
     ``mjd_start``/``mask_path`` are passed explicitly (rather than read off the
@@ -231,14 +239,14 @@ def run_one_injection(bulk_km_s: float, *, mjd_start: float, mask_path: Path) ->
                     "method": "box",
                     "extraction_aperture": float(EXTRACTION_APERTURE),
                 },
-                'set_wavesol': {
-                    'wavesol': {
-                        'selector_kwargs' : {
-                            'cal_type' : 'sim_wavesol',
+                "set_wavesol": {
+                    "wavesol": {
+                        "selector_kwargs": {
+                            "cal_type": "zemax_wavesol",
                         },
-                        'selector' : WavelengthSolutionSelector,
-                    }
-                }
+                        "selector": WavelengthSolutionSelector,
+                    },
+                },
             },
         ).apply()
 
@@ -255,7 +263,7 @@ def run_one_injection(bulk_km_s: float, *, mjd_start: float, mask_path: Path) ->
     bias_m_s = rec_m_s - inj_m_s
     print(
         f"injected={inj_m_s:12.4f} m/s  recovered={rec_m_s:16.6f} m/s  "
-        f"err={err_m_s:12.6f} m/s  bias={bias_m_s:12.6e} m/s"
+        f"err={err_m_s:12.6f} m/s  bias={bias_m_s:12.6e} m/s",
     )
     return {
         "label": label,
@@ -291,7 +299,7 @@ def main() -> None:
         bias = r["recover_m_s"] - r["inject_m_s"]
         print(
             f"{bulk:10.1f}  {r['inject_m_s']:14.4f}  {r['recover_m_s']:16.6f}  "
-            f"{r['recover_err_m_s']:12.6f}  {bias:12.6e}  {bias * 1e3:10.4f}"
+            f"{r['recover_err_m_s']:12.6f}  {bias:12.6e}  {bias * 1e3:10.4f}",
         )
 
     inj_m_s = np.asarray([r["inject_m_s"] for r in results], dtype=float)

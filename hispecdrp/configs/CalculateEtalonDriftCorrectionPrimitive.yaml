@@ -1,0 +1,4 @@
+class: CalculateEtalonDriftCorrectionPrimitive
+description: Standard etalon drift calculation configuration.
+context: {}
+parameters: {}

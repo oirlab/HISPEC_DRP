@@ -1,21 +1,24 @@
-from ..base_primitive import BasePrimitive
-from ...datamodels.dqflags import DQ_FLAGS
-import numpy as np
+from collections.abc import Sequence
 from copy import copy
-from typing import Sequence
-from ... import datamodels
-from ..jump_detection.jump_detection_difference import median_axis0_3d
 import logging
 
 from numba import njit, prange
+import numpy as np
+
+from ... import datamodels
+from ...datamodels.dqflags import DQ_FLAGS
 from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
+from ..jump_detection.jump_detection_difference import median_axis0_3d
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['MakeBiasPrimitive']
+__all__ = ["MakeBiasPrimitive"]
 
-UNRELIABLE_BIAS_FLAG =  DQ_FLAGS['UNRELIABLE_BIAS']
+UNRELIABLE_BIAS_FLAG = DQ_FLAGS["UNRELIABLE_BIAS"]
 DO_NOT_USE_FLAG = DQ_FLAGS["DO_NOT_USE"]
+
 
 class MakeBiasPrimitive(BasePrimitive):
     """
@@ -43,15 +46,15 @@ class MakeBiasPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'output_model' : 'BiasModel',
-        'kTC_threshold' : 100,  # DN,  Threshold kTC above which pixels are bad
-        'bias_threshold' : 1000,  # DN,  Threshold bias above which pixels are bad
+        "output_model": "BiasModel",
+        "kTC_threshold": 100,  # DN,  Threshold kTC above which pixels are bad
+        "bias_threshold": 1000,  # DN,  Threshold bias above which pixels are bad
     }
 
     def _perform(self):
         if isinstance(self.dataset, (datamodels.DataModel, str)):
             _input_list_tmp = [self.dataset]
-        if  isinstance(self.dataset, Sequence):
+        if isinstance(self.dataset, Sequence):
             _input_list_tmp = self.dataset
         nfiles = len(_input_list_tmp)
         logger.info(f"Deriving the detector bias and kTC noise from a list of {nfiles} inputs.")
@@ -63,7 +66,7 @@ class MakeBiasPrimitive(BasePrimitive):
 
         bias_arr = []
         for _input in input_models:
-            bias_arr.append(_input.data[0,:,:])
+            bias_arr.append(_input.data[0, :, :])
         bias_arr = np.array(bias_arr)
 
         max_cores = self.max_cores or 1
@@ -76,7 +79,7 @@ class MakeBiasPrimitive(BasePrimitive):
                 output_bias.ktc,
                 output_bias.dq,
                 self.kTC_threshold,
-                self.bias_threshold
+                self.bias_threshold,
             )
 
         median_bias_level = np.nanmedian(output_bias.bias)
@@ -88,8 +91,13 @@ class MakeBiasPrimitive(BasePrimitive):
 
 
 @njit(nogil=True, parallel=True, cache=True)
-def _find_bad_pixels_bias(bias: np.ndarray, kTC: np.ndarray, dq: np.ndarray,
-                       kTC_threshold: float = 100, bias_threshold: float = 1000):
+def _find_bad_pixels_bias(
+    bias: np.ndarray,
+    kTC: np.ndarray,
+    dq: np.ndarray,
+    kTC_threshold: float = 100,
+    bias_threshold: float = 1000,
+):
     ny, nx = bias.shape
     for j in prange(ny):
         for i in range(nx):
@@ -97,6 +105,7 @@ def _find_bad_pixels_bias(bias: np.ndarray, kTC: np.ndarray, dq: np.ndarray,
                 dq[j, i] |= UNRELIABLE_BIAS_FLAG
             if bias[j, i] > bias_threshold:
                 dq[j, i] |= UNRELIABLE_BIAS_FLAG
+
 
 @njit(nogil=True, parallel=True, cache=True)
 def std_axis0_3d_sigclip(bias_arr, nsig=5.0, min_keep=10):
@@ -118,7 +127,6 @@ def std_axis0_3d_sigclip(bias_arr, nsig=5.0, min_keep=10):
 
     for y in prange(ny):
         for x in range(nx):
-
             # ---------
             # Pass 1: initial mean/std (Welford)
             mean = 0.0

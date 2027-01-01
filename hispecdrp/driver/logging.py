@@ -1,17 +1,18 @@
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime
 import logging
-import multiprocessing as mp
-import multiprocessing.queues
 from logging.handlers import (
     QueueHandler,
     QueueListener,
     RotatingFileHandler,
 )
-from contextlib import contextmanager
-from datetime import datetime
+import multiprocessing as mp
+import multiprocessing.queues
 import os
 import sys
 
 from .config import get_config_dir, load_config_file
+
 
 _QUEUE: mp.queues.Queue | None = None
 _LISTENER: QueueListener | None = None
@@ -30,10 +31,24 @@ _MANAGED_LOGGERS = [ROOT_LOGGER] + LOG_CAPTURE_PACKAGES
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+
 def _get_level(level):
     if isinstance(level, int):
         return level
     return logging._nameToLevel.get(str(level).upper(), logging.INFO)
+
+
+def _get_main_script_dir() -> str:
+    """
+    Returns the directory of the ``.py`` script that started Python.
+
+    When there is no script, as in a notebook or an interactive session, it
+    returns the current working directory instead.
+    """
+    main_file = getattr(sys.modules["__main__"], "__file__", None)
+    if main_file is None:
+        return os.getcwd()
+    return os.path.dirname(os.path.abspath(main_file))
 
 
 def _make_formatter():
@@ -106,6 +121,7 @@ def _install_handler_on_managed_loggers(handler: logging.Handler, level: int) ->
 
 # ── Filters ───────────────────────────────────────────────────────────────────
 
+
 class RunIdFilter(logging.Filter):
     def filter(self, record):
         record.run_id = RUN_ID
@@ -114,6 +130,7 @@ class RunIdFilter(logging.Filter):
 
 class PackageCaptureFilter(logging.Filter):
     """Only pass through records from hispecdrp or captured packages."""
+
     def filter(self, record):
         if record.name.startswith(ROOT_LOGGER):
             return True
@@ -122,15 +139,15 @@ class PackageCaptureFilter(logging.Filter):
 
 # ── LogConfig ─────────────────────────────────────────────────────────────────
 
+
 class LogConfig:
     # Class-level sentinel: set to the active LogConfig while a
     # logging_context is live, None otherwise. Inner logging_context
     # calls check this and become no-ops.
-    applied: "LogConfig | None" = None
+    applied: LogConfig | None = None
 
     def __init__(
         self,
-        *,
         level=None,
         enable_stdout=None,
         enable_file=None,
@@ -146,18 +163,24 @@ class LogConfig:
 
         if enable_stdout is None:
             enable_stdout = os.getenv("HISPECDRP_LOG_ENABLE_STDOUT", "true").lower() in {
-                "1", "true", "yes", "on"
+                "1",
+                "true",
+                "yes",
+                "on",
             }
         self.enable_stdout = enable_stdout
 
         if enable_file is None:
             enable_file = os.getenv("HISPECDRP_LOG_ENABLE_FILE", "false").lower() in {
-                "1", "true", "yes", "on"
+                "1",
+                "true",
+                "yes",
+                "on",
             }
         self.enable_file = enable_file
 
         if log_dir is None and self.enable_file:
-            log_dir = os.getenv("HISPECDRP_LOG_DIR", os.path.join(os.getcwd(), "logs"))
+            log_dir = os.getenv("HISPECDRP_LOG_DIR", _get_main_script_dir())
 
         self.filename_prefix = filename_prefix
         self.log_dir = log_dir
@@ -171,14 +194,21 @@ class LogConfig:
         if self.enable_stdout:
             handlers.append(_make_stdout_handler(self.level))
         if self.enable_file and self.log_dir:
-            handlers.append(_make_file_handler(
-                self.level, self.log_dir, self.filename_prefix,
-                self.rotate, self.max_bytes, self.backup_count,
-            ))
+            handlers.append(
+                _make_file_handler(
+                    self.level,
+                    self.log_dir,
+                    self.filename_prefix,
+                    self.rotate,
+                    self.max_bytes,
+                    self.backup_count,
+                ),
+            )
         return handlers
 
 
 # ── Queue / Listener ─────────────────────────────────────────────────────────
+
 
 def _start_listener(queue: mp.queues.Queue, handlers: list[logging.Handler]) -> None:
     global _LISTENER
@@ -202,6 +232,7 @@ def _close_queue() -> None:
 
 
 # ── Main public API ───────────────────────────────────────────────────────────
+
 
 @contextmanager
 def logging_context(config_dict: dict, queue: mp.queues.Queue | None = None):
@@ -246,8 +277,8 @@ def logging_context(config_dict: dict, queue: mp.queues.Queue | None = None):
         yield
     finally:
         LogConfig.applied = None
-        _stop_listener()   # drain first
-        _close_queue()     # then kill feeder thread
+        _stop_listener()  # drain first
+        _close_queue()  # then kill feeder thread
         for h in real_handlers:
             h.flush()
             h.close()
@@ -271,10 +302,36 @@ def setup_default_logging() -> None:
     except FileNotFoundError:
         cfg_dict = {}
 
-    level = _get_level(cfg_dict.get("level", "INFO"))
+    level = os.getenv("HISPECDRP_LOG_LEVEL") or cfg_dict.get("level", "INFO")
+    level = _get_level(level)
     handler = _make_stdout_handler(level)
     _install_handler_on_managed_loggers(handler, level)
 
 
 def get_queue() -> mp.queues.Queue | None:
     return _QUEUE
+
+
+# Logging config for quiet_pipeline_logging: errors only, nothing on stdout.
+QUIET_PIPELINE_LOG_CONFIG = {"level": "ERROR", "enable_stdout": False}
+
+
+@contextmanager
+def quiet_pipeline_logging():
+    """Silence pipeline logging and stray progress prints.
+
+    Stage-0 JWST ramp fitting still uses ``print`` for per-row progress, which
+    floods notebook cells even when the logger is quiet. Redirect stdout/stderr
+    to ``os.devnull`` for the duration so recovery tables stay readable.
+    """
+    # with logging_context(QUIET_PIPELINE_LOG_CONFIG):
+    #     with open(os.devnull, "w", encoding="utf-8") as devnull:
+    #         with redirect_stdout(devnull), redirect_stderr(devnull):
+    #             yield
+    with (
+        logging_context(QUIET_PIPELINE_LOG_CONFIG),
+        open(os.devnull, "w", encoding="utf-8") as devnull,
+        redirect_stdout(devnull),
+        redirect_stderr(devnull),
+    ):
+        yield

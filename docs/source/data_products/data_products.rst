@@ -6,3 +6,4 @@ Data Products
    :maxdepth: 1
 
    data_format
+   data_resources

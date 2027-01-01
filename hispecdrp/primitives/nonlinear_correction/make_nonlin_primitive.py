@@ -1,28 +1,32 @@
-import hispecdrp.primitives.nonlinear_correction.calc_nonlin_coefs_Brandt as nonlin_Brandt
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-from ...calibrations import GainSelector, ReadNoiseSelector, SaturationSelector, BiasSelector
-import numpy as np
-import matplotlib.pyplot as plt
-from typing import Sequence
-from ..utils.stats import get_err_from_posterior
-from ...datamodels.dqflags import DQ_FLAGS
-import logging
-
-import multiprocessing as mp
+from collections.abc import Sequence
 import ctypes
-
-logger = logging.getLogger(__name__)
-from ...utils.parallelization_utils import _arraytonumpy, numba_thread_scope
+import logging
+import multiprocessing as mp
 from multiprocessing.sharedctypes import RawArray
+
+import numpy as np
 from progressbar import progressbar
 
+import hispecdrp.primitives.nonlinear_correction.calc_nonlin_coefs_Brandt as nonlin_Brandt
 
-__all__ = ['MakeNonLinPrimitive','fit_nonlin_coefs']
+from ... import datamodels
+from ...calibrations import BiasSelector, GainSelector, ReadNoiseSelector, SaturationSelector
+from ...datamodels.dqflags import DQ_FLAGS
+from ...utils.parallelization_utils import _arraytonumpy, numba_thread_scope
+from ..base_primitive import BasePrimitive
 
-SATURATED_FLAG_uint8 =  np.uint8(DQ_FLAGS["SATURATED"])
+
+logger = logging.getLogger(__name__)
+
+_UINT16_MAX = np.iinfo(np.uint16).max
+
+
+__all__ = ["MakeNonLinPrimitive", "fit_nonlin_coefs"]
+
+SATURATED_FLAG_uint8 = np.uint8(DQ_FLAGS["SATURATED"])
 DO_NOT_USE_FLAG_uint8 = np.uint8(DQ_FLAGS["DO_NOT_USE"])
 JUMP_DET_FLAG_uint8 = np.uint8(DQ_FLAGS["JUMP_DET"])
+
 
 class MakeNonLinPrimitive(BasePrimitive):
     """
@@ -44,7 +48,7 @@ class MakeNonLinPrimitive(BasePrimitive):
 
         P(DN) = a0 + a1*DN + a2*DN^2 + ... + an*DN^n
         where P(DN) is the corrected signal, DN is the measured signal, and
-        
+
     a0, a1, ..., an are the polynomial coefficients derived in this primitive.
     Note that the ordering of the coefficients in the calibration file is from lowest
     order to highest order, which is the reverse of the usual numpy.polyval ordering.
@@ -123,75 +127,81 @@ class MakeNonLinPrimitive(BasePrimitive):
 
     """
 
-
     PARAMETERS = {
-        'output_model': 'NonlinearCorrectionModel',
-        'mode': 'per_pixel', # str, 'per_pixel' | 'channel' | 'full_detector', mode to fit the parameters.
+        "output_model": "NonlinearCorrectionModel",
+        "mode": "per_pixel",  # str, 'per_pixel' | 'channel' | 'full_detector', mode to fit the parameters.
         # 'per_pixel' compute gain for each pixel independently,
         # 'channel' (Not implemented yet) compute gain for each readout channel independently,
         # 'full_detector' compute gain for the full detector at once. This can be used when a single exposure is available.
-        'use_legendre': True, # fit in the Legendre polynomial basis?
-        'order' : 5, # int, order of polynomial to fit for the nonlinearity correction
-        'readstart': 0, # int, first read (indexed from zero) that we use
-        'satval_frac': 0.95, # float, fractional value of saturation beyond which reads are ignored.
-        'criterion_for_nonlin_thresh': 0.01, # float, criterion to define the nonlinearity threshold.
+        "use_legendre": True,  # fit in the Legendre polynomial basis?
+        "order": 5,  # int, order of polynomial to fit for the nonlinearity correction
+        "readstart": 0,  # int, first read (indexed from zero) that we use
+        "satval_frac": 0.95,  # float, fractional value of saturation beyond which reads are ignored.
+        "criterion_for_nonlin_thresh": 0.01,  # float, criterion to define the nonlinearity threshold.
         # ie, if the data DN deviates from a linear ramp by more than this fraction, it is considered non-linear, but it can be corrected reasonably accurately.
-        'criterion_for_nonlin_max': 0.05, # float, criterion to define the nonlinearity maximum.
+        "criterion_for_nonlin_max": 0.05,  # float, criterion to define the nonlinearity maximum.
         # ie, if the data DN deviates from a linear ramp by more than this fraction, it is considered too non-linear and cannot be corrected accurately.
     }
 
     CALIBRATIONS = {
-        'gain': {
-            'selector': GainSelector,
-            'selector_kwargs': {}
+        "gain": {
+            "selector": GainSelector,
+            "selector_kwargs": {},
         },
-        'rn': {
-            'selector': ReadNoiseSelector,
-            'selector_kwargs': {}
+        "rn": {
+            "selector": ReadNoiseSelector,
+            "selector_kwargs": {},
         },
-        'saturation': {
-            'selector': SaturationSelector,
-            'selector_kwargs': {}
+        "saturation": {
+            "selector": SaturationSelector,
+            "selector_kwargs": {},
         },
-        'bias': {
-            'selector': BiasSelector,
-            'selector_kwargs': {}
-        }
+        "bias": {
+            "selector": BiasSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
-        if self.mode.lower() != 'full_detector' and self.mode.lower() != 'per_pixel':
-            raise NotImplementedError(f"Only 'full_detector' and 'per_pixel' modes are implemented currently. Not {self.mode}")
+        if self.mode.lower() != "full_detector" and self.mode.lower() != "per_pixel":
+            raise NotImplementedError(
+                f"Only 'full_detector' and 'per_pixel' modes are implemented currently. Not {self.mode}",
+            )
 
-        if self.mode.lower() == 'full_detector':
-            logger.info(f"Running in full_detector mode. All detector pixels will be fitted jointly and a single gain and/or readnoise value will be returned for the entire chip.")
-        elif self.mode.lower() == 'per_pixel':
-            logger.info(f"Running in single_pixel mode. Each detector pixel will be fitted independently and a map of gain and/or readnoise will be returned.")
-
+        if self.mode.lower() == "full_detector":
+            logger.info(
+                "Running in full_detector mode. All detector pixels will be fitted jointly and a single gain and/or readnoise value will be returned for the entire chip.",
+            )
+        elif self.mode.lower() == "per_pixel":
+            logger.info(
+                "Running in single_pixel mode. Each detector pixel will be fitted independently and a map of gain and/or readnoise will be returned.",
+            )
 
         if isinstance(self.dataset, (datamodels.DataModel, str)):
             _input_list_tmp = [self.dataset]
-        if  isinstance(self.dataset, Sequence):
+        if isinstance(self.dataset, Sequence):
             _input_list_tmp = self.dataset
         nfiles = len(_input_list_tmp)
-        logger.info(f"Deriving the detector non linearity polynomial coefficients from a list of {nfiles} inputs.")
+        logger.info(
+            f"Deriving the detector non linearity polynomial coefficients from a list of {nfiles} inputs.",
+        )
 
         input_models = [datamodels.open(f) for f in _input_list_tmp]
         datamodel0 = input_models[0]
-        nreads,ny,nx = datamodel0.data.shape
+        nreads, ny, nx = datamodel0.data.shape
 
-        gain, _ = self.get_calibration(datamodel0, 'gain')
+        gain, _ = self.get_calibration(datamodel0, "gain")
         gain_model = datamodels.open(gain)
 
-        rn_cal, _ = self.get_calibration(datamodel0, 'rn')
+        rn_cal, _ = self.get_calibration(datamodel0, "rn")
         rn_model = datamodels.open(rn_cal)
 
         # Get the saturation threshold model
-        sat, _ = self.get_calibration(datamodel0, 'saturation')
+        sat, _ = self.get_calibration(datamodel0, "saturation")
         saturation_model = datamodels.open(sat)
 
         # Get the bias model
-        bias, _ = self.get_calibration(datamodel0, 'bias')
+        bias, _ = self.get_calibration(datamodel0, "bias")
         bias_model = datamodels.open(bias)
 
         # Define output model from inputs
@@ -208,11 +218,14 @@ class MakeNonLinPrimitive(BasePrimitive):
         ramp_arr = np.array(ramp_arr)
         dq_raw_arr = np.array(dq_raw_arr)
 
-        satval = self.satval_frac*(saturation_model.sat_thresh-bias_model.bias)
+        satval = self.satval_frac * (saturation_model.sat_thresh - bias_model.bias)
 
         max_cores = self.max_cores or 1
         _out = fit_nonlin_coefs(
-            ramp_arr, dq_raw_arr, gain_model.gain, rn_model.RN,
+            ramp_arr,
+            dq_raw_arr,
+            gain_model.gain,
+            rn_model.RN,
             order=self.order,
             satval=satval,
             mode=self.mode,
@@ -220,24 +233,32 @@ class MakeNonLinPrimitive(BasePrimitive):
             readstart=self.readstart,
             criterion_for_nonlin_thresh=self.criterion_for_nonlin_thresh,
             criterion_for_nonlin_max=self.criterion_for_nonlin_max,
-            max_cores=max_cores
+            max_cores=max_cores,
         )
-        nonlin_coeffs, nonlin_thresh,nonlin_max = _out
+        nonlin_coeffs, nonlin_thresh, nonlin_max = _out
 
         # Output
         output_nonlin.coeffs = nonlin_coeffs
-        output_nonlin.nonlin_thresh = nonlin_thresh # in DN
-        output_nonlin.nonlin_max = nonlin_max # in DN
+        output_nonlin.nonlin_thresh = nonlin_thresh  # in DN
+        output_nonlin.nonlin_max = nonlin_max  # in DN
         output_nonlin.dq = np.zeros(gain_model.gain.shape, dtype=np.uint32)
 
         return dict(output=output_nonlin)
 
+
 def fit_nonlin_coefs(
-    ramps : np.ndarray, dq_raw : np.ndarray, gain: np.ndarray, rn : np.ndarray,
-    order : int = 5, satval : np.ndarray = None,
-    mode : str = "per_pixel", use_legendre: bool = 'quad', readstart : int = 0,
-    criterion_for_nonlin_thresh : float = 0.01, criterion_for_nonlin_max : float = 0.1,
-    max_cores : int = 1,
+    ramps: np.ndarray,
+    dq_raw: np.ndarray,
+    gain: np.ndarray,
+    rn: np.ndarray,
+    order: int = 5,
+    satval: np.ndarray = None,
+    mode: str = "per_pixel",
+    use_legendre: bool = "quad",
+    readstart: int = 0,
+    criterion_for_nonlin_thresh: float = 0.01,
+    criterion_for_nonlin_max: float = 0.1,
+    max_cores: int = 1,
 ):
     """
     Fit for the detector nonlinearity polynomial coefficients.
@@ -286,46 +307,77 @@ def fit_nonlin_coefs(
     n_files, n_reads, ny, nx = ramps.shape
 
     if satval is None:
-        satval = np.full((ny,nx), 64000)
+        satval = np.full((ny, nx), 64000)
 
-    if mode.lower() == 'full_detector':
-
+    if mode.lower() == "full_detector":
         row_id = 0
-        ramp_row = np.array(ramps).swapaxes(1, 3) # n_files, ny, nx, n_reads
-        dq_raw_row = np.array(dq_raw).swapaxes(1, 3) # n_files, ny, nx, n_reads
-        ramp_row = ramp_row.reshape(n_files*ny*nx,n_reads)[:,:,np.newaxis]  # shape (nfiles*ny*nx,n_reads,1)
-        dq_raw_row = dq_raw_row.reshape(n_files*ny*nx,n_reads)[:,:,np.newaxis]  # shape (nfiles*ny*nx,n_reads,1)
+        ramp_row = np.array(ramps).swapaxes(1, 3)  # n_files, ny, nx, n_reads
+        dq_raw_row = np.array(dq_raw).swapaxes(1, 3)  # n_files, ny, nx, n_reads
+        ramp_row = ramp_row.reshape(n_files * ny * nx, n_reads)[
+            :,
+            :,
+            np.newaxis,
+        ]  # shape (nfiles*ny*nx,n_reads,1)
+        dq_raw_row = dq_raw_row.reshape(n_files * ny * nx, n_reads)[
+            :,
+            :,
+            np.newaxis,
+        ]  # shape (nfiles*ny*nx,n_reads,1)
         gains_row = np.array([np.nanmedian(gain)])
         rns_row = np.array([np.nanmedian(rn)])
         satval_row = np.array([np.nanmedian(satval)])
 
-        args = row_id, ramp_row, dq_raw_row, gains_row, rns_row, satval_row, order, use_legendre, readstart, criterion_for_nonlin_thresh, criterion_for_nonlin_max
+        args = (
+            row_id,
+            ramp_row,
+            dq_raw_row,
+            gains_row,
+            rns_row,
+            satval_row,
+            order,
+            use_legendre,
+            readstart,
+            criterion_for_nonlin_thresh,
+            criterion_for_nonlin_max,
+        )
 
         _out = _fit_nonlin_coefs_row(args)
 
-        _,nonlin_coeffs, nonlin_thresh,nonlin_max = _out
+        _, nonlin_coeffs, nonlin_thresh, nonlin_max = _out
 
-    elif mode.lower() == 'per_pixel':
-        n_files, n_reads, ny,nx = ramps.shape
+    elif mode.lower() == "per_pixel":
+        n_files, n_reads, ny, nx = ramps.shape
 
-        _out = _fit_nonlin_coefs_per_pixel(ramps, dq_raw,
-                                            gain, rn,
-                                            order = order, satval = satval,
-                                            use_legendre = use_legendre, readstart = readstart,
-                                            criterion_for_nonlin_thresh = criterion_for_nonlin_thresh,
-                                            criterion_for_nonlin_max = criterion_for_nonlin_max,
-                                          max_cores =max_cores)
-        nonlin_coeffs, nonlin_thresh,nonlin_max = _out
+        _out = _fit_nonlin_coefs_per_pixel(
+            ramps,
+            dq_raw,
+            gain,
+            rn,
+            order=order,
+            satval=satval,
+            use_legendre=use_legendre,
+            readstart=readstart,
+            criterion_for_nonlin_thresh=criterion_for_nonlin_thresh,
+            criterion_for_nonlin_max=criterion_for_nonlin_max,
+            max_cores=max_cores,
+        )
+        nonlin_coeffs, nonlin_thresh, nonlin_max = _out
 
-    return nonlin_coeffs, nonlin_thresh,nonlin_max
+    return nonlin_coeffs, nonlin_thresh, nonlin_max
 
 
 def _fit_nonlin_coefs_per_pixel(
-    ramps : np.ndarray, dq_raw : np.ndarray, gain: np.ndarray, rn : np.ndarray,
-    order : int = 5, satval : np.ndarray = None,
-    use_legendre: bool = 'quad', readstart : int = 0,
-    criterion_for_nonlin_thresh : float = 0.01, criterion_for_nonlin_max : float = 0.1,
-    max_cores : int = 1,
+    ramps: np.ndarray,
+    dq_raw: np.ndarray,
+    gain: np.ndarray,
+    rn: np.ndarray,
+    order: int = 5,
+    satval: np.ndarray = None,
+    use_legendre: bool = "quad",
+    readstart: int = 0,
+    criterion_for_nonlin_thresh: float = 0.01,
+    criterion_for_nonlin_max: float = 0.1,
+    max_cores: int = 1,
 ):
     """
     Fit for the nonlinearity polynomial coefficients on a per pixel basis.
@@ -378,8 +430,8 @@ def _fit_nonlin_coefs_per_pixel(
     mp_dq_type = ctypes.c_uint
     types_tuple = (mp_data_type, mp_float_type, mp_dq_raw_type, mp_dq_type)
 
-    nonlin_coeffs_mp = RawArray(mp_float_type, (order+1)*nx * ny)
-    nonlin_coeffs_shape = ((order+1), ny, nx)
+    nonlin_coeffs_mp = RawArray(mp_float_type, (order + 1) * nx * ny)
+    nonlin_coeffs_shape = ((order + 1), ny, nx)
     nonlin_coeffs_np = _arraytonumpy(nonlin_coeffs_mp, nonlin_coeffs_shape, dtype=mp_float_type)
     nonlin_coeffs_np[:] = np.zeros(nonlin_coeffs_shape, dtype=np.float32)
 
@@ -410,13 +462,13 @@ def _fit_nonlin_coefs_per_pixel(
 
     if max_cores > 1:
         ramps_mp = RawArray(mp_data_type, nx * ny * n_reads * n_files)
-        ramps_shape = (n_files,n_reads, ny, nx)
+        ramps_shape = (n_files, n_reads, ny, nx)
         ramps_np = _arraytonumpy(ramps_mp, ramps_shape, dtype=mp_data_type)
         ramps_np[:] = ramps  # copy original array into shared array
         ramps = ramps_np  # free the original array from memory to avoid duplicates
 
         dq_raw_mp = RawArray(mp_dq_raw_type, nx * ny * n_reads * n_files)
-        dq_raw_shape = (n_files,n_reads, ny, nx)
+        dq_raw_shape = (n_files, n_reads, ny, nx)
         dq_raw_np = _arraytonumpy(dq_raw_mp, dq_raw_shape, dtype=mp_dq_raw_type)
         if dq_raw is None:
             dq_raw_np[:] = np.zeros(dq_raw_np, dtype=np.uint8)
@@ -424,19 +476,26 @@ def _fit_nonlin_coefs_per_pixel(
             dq_raw_np[:] = dq_raw  # copy original array into shared array
             dq_raw = dq_raw_np  # free the original array from memory to avoid duplicates
 
-
         # Prepare blocks
-        block_size = max(1, ny // (4*max_cores)) if max_cores > 1 else ny
+        block_size = max(1, ny // (4 * max_cores)) if max_cores > 1 else ny
 
         _init_args = (
-            ramps_mp, ramps_shape,
-            dq_raw_mp, dq_raw_shape,
-            nonlin_coeffs_mp, nonlin_coeffs_shape,
-            nonlin_thresh_mp, nonlin_thresh_shape,
-            nonlin_max_mp, nonlin_max_shape,
-            gains_mp, gains_shape,
-            rns_mp, rns_shape,
-            satval_mp, satval_shape,
+            ramps_mp,
+            ramps_shape,
+            dq_raw_mp,
+            dq_raw_shape,
+            nonlin_coeffs_mp,
+            nonlin_coeffs_shape,
+            nonlin_thresh_mp,
+            nonlin_thresh_shape,
+            nonlin_max_mp,
+            nonlin_max_shape,
+            gains_mp,
+            gains_shape,
+            rns_mp,
+            rns_shape,
+            satval_mp,
+            satval_shape,
         )
 
         ctx = mp.get_context("spawn")  # avoids unsafe fork after OpenMP init
@@ -444,14 +503,23 @@ def _fit_nonlin_coefs_per_pixel(
             processes=max_cores,
             initializer=_tpool_init_fit_nonlin_coefs,
             initargs=_init_args,
-            maxtasksperchild=50
+            maxtasksperchild=50,
         )
 
         args_list = []
         for block_start in range(0, ny, block_size):
             block_end = min(block_start + block_size, ny)
 
-            args = (block_start, block_end, order,use_legendre,readstart,criterion_for_nonlin_thresh,criterion_for_nonlin_max, types_tuple)
+            args = (
+                block_start,
+                block_end,
+                order,
+                use_legendre,
+                readstart,
+                criterion_for_nonlin_thresh,
+                criterion_for_nonlin_max,
+                types_tuple,
+            )
             args_list.append(args)
 
         try:
@@ -483,43 +551,60 @@ def _fit_nonlin_coefs_per_pixel(
                 use_legendre,
                 readstart,
                 criterion_for_nonlin_thresh,
-                criterion_for_nonlin_max
+                criterion_for_nonlin_max,
             )
 
             results.append(_fit_nonlin_coefs_row(args))
 
         for row_element in results:
-            row_id, nonlin_coeffs, nonlin_thresh,nonlin_max = row_element
+            row_id, nonlin_coeffs, nonlin_thresh, nonlin_max = row_element
 
-            nonlin_coeffs_np[:,row_id, :] = nonlin_coeffs
+            nonlin_coeffs_np[:, row_id, :] = nonlin_coeffs
             nonlin_thresh_np[row_id, :] = nonlin_thresh
             nonlin_max_np[row_id, :] = nonlin_max
 
-    return nonlin_coeffs_np, nonlin_thresh_np,nonlin_max_np
+    return nonlin_coeffs_np, nonlin_thresh_np, nonlin_max_np
 
 
 def _tpool_init_fit_nonlin_coefs(
-    data : np.ndarray, data_shape : tuple,
-    dq_raw : np.ndarray, dq_raw_shape : tuple,
-    nonlin_coeffs : np.ndarray, nonlin_coeffs_shape : tuple,
-    nonlin_thresh : np.ndarray, nonlin_thresh_shape : tuple,
-    nonlin_max : np.ndarray, nonlin_max_shape : tuple,
-    gains : np.ndarray, gains_shape : tuple,
-    rns : np.ndarray, rns_shape : tuple,
-    satval : np.ndarray, satval_shape : tuple,
+    data: np.ndarray,
+    data_shape: tuple,
+    dq_raw: np.ndarray,
+    dq_raw_shape: tuple,
+    nonlin_coeffs: np.ndarray,
+    nonlin_coeffs_shape: tuple,
+    nonlin_thresh: np.ndarray,
+    nonlin_thresh_shape: tuple,
+    nonlin_max: np.ndarray,
+    nonlin_max_shape: tuple,
+    gains: np.ndarray,
+    gains_shape: tuple,
+    rns: np.ndarray,
+    rns_shape: tuple,
+    satval: np.ndarray,
+    satval_shape: tuple,
 ):
     """
     Initialize shared global variables for the multiprocessing pool.
     """
 
-    global shared_data, shared_data_shape, \
-        shared_dq_raw, shared_dq_raw_shape, \
-        shared_nonlin_coeffs, shared_nonlin_coeffs_shape, \
-        shared_nonlin_thresh, shared_nonlin_thresh_shape, \
-        shared_nonlin_max, shared_nonlin_max_shape, \
-        shared_gains, shared_gains_shape, \
-        shared_rns, shared_rns_shape, \
-        shared_satval, shared_satval_shape
+    global \
+        shared_data, \
+        shared_data_shape, \
+        shared_dq_raw, \
+        shared_dq_raw_shape, \
+        shared_nonlin_coeffs, \
+        shared_nonlin_coeffs_shape, \
+        shared_nonlin_thresh, \
+        shared_nonlin_thresh_shape, \
+        shared_nonlin_max, \
+        shared_nonlin_max_shape, \
+        shared_gains, \
+        shared_gains_shape, \
+        shared_rns, \
+        shared_rns_shape, \
+        shared_satval, \
+        shared_satval_shape
 
     shared_data = data
     shared_data_shape = data_shape
@@ -545,38 +630,80 @@ def _tpool_init_fit_nonlin_coefs(
     shared_satval = satval
     shared_satval_shape = satval_shape
 
-def _fit_nonlin_coefs_row(indata : tuple) -> tuple:
+
+def _fit_nonlin_coefs_row(indata: tuple) -> tuple:
     """
     Helper function for parallelization fitting the gain and readnoise per detector row.
     """
-    row_id, ramp_row, dq_raw_row, gains_row, rns_row,satval_row, order,use_legendre,readstart,criterion_for_nonlin_thresh,criterion_for_nonlin_max  = indata
+    (
+        row_id,
+        ramp_row,
+        dq_raw_row,
+        gains_row,
+        rns_row,
+        satval_row,
+        order,
+        use_legendre,
+        readstart,
+        criterion_for_nonlin_thresh,
+        criterion_for_nonlin_max,
+    ) = indata
     n_files, n_reads, nx = ramp_row.shape
 
     # ramp_row should be (n_files, n_reads, nx)
     _ramps = ramp_row[:, readstart:, :]
-    pedestal = np.nanmedian(_ramps[:,0,:],axis=0)
+    pedestal = np.nanmedian(_ramps[:, 0, :], axis=0)
 
-    n_files, n_reads,n_ramps = dq_raw_row.shape
-    mask = ((dq_raw_row & DO_NOT_USE_FLAG_uint8) | (dq_raw_row & SATURATED_FLAG_uint8)).astype(np.bool)
+    n_files, n_reads, n_ramps = dq_raw_row.shape
+    mask = ((dq_raw_row & DO_NOT_USE_FLAG_uint8) | (dq_raw_row & SATURATED_FLAG_uint8)).astype(
+        np.bool,
+    )
     mask2 = (dq_raw_row & JUMP_DET_FLAG_uint8).astype(np.bool)
-    diffs2use = ~(mask[:, 1:n_reads,:] | mask[:, 0:n_reads - 1,:] | mask2[:, 1:n_reads,:])
+    diffs2use = ~(mask[:, 1:n_reads, :] | mask[:, 0 : n_reads - 1, :] | mask2[:, 1:n_reads, :])
     diffs2use = diffs2use.astype(np.uint8)
 
-    res = nonlin_Brandt.get_nonlin_coefs(_ramps, rns_row, gains_row, order, pedestal,satval=satval_row, d2u_list=diffs2use,use_legendre=use_legendre)
+    res = nonlin_Brandt.get_nonlin_coefs(
+        _ramps,
+        rns_row,
+        gains_row,
+        order,
+        pedestal,
+        satval=satval_row,
+        d2u_list=diffs2use,
+        use_legendre=use_legendre,
+    )
 
-    res = nonlin_Brandt.get_nonlin_coefs(_ramps, rns_row, gains_row, order, pedestal,satval=satval_row, d2u_list=diffs2use,use_legendre=use_legendre,
-                                         last_pars=res)
+    res = nonlin_Brandt.get_nonlin_coefs(
+        _ramps,
+        rns_row,
+        gains_row,
+        order,
+        pedestal,
+        satval=satval_row,
+        d2u_list=diffs2use,
+        use_legendre=use_legendre,
+        last_pars=res,
+    )
 
-    nonlin_coefs = res.nonlin_coefs.T # N_coeffs x nx
-    nonlin_coefs =np.insert(nonlin_coefs, 0, np.zeros((nx,)),axis=0) # add zero-th order term
+    nonlin_coefs = res.nonlin_coefs.T  # N_coeffs x nx
+    nonlin_coefs = np.insert(nonlin_coefs, 0, np.zeros((nx,)), axis=0)  # add zero-th order term
 
     # figure out nonlin_thresh,nonlin_max
-    nonlin_thresh = _find_first_valid_root_batch(nonlin_coefs[::-1,:],  criterion_for_nonlin_thresh,satval=satval_row)
-    nonlin_max = _find_first_valid_root_batch(nonlin_coefs[::-1,:],  criterion_for_nonlin_max,satval=satval_row)
+    nonlin_thresh = _find_first_valid_root_batch(
+        nonlin_coefs[::-1, :],
+        criterion_for_nonlin_thresh,
+        satval=satval_row,
+    )
+    nonlin_max = _find_first_valid_root_batch(
+        nonlin_coefs[::-1, :],
+        criterion_for_nonlin_max,
+        satval=satval_row,
+    )
 
-    return (row_id, nonlin_coefs, nonlin_thresh,nonlin_max)
+    return (row_id, nonlin_coefs, nonlin_thresh, nonlin_max)
 
-def _fit_nonlin_coefs_worker(args : tuple) -> tuple:
+
+def _fit_nonlin_coefs_worker(args: tuple) -> tuple:
     """
     Worker function for multiprocessing. Runs _fit_nonlin_coefs_row on a block of rows using shared arrays.
 
@@ -592,14 +719,31 @@ def _fit_nonlin_coefs_worker(args : tuple) -> tuple:
     block_end : int
         Ending index of the block of rows processed.
     """
-    block_start, block_end, order,use_legendre,readstart,criterion_for_nonlin_thresh,criterion_for_nonlin_max, types_tuple = args
+    (
+        block_start,
+        block_end,
+        order,
+        use_legendre,
+        readstart,
+        criterion_for_nonlin_thresh,
+        criterion_for_nonlin_max,
+        types_tuple,
+    ) = args
     mp_data_type, mp_float_type, mp_dq_raw_type, mp_dq_type = types_tuple
 
     ramps_np = _arraytonumpy(shared_data, shared_data_shape, dtype=mp_data_type)
     dq_raw_np = _arraytonumpy(shared_dq_raw, shared_dq_raw_shape, dtype=mp_dq_raw_type)
 
-    nonlin_coeffs_np = _arraytonumpy(shared_nonlin_coeffs, shared_nonlin_coeffs_shape, dtype=mp_float_type)
-    nonlin_thresh_np = _arraytonumpy(shared_nonlin_thresh, shared_nonlin_thresh_shape, dtype=mp_float_type)
+    nonlin_coeffs_np = _arraytonumpy(
+        shared_nonlin_coeffs,
+        shared_nonlin_coeffs_shape,
+        dtype=mp_float_type,
+    )
+    nonlin_thresh_np = _arraytonumpy(
+        shared_nonlin_thresh,
+        shared_nonlin_thresh_shape,
+        dtype=mp_float_type,
+    )
     nonlin_max_np = _arraytonumpy(shared_nonlin_max, shared_nonlin_max_shape, dtype=mp_float_type)
 
     gains_np = _arraytonumpy(shared_gains, shared_gains_shape, dtype=mp_float_type)
@@ -609,24 +753,24 @@ def _fit_nonlin_coefs_worker(args : tuple) -> tuple:
     results = []
     for row_id in range(block_start, block_end):
         args_row = (
-                row_id,
-                ramps_np[:, :, row_id, :],
-                dq_raw_np[:, :, row_id, :],
-                gains_np[row_id, :],
-                rns_np[row_id, :],
-                satval_np[row_id, :],
-                order,
-                use_legendre,
-                readstart,
-                criterion_for_nonlin_thresh,
-                criterion_for_nonlin_max
+            row_id,
+            ramps_np[:, :, row_id, :],
+            dq_raw_np[:, :, row_id, :],
+            gains_np[row_id, :],
+            rns_np[row_id, :],
+            satval_np[row_id, :],
+            order,
+            use_legendre,
+            readstart,
+            criterion_for_nonlin_thresh,
+            criterion_for_nonlin_max,
         )
         results.append(_fit_nonlin_coefs_row(args_row))
 
     for row_element in results:
-        row_id, nonlin_coeffs, nonlin_thresh,nonlin_max = row_element
+        row_id, nonlin_coeffs, nonlin_thresh, nonlin_max = row_element
 
-        nonlin_coeffs_np[:,row_id, :] = nonlin_coeffs
+        nonlin_coeffs_np[:, row_id, :] = nonlin_coeffs
         nonlin_thresh_np[row_id, :] = nonlin_thresh
         nonlin_max_np[row_id, :] = nonlin_max
 
@@ -636,7 +780,7 @@ def _fit_nonlin_coefs_worker(args : tuple) -> tuple:
 def _find_first_valid_root_batch(
     nonlin_correction_coefs,
     my_threshold=0.01,
-    satval=np.iinfo(np.uint16).max,
+    satval=_UINT16_MAX,
     min_root=1,
     atol=1e-10,
 ):
@@ -709,7 +853,7 @@ def _find_first_valid_root_batch(
     for ix in range(nx):
         # Build Q(x) = P(x) - (1+T)*x
         tmp = coefs[:, ix].copy()
-        tmp[-2] -= (1.0 + my_threshold)
+        tmp[-2] -= 1.0 + my_threshold
 
         # If leading coefficients are zero, np.roots can behave poorly; trim them
         # (while preserving at least degree-1 if possible).

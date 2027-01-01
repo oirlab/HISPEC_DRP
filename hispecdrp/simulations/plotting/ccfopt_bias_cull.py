@@ -1,22 +1,20 @@
 """Line-bias cull histograms for ``ccfopt_bias_cull_from_order_scan``."""
 
-from __future__ import annotations
-
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
+from astropy.table import Table
 import matplotlib.pyplot as plt
 import numpy as np
-from astropy.table import Table
 
-from ...utils.line_mask_utils import MaskLines
+from ...primitives.utils.ccf.line_masks import LineMask
 from ...utils.physical_constants import C_M_S
 
 
 def compute_line_bias_table(
     bias_rv_results: Sequence[Mapping[str, Any]],
     rezero_mask_path: str | Path,
-    *,
     match_half_m_s: float = 5000.0,
     bias_table_path: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -29,7 +27,7 @@ def compute_line_bias_table(
         Sequence of dicts with keys ``inject_m_s`` and ``rvccf`` (table with
         ``WAVELENGTH`` / ``RV`` columns), as produced by the bias-cull notebook.
     rezero_mask_path
-        Interim rezeroed ``*.mas`` used as the stable rest-λ / weight reference.
+        Interim rezeroed ``*.mask.fits`` used as the stable rest-λ / weight reference.
 
     Returns
     -------
@@ -37,9 +35,9 @@ def compute_line_bias_table(
         ``line_bias`` table, ``ref_lam``, ``ref_w``, ``mean_bias``, ``rms_bias``,
         ``bias_grid``, and optional written ``bias_table_path``.
     """
-    ml_ref = MaskLines.load(str(rezero_mask_path))
-    ref_lam = np.asarray(ml_ref.line_lambda_um, dtype=np.float64)
-    ref_w = np.asarray(ml_ref.weight, dtype=np.float64)
+    ml_ref = LineMask.load(rezero_mask_path)
+    ref_lam = ml_ref.centers
+    ref_w = ml_ref.weights
     n_ref = int(ref_lam.size)
 
     rv_grid = np.full((n_ref, len(bias_rv_results)), np.nan, dtype=np.float64)
@@ -80,16 +78,12 @@ def compute_line_bias_table(
                 "wavelength_nm": float(ref_lam[i] * 1000.0),
                 "weight": float(ref_w[i]),
                 "n_inject_finite": int(n_finite[i]),
-                "mean_bias_m_s": (
-                    float(mean_bias[i]) if np.isfinite(mean_bias[i]) else np.nan
-                ),
-                "rms_bias_m_s": (
-                    float(rms_bias[i]) if np.isfinite(rms_bias[i]) else np.nan
-                ),
+                "mean_bias_m_s": (float(mean_bias[i]) if np.isfinite(mean_bias[i]) else np.nan),
+                "rms_bias_m_s": (float(rms_bias[i]) if np.isfinite(rms_bias[i]) else np.nan),
                 "abs_mean_bias_m_s": (
                     float(abs(mean_bias[i])) if np.isfinite(mean_bias[i]) else np.nan
                 ),
-            }
+            },
         )
     line_bias = Table(rows)
     written = None
@@ -113,10 +107,9 @@ def write_bias_cull_histograms(
     mean_bias: np.ndarray,
     bias_abs_cut_m_s: float,
     out_png: str | Path,
-    *,
     show: bool = False,
 ) -> dict[str, Any]:
-    """Write mean-bias and |mean-bias| histograms with the cull threshold marked."""
+    """Write mean-bias and ``|mean-bias|`` histograms with the cull threshold marked."""
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     finite = np.isfinite(mean_bias)
@@ -149,9 +142,7 @@ def write_bias_cull_histograms(
         "png": str(out_png),
         "n_finite": int(mb.size),
         "median_m_s": float(np.median(mb)) if mb.size else float("nan"),
-        "mad_m_s": (
-            float(np.median(np.abs(mb - np.median(mb)))) if mb.size else float("nan")
-        ),
+        "mad_m_s": (float(np.median(np.abs(mb - np.median(mb)))) if mb.size else float("nan")),
         "p95_abs_m_s": float(np.percentile(np.abs(mb), 95)) if mb.size else float("nan"),
         "p99_abs_m_s": float(np.percentile(np.abs(mb), 99)) if mb.size else float("nan"),
         "max_abs_m_s": float(np.max(np.abs(mb))) if mb.size else float("nan"),
@@ -161,7 +152,6 @@ def write_bias_cull_histograms(
 def analyze_line_bias_and_plot(
     bias_rv_results: Sequence[Mapping[str, Any]],
     rezero_mask_path: str | Path,
-    *,
     bias_table_path: str | Path,
     hist_png: str | Path,
     bias_abs_cut_m_s: float,

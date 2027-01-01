@@ -27,14 +27,14 @@ properties:
     title: "LFC nu0"
     fits_keyword: LFCNU0
     type: number
-    unit: GHz
+    unit: Hz
     source: ICS
 
   lfc_delta_nu:
     title: "LFC delta nu"
     fits_keyword: LFCDELNU
     type: number
-    unit: GHz
+    unit: Hz
     source: ICS
 
   order_start:

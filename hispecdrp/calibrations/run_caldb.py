@@ -11,19 +11,18 @@ local calibration store.
 
 The calibration cache and local database path is taken from the
 KOA_CALIBRATION_CACHE environment variable. If unset, it defaults to
-<astropy cache>/hispecdrp_calibration_cache/.
+$HISPECDRP_CACHE/calibrations/ (see hispecdrp.utils.cache).
 
 See docs/source/installation.rst and
 https://oirlab.github.io/KOA_Middleware/installation.html for setup and
 authentication.
 """
 
-from __future__ import annotations
-
 # Allow running as script: python hispecdrp/calibrations/run_caldb.py (relative imports need package context)
 if __name__ == "__main__" and __package__ is None:
-    import sys
     import os
+    import sys
+
     _root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     if _root not in sys.path:
         sys.path.insert(0, _root)
@@ -37,15 +36,16 @@ import sys
 from .. import datamodels
 from ..driver.logging import ROOT_LOGGER, setup_default_logging
 from . import (
-    HISPECCalibrationStore,
-    DQSelector,
-    SaturationSelector,
-    GainSelector,
-    DetectorFlatSelector,
     BiasSelector,
     DarkSelector,
+    DetectorFlatSelector,
+    DQSelector,
+    GainSelector,
+    HISPECCalibrationStore,
     ReadNoiseSelector,
+    SaturationSelector,
 )
+
 
 __all__ = ["run", "main", "get_master_calibrations"]
 
@@ -111,37 +111,8 @@ def _print_local_store_summary(store: HISPECCalibrationStore) -> None:
         logger.info("  [%d] %s  type=%s  %s", i, name, cal_type, meta_str)
 
 
-def _ensure_cache_env() -> None:
-    """
-    Set KOA_CALIBRATION_CACHE to a default if not already set.
-
-    If the environment variable is unset, sets it to a directory under the
-    astropy cache (or ~/.cache if that is unavailable) and creates the
-    directory. Logs the chosen path when the default is used.
-
-    Returns
-    -------
-    None
-    """
-    if os.environ.get("KOA_CALIBRATION_CACHE"):
-        return
-    try:
-        from astropy.utils.data import get_cache_dir
-        cache_root = get_cache_dir()
-    except Exception:
-        cache_root = os.path.expanduser("~/.cache")
-    default_cache = os.path.join(cache_root, "hispecdrp_calibration_cache")
-    os.environ["KOA_CALIBRATION_CACHE"] = default_cache + os.sep
-    os.makedirs(default_cache, exist_ok=True)
-    logger.info(
-        "KOA_CALIBRATION_CACHE not set; using default: %s",
-        os.environ["KOA_CALIBRATION_CACHE"],
-    )
-
-
 def get_master_calibrations(
     meta: dict | None = None,
-    *,
     instrument_name: str | None = None,
     instrument_era: str = "0.0.1",
     spectrograph: str = "RSPEC",
@@ -196,7 +167,6 @@ def get_master_calibrations(
     ValueError
         If a required calibration has no candidate in the store.
     """
-    _ensure_cache_env()
     logger.info(
         "Fetching master calibrations (instrument_era=%s, spectrograph=%s, sync_first=%s).",
         instrument_era if meta is None else meta.get("instrument_era"),
@@ -207,9 +177,11 @@ def get_master_calibrations(
     if meta is None:
         if mjd_start is None and datetime_obs is not None:
             import astropy.time as at
+
             mjd_start = at.Time(datetime_obs, format="isot", scale="utc").mjd
         if mjd_start is None:
             import astropy.time as at
+
             mjd_start = at.Time.now().mjd
         meta = {
             "instrument_era": instrument_era,
@@ -219,11 +191,8 @@ def get_master_calibrations(
 
     # Store expects a DataModel-like input (with .meta) for select_and_get_calibration
     if not isinstance(meta, datamodels.DataModel):
-        raw_name = instrument_name or os.getenv("HISPECDRP_INSTRUMENT_NAME", "HISPEC")
-        instrument_name_meta = raw_name.upper() if isinstance(raw_name, str) else "HISPEC"
         input_model = datamodels.L0Model(
-            meta={**meta, "instrument_name": instrument_name_meta},
-            meta_only=True,
+            meta=meta,
         )
         input_for_store = input_model
     else:
@@ -240,7 +209,6 @@ def get_master_calibrations(
     ]
 
     with HISPECCalibrationStore(
-        instrument_name=instrument_name,
         connect_remote=connect_remote,
         sync_on_init=False,
     ) as store:
@@ -256,14 +224,17 @@ def get_master_calibrations(
         for key, selector in selectors:
             try:
                 # Selector expects subscriptable meta (e.g. meta["instrument_era"]); pass .meta not the model
-                filepath, _ = store.select_and_get_calibration(input_for_store.meta, selector=selector)
+                filepath, _ = store.select_and_get_calibration(
+                    input_for_store.meta,
+                    selector=selector,
+                )
                 result[key] = datamodels.open(filepath)
                 logger.debug("Loaded master calibration %s from %s", key, filepath)
             except Exception as e:
                 raise ValueError(
                     f"Could not get master calibration for {key!r} (instrument_era={meta.get('instrument_era')!r}, "
                     f"spectrograph={meta.get('spectrograph')!r}, mjd_start={meta.get('mjd_start')}). "
-                    f"Run run_caldb to sync/download calibrations, or use simulated calibrations. Error: {e}"
+                    f"Run run_caldb to sync/download calibrations, or use simulated calibrations. Error: {e}",
                 ) from e
 
     logger.info("Loaded %d master calibration(s).", len(result))
@@ -271,8 +242,6 @@ def get_master_calibrations(
 
 
 def run(
-    *,
-    instrument_name: str | None = None,
     connect_remote: bool = True,
     sync_only: bool = False,
     download_missing: bool = True,
@@ -291,9 +260,6 @@ def run(
 
     Parameters
     ----------
-    instrument_name : str or None, optional
-        Instrument name (e.g. 'hispec'). If None, uses HISPECDRP_INSTRUMENT_NAME
-        or the package default.
     connect_remote : bool, optional
         Whether to connect to the remote KOA. If True, sync from remote is attempted
         when remote_db is available. Default is True.
@@ -315,10 +281,7 @@ def run(
     -------
     None
     """
-    _ensure_cache_env()
-
     with HISPECCalibrationStore(
-        instrument_name=instrument_name,
         connect_remote=connect_remote,
         # Synced explicitly below (skipped on dry runs).
         sync_on_init=False,
@@ -337,7 +300,7 @@ def run(
         elif connect_remote and store.remote_db is None:
             logger.warning(
                 "Remote connection not available (remote_db is None). "
-                "Skipping sync from remote; only local cache will be used."
+                "Skipping sync from remote; only local cache will be used.",
             )
         else:
             logger.info("Skipping remote sync (connect_remote=False).")
@@ -351,7 +314,7 @@ def run(
             except AttributeError as e:
                 if "'NoneType' object has no attribute 'query'" in str(e):
                     logger.warning(
-                        "Could not list missing files (remote DB not available). Skipping download step."
+                        "Could not list missing files (remote DB not available). Skipping download step.",
                     )
                     missing = []
                 else:
@@ -363,7 +326,11 @@ def run(
             if missing:
                 if dry_run:
                     for rec in missing[:10]:
-                        logger.info("  Would download: %s (id=%s)", rec.get("filename"), rec.get("id"))
+                        logger.info(
+                            "  Would download: %s (id=%s)",
+                            rec.get("filename"),
+                            rec.get("id"),
+                        )
                     if len(missing) > 10:
                         logger.info("  ... and %d more.", len(missing) - 10)
                 else:
@@ -371,7 +338,6 @@ def run(
                     n_ok = 0
                     n_fail = 0
                     for i, rec in enumerate(missing, 1):
-                        cal_id = rec.get("id")
                         filename = rec.get("filename", "?")
                         try:
                             local_path, _ = store.get_calibration(cal=rec)
@@ -406,7 +372,7 @@ def run(
                             f"KOA download incomplete: {n_ok} verified, {n_fail} failed, "
                             f"{len(still)} still missing from cache. "
                             "Metadata sync is not enough — FITS files must exist under "
-                            "KOA_CALIBRATION_CACHE."
+                            "KOA_CALIBRATION_CACHE.",
                         )
 
         # Add any files currently in the local cache that are not yet in the cal DB
@@ -414,7 +380,10 @@ def run(
             try:
                 cals_added = store.sync_local_db_from_local_files()
                 if cals_added:
-                    logger.info("Added %d file(s) from local cache to calibration DB.", len(cals_added))
+                    logger.info(
+                        "Added %d file(s) from local cache to calibration DB.",
+                        len(cals_added),
+                    )
             except Exception as e:
                 logger.warning("Could not sync local cache files into cal DB: %s", e)
 
@@ -439,11 +408,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Sync HISPEC calibration DB from KOA and download missing calibration files.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
-    parser.add_argument(
-        "--instrument-name",
-        default=None,
-        help="Instrument name (e.g. hispec). Default: HISPECDRP_INSTRUMENT_NAME or package default.",
     )
     parser.add_argument(
         "--no-remote",
@@ -481,7 +445,6 @@ def main() -> None:
     args = parser.parse_args()
 
     run(
-        instrument_name=args.instrument_name,
         connect_remote=not args.no_remote,
         sync_only=args.sync_only,
         download_missing=not args.no_download,

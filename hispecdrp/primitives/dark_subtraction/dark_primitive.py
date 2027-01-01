@@ -1,14 +1,17 @@
-from ..base_primitive import BasePrimitive
-from ...calibrations import DarkSelector
-from ... import datamodels
-import numpy as np
-from numba import njit, prange
-from ...utils.parallelization_utils import numba_thread_scope
 import logging
+
+from numba import njit, prange
+import numpy as np
+
+from ... import datamodels
+from ...calibrations import DarkSelector
+from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['DarkSubtractionPrimitive', 'dark_subtraction_rate']
+__all__ = ["DarkSubtractionPrimitive", "dark_subtraction_rate"]
 
 
 class DarkSubtractionPrimitive(BasePrimitive):
@@ -40,15 +43,16 @@ class DarkSubtractionPrimitive(BasePrimitive):
     output
         The dark-subtracted data model with updated error and data quality arrays.
     """
+
     PARAMETERS = {
-        'suffix' : 'darksub',
+        "suffix": "darksub",
     }
 
     CALIBRATIONS = {
-        'dark': {
-            'selector': DarkSelector,
-            'selector_kwargs': {}
-        }
+        "dark": {
+            "selector": DarkSelector,
+            "selector_kwargs": {},
+        },
     }
 
     def _perform(self):
@@ -57,7 +61,7 @@ class DarkSubtractionPrimitive(BasePrimitive):
         input_model = datamodels.open(self.dataset)
 
         # Get the dark model
-        dark, _ = self.get_calibration(input_model, 'dark')
+        dark, _ = self.get_calibration(input_model, "dark")
         dark_model = datamodels.open(dark)
 
         # Output
@@ -69,9 +73,13 @@ class DarkSubtractionPrimitive(BasePrimitive):
         # Perform dark subtraction
         max_cores = self.max_cores or 1
         dark_subtraction_rate(
-            result.rate, result.rate_err, result.dq,
-            dark_model.rate, dark_model.rate_err, dark_model.dq,
-            max_cores=max_cores
+            result.rate,
+            result.rate_err,
+            result.dq,
+            dark_model.rate,
+            dark_model.rate_err,
+            dark_model.dq,
+            max_cores=max_cores,
         )
 
         # Output
@@ -79,9 +87,13 @@ class DarkSubtractionPrimitive(BasePrimitive):
 
 
 def dark_subtraction_rate(
-    input_rate: np.ndarray, input_err: np.ndarray, input_dq: np.ndarray,
-    dark_rate: np.ndarray, dark_err: np.ndarray, dark_dq: np.ndarray,
-    max_cores : int = 1
+    input_rate: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    dark_rate: np.ndarray,
+    dark_err: np.ndarray,
+    dark_dq: np.ndarray,
+    max_cores: int = 1,
 ):
     """
     Subtract the dark current rate from the input rate.
@@ -119,16 +131,24 @@ def dark_subtraction_rate(
     """
     with numba_thread_scope(max_cores):
         _dark_subtraction_rate_numba(
-            input_rate, input_err, input_dq,
-            dark_rate, dark_err, dark_dq
+            input_rate,
+            input_err,
+            input_dq,
+            dark_rate,
+            dark_err,
+            dark_dq,
         )
     return input_rate, input_err, input_dq
 
 
 @njit(nogil=True, parallel=True, cache=True)
 def _dark_subtraction_rate_numba(
-    input_rate : np.ndarray, input_err : np.ndarray, input_dq : np.ndarray,
-    dark_rate : np.ndarray, dark_err : np.ndarray, dark_dq : np.ndarray
+    input_rate: np.ndarray,
+    input_err: np.ndarray,
+    input_dq: np.ndarray,
+    dark_rate: np.ndarray,
+    dark_err: np.ndarray,
+    dark_dq: np.ndarray,
 ):
     ny, nx = input_rate.shape
     for j in prange(ny):
@@ -137,7 +157,9 @@ def _dark_subtraction_rate_numba(
             input_rate[j, i] = input_rate[j, i] - dark_rate[j, i]
 
             # Propagate error
-            input_err[j, i] = np.sqrt(input_err[j, i] * input_err[j, i] + dark_err[j, i] * dark_err[j, i])
+            input_err[j, i] = np.sqrt(
+                input_err[j, i] * input_err[j, i] + dark_err[j, i] * dark_err[j, i],
+            )
 
             # Propagate DQ
             input_dq[j, i] |= dark_dq[j, i]

@@ -9,12 +9,13 @@ Usage:
     Default output_dir is ~/Downloads.
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import re
 import sys
+
+from hispecdrp.driver.logging import ROOT_LOGGER, LogConfig
+
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +30,6 @@ except ImportError:
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s]: %(message)s")
     logger.error("This script requires gdown. Install with: pip install gdown")
     sys.exit(1)
-
-from hispecdrp.driver.logging import LogConfig, ROOT_LOGGER
 
 
 def _load_gdrive_files(project_root: str) -> dict[str, str]:

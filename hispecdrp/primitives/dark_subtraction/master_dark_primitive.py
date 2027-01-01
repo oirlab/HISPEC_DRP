@@ -1,20 +1,23 @@
-from ..base_primitive import BasePrimitive
-from ... import datamodels
-from ...datamodels.dqflags import DQ_FLAGS
-from .make_dark_primitive import _detect_hot_pixels
-from ...utils.parallelization_utils import numba_thread_scope
-from ..coadd.coadd_frames_primitive import coadd_frames
+import logging
 
 import numpy as np
-import logging
+
+from ... import datamodels
+from ...datamodels.dqflags import DQ_FLAGS
+from ...utils.parallelization_utils import numba_thread_scope
+from ..base_primitive import BasePrimitive
+from ..coadd.coadd_frames_primitive import coadd_frames
+from .make_dark_primitive import _detect_hot_pixels
+
+
 logger = logging.getLogger(__name__)
 
 
+__all__ = ["MakeMasterDarkPrimitive"]
 
-__all__ = ['MakeMasterDarkPrimitive']
-
-HOT_FLAG =  DQ_FLAGS['HOT']
+HOT_FLAG = DQ_FLAGS["HOT"]
 DO_NOT_USE_FLAG = DQ_FLAGS["DO_NOT_USE"]
+
 
 class MakeMasterDarkPrimitive(BasePrimitive):
     """
@@ -45,21 +48,21 @@ class MakeMasterDarkPrimitive(BasePrimitive):
     """
 
     PARAMETERS = {
-        'output_model' : 'DarkModel',
-        'mean_calc' : 'wmean',
-        'err_calc' : 'wse',
-        'hot_pixel_threshold' : 5,  # e-/s,  Threshold above which pixels are bad
+        "output_model": "DarkModel",
+        "mean_calc": "wmean",
+        "err_calc": "wse",
+        "hot_pixel_threshold": 5,  # e-/s,  Threshold above which pixels are bad
     }
-
 
     def _perform(self):
 
-        if self.dataset is not None: # How do you call a primitive without input?
+        if self.dataset is not None:  # How do you call a primitive without input?
             _inputs = self.dataset
         else:
             # todo implement automatic query of caldb to get all the darks between some dates with xyz filters
-            raise NotImplementedError("Automatic calibration retrieval not yet implemented. List of darks must be provided as input.")
-
+            raise NotImplementedError(
+                "Automatic calibration retrieval not yet implemented. List of darks must be provided as input.",
+            )
 
         input_type = type(_inputs)
 
@@ -72,7 +75,7 @@ class MakeMasterDarkPrimitive(BasePrimitive):
                 _inputs,
                 mean_calc=self.mean_calc,
                 err_calc=self.err_calc,
-                primitive=self
+                primitive=self,
             )
 
         max_cores = self.max_cores or 1
@@ -84,4 +87,3 @@ class MakeMasterDarkPrimitive(BasePrimitive):
         output_dark.meta.master_cal = True
 
         return dict(output=output_dark)
-

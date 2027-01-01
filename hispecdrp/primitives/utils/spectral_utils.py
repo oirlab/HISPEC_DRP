@@ -1,156 +1,48 @@
 """
-Spectral utilities: template I/O and wavelength / velocity / pixel conversions.
-
-Includes BT-Settl template loading for stellar CCF, plus helpers that convert
-between wavelength, velocity, and pixel deltas.
-
-Loads **BT-Settl**-style HDF5 spectra (``lte*.h5``), resolves paths, converts
-**air ↔ vacuum** wavelengths (see :func:`air_wavelength_nm_to_vacuum_nm` and
-:func:`vacuum_wavelength_nm_to_air_nm`), normalizes to 2MASS AB magnitudes using
-profiles from the **SVO Filter Profile Service**, and builds
-:math:`(\\ln\\lambda, \\mathrm{flux})` grids for
-:class:`~hispecdrp.primitives.stellar_rv.stellar_rv_primitive.StellarRVPrimitive`.
-
-Submodules and data
--------------------
-Bundled templates and format notes live under ``hispecdrp/data/templates/`` (see that
-directory's ``README.md`` for BT-Settl CIFIST, air wavelengths, and HDF5 layout).
+Wavelength conversions: air ↔ vacuum, Doppler shifts, and wavelength / velocity / pixel deltas,
+resampling a spectrum onto a log-spaced grid, and reading the orders of one fiber from an L2
+spectrum.
 
 Notes
 -----
-- **BT-Settl** model grids: cite Allard et al. / BT-Settl papers for the atmosphere
-  data, not HISPEC DRP.
-- **2MASS filter curves** prefer bundled Cohen/IPAC RSR files under
-  ``hispecdrp/data/filters/``; SVO (``SVO_FILTER_URL``) is only tried if those are missing.
 - **Air–vacuum** conversions use a dry-air refractivity polynomial in
   :func:`_edlen_refractivity_ppm_nm` (SPIROU / Morton-style Cauchy form); refractivity
   is evaluated at the **air** wavelength, so the inverse uses fixed-point iteration.
-- Wavelength convention for loaded templates matches vacuum L2 axes when
-  ``wavelengths_are_air=True`` in :func:`load_btsettl_spectrum`.
 
 References
 ----------
-* BT-Settl spectral grid (project home / papers; cite per your file version):
-  http://perso.ens-lyon.fr/france.allard/
-* SVO Filter Profile Service: https://svo2.cab.inta-csic.es/theory/fps3/
-* spirou-ccf (spectral order / CCF context): https://github.com/edermartioli/spirou-ccf/blob/main/spiroulib.py
+* spirou-ccf (``spectrumlib.nrefrac``): https://github.com/edermartioli/spirou-ccf
 
 See Also
 --------
 :func:`air_wavelength_nm_to_vacuum_nm` : Air → vacuum (nm).
 :func:`vacuum_wavelength_nm_to_air_nm` : Vacuum → air (nm), inverse pairing.
 """
-from __future__ import annotations
-
-import logging
-import os
-import urllib.request
 
 import numpy as np
 import scipy.constants
 
-logger = logging.getLogger(__name__)
+from .cubic_spline import cubic_spline_build, cubic_spline_eval
 
-# SVO Filter Profile Service (https://svo2.cab.inta-csic.es/theory/fps3/)
-SVO_FILTER_URL = "https://svo2.cab.inta-csic.es/theory/fps3/getdata.php?format=ascii&id=2MASS/2MASS.{band}"
-
-# Bundled Cohen/IPAC 2MASS RSR curves (same source SVO cites); used offline first.
-_DEFAULT_FILTER_DATA_DIR = os.path.join(
-    os.path.dirname(__file__), "..", "..", "data", "filters"
-)
-
-# Default directory for bundled spectrum templates (BT-Settl .h5 under hispecdrp/data/templates)
-_DEFAULT_SPECTRUM_DATA_DIR = os.path.join(
-    os.path.dirname(__file__), "..", "..", "data", "templates"
-)
-
-try:
-    import h5py
-except ImportError:
-    h5py = None  # type: ignore[assignment]
-
-# Broad wavelength span when loading from disk before per-order/fiber clipping in CCF.
-DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MIN_UM = 0.8
-DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MAX_UM = 3.0
 
 __all__ = [
-    "DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MAX_UM",
-    "DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MIN_UM",
-    "TWOMASS_VEGA_TO_AB",
     "air_wavelength_nm_to_vacuum_nm",
     "vacuum_wavelength_nm_to_air_nm",
     "delta_pix_to_delta_wave",
     "delta_vel_to_delta_wave",
     "delta_wave_to_delta_vel",
-    "fetch_svo_2mass_filter",
-    "get_spectrum_path",
-    "load_btsettl_spectrum",
-    "load_template_from_path",
-    "normalize_2mass_band",
-    "resolve_stellar_template_to_log_micron",
-    "resolve_twomass_mag_ab",
-    "twomass_ab_to_vega",
-    "twomass_vega_to_ab",
+    "doppler_shift_wave",
+    "get_fiber_spectrum",
+    "resample_spectrum",
 ]
 
-# 2MASS catalog magnitudes are Vega; template normalization uses AB.
-# m_AB = m_Vega + offset (Blanton & Roweis 2007).
-TWOMASS_VEGA_TO_AB = {"J": 0.910, "H": 1.390, "K": 1.850, "KS": 1.850}
+
+# -----------------------------------------------------------------------------
+# Air ↔ vacuum
+# -----------------------------------------------------------------------------
 
 
-def normalize_2mass_band(band: str) -> str:
-    """Return canonical 2MASS band ``'J'``, ``'H'``, or ``'K'`` (``'Ks'`` → ``'K'``)."""
-    b = str(band).strip().upper()
-    if b == "KS":
-        return "K"
-    if b not in ("J", "H", "K"):
-        raise ValueError("band must be one of 'J', 'H', 'K', or 'Ks'")
-    return b
-
-
-def twomass_vega_to_ab(mag_vega: float, band: str) -> float:
-    """Convert a 2MASS Vega magnitude to AB using a fixed per-band offset."""
-    b = normalize_2mass_band(band)
-    return float(mag_vega) + float(TWOMASS_VEGA_TO_AB[b])
-
-
-def twomass_ab_to_vega(mag_ab: float, band: str) -> float:
-    """Convert a 2MASS AB magnitude to Vega using a fixed per-band offset."""
-    b = normalize_2mass_band(band)
-    return float(mag_ab) - float(TWOMASS_VEGA_TO_AB[b])
-
-
-def resolve_twomass_mag_ab(
-    *,
-    mag_ab: float | None = None,
-    mag_vega: float | None = None,
-    filter_band: str | None = None,
-) -> tuple[float | None, str | None]:
-    """
-    Resolve optional AB/Vega magnitudes to ``(mag_ab, band)`` for template scaling.
-
-    ``mag_vega`` overrides ``mag_ab`` when both are set. A magnitude requires
-    ``filter_band`` (2MASS ``J`` / ``H`` / ``K`` / ``Ks``).
-    """
-    if mag_vega is not None:
-        if filter_band is None:
-            raise ValueError("filter_band is required when mag_vega is set")
-        band = normalize_2mass_band(filter_band)
-        return twomass_vega_to_ab(float(mag_vega), band), band
-    if mag_ab is not None:
-        if filter_band is None:
-            raise ValueError("filter_band is required when mag_ab is set")
-        band = normalize_2mass_band(filter_band)
-        return float(mag_ab), band
-    if filter_band is not None:
-        raise ValueError(
-            "filter_band was set without mag_ab or mag_vega; "
-            "provide a magnitude or set filter_band=None"
-        )
-    return None, None
-
-
-def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, *, air_density: float = 1.0) -> np.ndarray:
+def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, air_density: float = 1.0) -> np.ndarray:
     """
     Dry-air refractivity :math:`(n - 1)` in parts per million (ppm).
 
@@ -187,7 +79,8 @@ def _edlen_refractivity_ppm_nm(wavelength_nm: np.ndarray, *, air_density: float 
 
 
 def air_wavelength_nm_to_vacuum_nm(
-    air_wavelength_nm: np.ndarray | float, *, air_density: float = 1.0
+    air_wavelength_nm: np.ndarray | float,
+    air_density: float = 1.0,
 ) -> np.ndarray:
     """
     Convert **air** wavelength to **vacuum** wavelength (nanometers).
@@ -226,7 +119,6 @@ def air_wavelength_nm_to_vacuum_nm(
 
 def vacuum_wavelength_nm_to_air_nm(
     vacuum_wavelength_nm: np.ndarray | float,
-    *,
     air_density: float = 1.0,
     max_iter: int = 12,
     rtol: float = 1e-14,
@@ -311,402 +203,15 @@ def vacuum_wavelength_nm_to_air_nm(
     return air.reshape(orig_shape)
 
 
-def _coalesce_existing_spectrum_path(resolved: str) -> str:
-    """Prefer ``resolved`` if it exists; else a Dropbox conflicted-copy sibling."""
-    if os.path.isfile(resolved):
-        return resolved
-    parent = os.path.dirname(resolved)
-    name = os.path.basename(resolved)
-    stem, ext = os.path.splitext(name)
-    if not os.path.isdir(parent) or ext.lower() != ".h5":
-        return resolved
-    candidates = [
-        os.path.join(parent, fn)
-        for fn in os.listdir(parent)
-        if fn != name and fn.startswith(stem) and fn.lower().endswith(".h5")
-    ]
-    if not candidates:
-        return resolved
-    candidates.sort(key=os.path.getmtime, reverse=True)
-    return candidates[0]
-
-
-def get_spectrum_path(path: str, base_dir: str | None = None) -> str:
-    """
-    Resolve a spectrum file path, optionally relative to a package data directory.
-
-    Parameters
-    ----------
-    path : str
-        Absolute path, or a filename / relative path joined to ``base_dir``.
-    base_dir : str or None, optional
-        Root directory for relative ``path``. If ``None``, uses
-        ``hispecdrp/data/templates/`` (see :data:`_DEFAULT_SPECTRUM_DATA_DIR`).
-
-    Returns
-    -------
-    str
-        Absolute filesystem path (``os.path.join(base_dir, path)`` when ``path`` is
-        relative). If that file is missing, a same-stem ``*.h5`` sibling is used
-        when present (Dropbox ``conflicted copy`` names).
-
-    See Also
-    --------
-    load_btsettl_spectrum : Open resolved BT-Settl HDF5 files.
-    """
-    if os.path.isabs(path):
-        return _coalesce_existing_spectrum_path(path)
-    if base_dir is None:
-        base_dir = _DEFAULT_SPECTRUM_DATA_DIR
-    return _coalesce_existing_spectrum_path(os.path.join(base_dir, path))
-
-
-def _load_2mass_filter_table(path: str) -> tuple[np.ndarray, np.ndarray]:
-    """Load a 2-column wavelength_Angstrom, transmission table from ``path``."""
-    data = np.loadtxt(path, dtype=np.float64)
-    if data.ndim != 2 or data.shape[1] < 2:
-        raise ValueError(f"Unexpected 2MASS filter data shape in {path}")
-    return data[:, 0], data[:, 1]
-
-
-def fetch_svo_2mass_filter(band: str) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Return a 2MASS filter bandpass (wavelength Å, transmission).
-
-    Prefers the bundled Cohen/IPAC RSR file under ``hispecdrp/data/filters/``.
-    If that file is missing, falls back to downloading from the SVO Filter
-    Profile Service (:data:`SVO_FILTER_URL`).
-
-    Parameters
-    ----------
-    band : str
-        One of ``'J'``, ``'H'``, or ``'K'`` (case-insensitive).
-
-    Returns
-    -------
-    wavelength_angstrom : np.ndarray
-        Wavelength sample points in Angstrom.
-    transmission : np.ndarray
-        Dimensionless transmission, same length as ``wavelength_angstrom``.
-
-    Raises
-    ------
-    ValueError
-        If ``band`` is not one of J, H, K, or if the table is not 2-column.
-    urllib.error.URLError
-        On network failure or timeout (30 s) when the bundled file is absent.
-
-    References
-    ----------
-    * Cohen et al. 2003, AJ 126, 1090 (2MASS absolute calibration / RSR).
-    * Spanish Virtual Observatory Filter Profile Service (FPS3):
-      https://svo2.cab.inta-csic.es/theory/fps3/
-    """
-    band = normalize_2mass_band(band)
-    bundled = os.path.join(_DEFAULT_FILTER_DATA_DIR, f"2MASS.{band}.dat")
-    if os.path.isfile(bundled):
-        return _load_2mass_filter_table(bundled)
-
-    url = SVO_FILTER_URL.format(band=band)
-    with urllib.request.urlopen(url, timeout=30) as resp:
-        data = np.loadtxt(resp, dtype=np.float64)
-    if data.ndim != 2 or data.shape[1] < 2:
-        raise ValueError(f"Unexpected SVO filter data shape for 2MASS.{band}")
-    return data[:, 0], data[:, 1]
-
-
-def _ab_mag_through_filter(
-    wavelength_um: np.ndarray,
-    flux_erg_scm2_angstrom: np.ndarray,
-    filter_wl_angstrom: np.ndarray,
-    filter_transmission: np.ndarray,
-) -> float:
-    """
-    Bandpass AB magnitude from :math:`f_\\nu`-weighted integration.
-
-    Converts :math:`F_\\lambda` to :math:`f_\\nu \\propto \\lambda^2 F_\\lambda`,
-    applies the filter transmission via linear interpolation onto the spectrum grid,
-    and evaluates :math:`m_\\mathrm{AB} = -2.5\\log_{10}\\langle f_\\nu\\rangle - 48.60`
-    (``f_nu`` in erg s\\ :sup:`−1` cm\\ :sup:`−2` Hz\\ :sup:`−1`).
-
-    Parameters
-    ----------
-    wavelength_um : np.ndarray
-        Spectrum wavelength in **micron** (vacuum if the spectrum came from
-        :func:`load_btsettl_spectrum` with default air handling).
-    flux_erg_scm2_angstrom : np.ndarray
-        :math:`F_\\lambda` in erg s\\ :sup:`−1` cm\\ :sup:`−2` Å\\ :sup:`−1`.
-    filter_wl_angstrom : np.ndarray
-        Filter wavelength in Angstrom.
-    filter_transmission : np.ndarray
-        Filter transmission in [0, 1].
-
-    Returns
-    -------
-    float
-        In-band AB magnitude.
-
-    Raises
-    ------
-    ValueError
-        If spectrum and filter do not overlap in wavelength, or if the transmission
-        integral is non-positive.
-
-    Notes
-    -----
-    Private helper for :func:`load_btsettl_spectrum` magnitude normalization.
-    """
-    wl_A = np.asarray(wavelength_um, dtype=np.float64) * 1.0e4
-    flux = np.asarray(flux_erg_scm2_angstrom, dtype=np.float64)
-    trans = np.interp(wl_A, filter_wl_angstrom, filter_transmission)
-    valid = trans > 1.0e-6
-    if not np.any(valid):
-        raise ValueError("Spectrum and filter wavelength ranges do not overlap")
-    wl = wl_A[valid]
-    fl = flux[valid]
-    tr = trans[valid]
-    c_angstrom_per_s = 2.99792458e18
-    f_nu = fl * (wl**2) / c_angstrom_per_s
-    num = np.trapezoid(f_nu * tr, wl)
-    den = np.trapezoid(tr, wl)
-    if den <= 0:
-        raise ValueError("Filter transmission integral is non-positive")
-    f_nu_band = num / den
-    return float(-2.5 * np.log10(f_nu_band) - 48.60)
-
-
-def load_btsettl_spectrum(
-    filepath: str,
-    wl_min_um: float = 0.8,
-    wl_max_um: float = 3.0,
-    mag_ab: float | None = None,
-    filter_band: str | None = None,
-    *,
-    wavelengths_are_air: bool = True,
-):
-    """
-    Load wavelength and flux from a BT-Settl spectrum HDF5 file.
-
-    The file is expected to have ``wavelength`` (in Angstrom) and ``flux``
-    (in 1e-23 erg/cm^2/s/Angstrom) datasets. SVO BT-Settl (CIFIST) HDF5 files also
-    store model parameters on the **root** attributes ``temperature`` (K),
-    ``surface_gravity`` (log g cgs), and ``metallicity``; read them with ``h5py``
-    if needed (see ``hispecdrp/data/templates/README.md``).
-
-    By default (``wavelengths_are_air=True``) the HDF5 wavelength grid is treated as
-    **air** Angstrom and converted to **vacuum** microns before return, so the template
-    matches vacuum wavelength axes (e.g. HISPEC L2 ``wave_*``, SPIROU-style masks in
-    vacuum nm). Set ``wavelengths_are_air=False`` if the file is already on a vacuum grid.
-
-    If ``mag_ab`` and ``filter_band`` are set, the spectrum is normalized to
-    the given AB magnitude in the corresponding 2MASS filter (J, H, or K).
-    The 2MASS profile is fetched from the SVO Filter Profile Service.
-
-    Parameters
-    ----------
-    filepath : str
-        Path to the .h5 file (e.g. lte025.0-5.5-0.0a+0.0.BT-Settl.spec.7.h5).
-    wl_min_um : float, optional
-        Minimum wavelength in microns. Default is 0.8.
-    wl_max_um : float, optional
-        Maximum wavelength in microns. Default is 3.0.
-    mag_ab : float or None, optional
-        If set with ``filter_band``, normalize the spectrum to this AB magnitude
-        in that band. Default is None.
-    filter_band : str or None, optional
-        One of 'J', 'H', 'K'. Used with ``mag_ab`` to normalize. Default is None.
-    wavelengths_are_air : bool, optional
-        If True (default), convert stored wavelengths from air to vacuum before applying
-        ``wl_min_um`` / ``wl_max_um`` (interpreted as vacuum microns).
-
-    Returns
-    -------
-    wavelength : astropy.units.Quantity
-        Wavelength array in micron (**vacuum** when ``wavelengths_are_air`` is True).
-    flux : astropy.units.Quantity
-        Flux density in erg/s/cm^2/Angstrom (same as file).
-
-    Raises
-    ------
-    ImportError
-        If ``h5py`` is not installed.
-
-    References
-    ----------
-    BT-Settl atmosphere models; cite the grid publication appropriate to your file.
-    See ``hispecdrp/data/templates/README.md`` for CIFIST / SVO air-wavelength notes.
-
-    See Also
-    --------
-    load_template_from_path : Same data as plain ``numpy`` arrays.
-    vacuum_wavelength_nm_to_air_nm : If you must write vacuum-calibrated grids back
-        to air nm for comparison with archive tables.
-    """
-    if h5py is None:
-        raise ImportError(
-            "h5py is required to load BT-Settl spectrum; install with pip install h5py"
-        )
-    import astropy.units as u
-
-    logger.debug(
-        "Loading BT-Settl spectrum from %s (wl=%.2f--%.2f um)",
-        filepath,
-        wl_min_um,
-        wl_max_um,
-    )
-    with h5py.File(filepath, "r") as f:
-        wl_air_angstrom = np.asarray(f["wavelength"][:], dtype=np.float64)
-        if wavelengths_are_air:
-            wl_nm_air = wl_air_angstrom / 10.0
-            wl_vac_nm = np.full_like(wl_nm_air, np.nan, dtype=np.float64)
-            ok = np.isfinite(wl_nm_air) & (wl_nm_air > 0)
-            wl_vac_nm[ok] = air_wavelength_nm_to_vacuum_nm(wl_nm_air[ok])
-            wl_vac_um = wl_vac_nm * 1.0e-3
-        else:
-            wl_vac_um = wl_air_angstrom * 1.0e-4
-        wavelength = wl_vac_um * u.micron
-        flux = f["flux"][:] * 1.0e-23 * (u.erg / u.cm**2 / u.s / u.Angstrom)
-
-    mask = np.isfinite(wavelength.value) & (wavelength >= wl_min_um * u.micron) & (
-        wavelength <= wl_max_um * u.micron
-    )
-    wavelength = wavelength[mask]
-    flux = flux[mask]
-    logger.debug("Loaded %d wavelength points from %s", len(wavelength), filepath)
-
-    if mag_ab is not None and filter_band is not None:
-        filter_wl_A, filter_trans = fetch_svo_2mass_filter(filter_band)
-        wl_um = wavelength.to(u.micron).value
-        flux_val = flux.to(u.erg / u.cm**2 / u.s / u.Angstrom).value
-        m_current = _ab_mag_through_filter(wl_um, flux_val, filter_wl_A, filter_trans)
-        scale = 10.0 ** (-0.4 * (mag_ab - m_current))
-        flux = flux * scale
-        logger.info(
-            "Normalized spectrum to %s=%.2f (AB mag); scale=%.4e (was %.2f mag)",
-            filter_band,
-            mag_ab,
-            scale,
-            m_current,
-        )
-
-    return wavelength, flux
-
-
-def load_template_from_path(
-    filepath: str,
-    wl_min_um: float = DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MIN_UM,
-    wl_max_um: float = DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MAX_UM,
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Load wavelength and flux as plain numpy arrays from a stellar template file.
-
-    Currently supports BT-Settl-style HDF5 (e.g. ``lte*.BT-Settl.spec.*.h5``) via
-    :func:`load_btsettl_spectrum`.
-
-    Parameters
-    ----------
-    filepath : str
-        Path to the template spectrum file.
-    wl_min_um, wl_max_um : float
-        Wavelength clip in **vacuum** microns (defaults match
-        :data:`DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MIN_UM` /
-        :data:`DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MAX_UM`).
-
-    Returns
-    -------
-    wave_um : np.ndarray
-        Wavelength in **vacuum** microns (same convention as ``load_btsettl_spectrum``).
-    flux : np.ndarray
-        Flux density in erg/s/cm²/Å (numeric values from the loaded quantity).
-
-    Notes
-    -----
-    Equivalent to :func:`load_btsettl_spectrum` with default ``wavelengths_are_air=True``
-    and astropy quantities stripped to ``float64``.
-
-    See Also
-    --------
-    load_btsettl_spectrum : Full interface with units and optional photometric norm.
-    resolve_stellar_template_to_log_micron : Natural log wavelength for CCF.
-    """
-    wq, fq = load_btsettl_spectrum(filepath, wl_min_um=wl_min_um, wl_max_um=wl_max_um)
-    return np.asarray(wq.to_value("micron"), dtype=np.float64), np.asarray(
-        fq.value, dtype=np.float64
-    )
-
-
-def resolve_stellar_template_to_log_micron(
-    template_path: str | None,
-    template_wavelength,
-    template_flux,
-    *,
-    wl_min_um: float = DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MIN_UM,
-    wl_max_um: float = DEFAULT_STELLAR_TEMPLATE_LOAD_WL_MAX_UM,
-) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """
-    Resolve a stellar template to ``(ln λ, flux)`` with λ in microns, for CCF.
-
-    If ``template_path`` is set and either wavelength or flux array is missing, loads
-    from disk using :func:`load_template_from_path` over ``[wl_min_um, wl_max_um]``
-    (a broad range; finer clipping may be done per fiber/order downstream).
-
-    If both ``template_wavelength`` and ``template_flux`` are provided (and not
-    overridden by a path-only load), they are validated, sorted in wavelength, and
-    converted to natural log wavelength.
-
-    Parameters
-    ----------
-    template_path : str or None
-        Path to BT-Settl (or supported) file.
-    template_wavelength, template_flux
-        Optional wavelength (microns, linear) and flux arrays.
-
-    Returns
-    -------
-    template_ln : np.ndarray or None
-        :math:`\\ln(\\lambda)` with :math:`\\lambda` in microns, or ``None``.
-    template_flux : np.ndarray or None
-        Flux aligned with ``template_ln``, or ``None``.
-
-    Notes
-    -----
-    On load failure from ``template_path``, logs an exception and returns
-    ``(None, None)`` without re-raising.
-
-    See Also
-    --------
-    load_template_from_path : Disk load used when arrays are missing.
-    """
-    tw = template_wavelength
-    tf = template_flux
-    if template_path is not None and (tw is None or tf is None):
-        try:
-            tw, tf = load_template_from_path(
-                str(template_path), wl_min_um=wl_min_um, wl_max_um=wl_max_um
-            )
-        except Exception:
-            logger.exception("Failed to load template from %s", template_path)
-            return None, None
-    if tw is None or tf is None:
-        return None, None
-    tw = np.asarray(tw, dtype=np.float64)
-    tf = np.asarray(tf, dtype=np.float64)
-    ok = np.isfinite(tw) & np.isfinite(tf) & (tw > 0)
-    if not np.any(ok):
-        return None, None
-    tw = tw[ok]
-    tf = tf[ok]
-    idx = np.argsort(tw)
-    tw = tw[idx]
-    tf = tf[idx]
-    ln_lam = np.log(tw)
-    return ln_lam, tf
-
 # -----------------------------------------------------------------------------
 # Wavelength / velocity / pixel conversions
 # -----------------------------------------------------------------------------
 
-def delta_wave_to_delta_vel(delta_wave : np.ndarray | float, wave : np.ndarray | float) -> np.ndarray | float:
+
+def delta_wave_to_delta_vel(
+    delta_wave: np.ndarray | float,
+    wave: np.ndarray | float,
+) -> np.ndarray | float:
     """
     Convert a change in wavelength to a change in velocity.
 
@@ -719,7 +224,11 @@ def delta_wave_to_delta_vel(delta_wave : np.ndarray | float, wave : np.ndarray |
     """
     return delta_wave / wave * scipy.constants.c
 
-def delta_vel_to_delta_wave(delta_vel : np.ndarray | float, wave : np.ndarray | float) -> np.ndarray | float:
+
+def delta_vel_to_delta_wave(
+    delta_vel: np.ndarray | float,
+    wave: np.ndarray | float,
+) -> np.ndarray | float:
     """
     Convert a change in velocity to a change in wavelength.
 
@@ -732,11 +241,32 @@ def delta_vel_to_delta_wave(delta_vel : np.ndarray | float, wave : np.ndarray | 
     """
     return delta_vel / scipy.constants.c * wave
 
+
+def doppler_shift_wave(wave, vel_star: float = 0.0, vel_bc: float = 0.0):
+    """
+    Doppler-shift wavelengths by a stellar and a barycentric velocity.
+
+    Returns ``wave * (1 + vel_star / c) / (1 + vel_bc / c)``, the observed wavelengths of rest-frame
+    wavelengths ``wave`` (Wright & Eastman 2014). To first order this is
+    ``wave * (1 + (vel_star - vel_bc) / c)``.
+
+    Args:
+        wave (np.ndarray | float | Quantity): Wavelength(s), any units (returned in the same units).
+        vel_star (float): Stellar radial velocity in m/s.
+        vel_bc (float): Barycentric velocity (BERV) in m/s.
+
+    Returns:
+        Shifted wavelength(s), same type and units as ``wave``.
+    """
+    c = scipy.constants.c
+    return wave * (1 + vel_star / c) / (1 + vel_bc / c)
+
+
 def delta_pix_to_delta_wave(
-    delta_pix : float,
-    x : float,
-    wavesol : np.ndarray | None = None,
-    dispersion : np.ndarray | float = None
+    delta_pix: float,
+    x: float,
+    wavesol: np.ndarray | None = None,
+    dispersion: np.ndarray | float = None,
 ) -> np.ndarray | float:
     """
     Convert a change in pixels to a change in wavelength.
@@ -760,3 +290,122 @@ def delta_pix_to_delta_wave(
     dw = disp * delta_pix
     return dw
 
+
+# -----------------------------------------------------------------------------
+# Resampling
+# -----------------------------------------------------------------------------
+
+
+def resample_spectrum(
+    wave: np.ndarray,
+    flux: np.ndarray,
+    output_sampling_resolution: float = 3e5,
+    samples_per_resolution: float = 2.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Resample a spectrum onto a new log-spaced wavelength array (in microns)
+    with at least Nyquist sampling relative to ``output_sampling_resolution``.
+
+    Parameters
+    ----------
+    wave : np.ndarray
+        Strictly increasing 1D wavelength array in microns.
+    flux : np.ndarray
+        1D flux array matching ``wavelengths_micron``.
+    output_sampling_resolution : float, optional
+        Resolving power ``R = lambda / delta_lambda_res`` defining the resolution
+        element size (default: ``3e5``).
+    samples_per_resolution : float, optional
+        Minimum number of grid samples per resolution element. ``2.0`` corresponds
+        to Nyquist sampling (default: ``2.0``).
+    """
+
+    # Validate inputs
+    if wave.size < 2:
+        return wave.copy(), flux.copy()
+    if wave.shape != flux.shape:
+        raise ValueError("Wavelengths and flux must have the same shape.")
+    if np.any(wave <= 0.0):
+        raise ValueError(
+            "Wavelengths (in microns) must be strictly positive for log-spaced sampling.",
+        )
+    if not np.all(np.diff(wave) > 0.0):
+        raise ValueError("Wavelengths (in microns) must be strictly increasing.")
+
+    min_R = float(output_sampling_resolution)
+    if min_R <= 0.0 or not np.isfinite(min_R):
+        raise ValueError("output_sampling_resolution must be a positive finite number.")
+
+    n_per_res = float(samples_per_resolution)
+    if n_per_res <= 0.0 or not np.isfinite(n_per_res):
+        raise ValueError("samples_per_resolution must be a positive finite number.")
+
+    # Build a new log-spaced wavelength array with desired sampling
+    dlog_lam = 1.0 / (min_R * n_per_res)
+    log_start = np.log(wave[0])
+    log_end = np.log(wave[-1])
+    n_samples = max(1, int(np.ceil((log_end - log_start) / dlog_lam))) + 1
+    new_wl = np.exp(log_start + np.arange(n_samples, dtype=np.float64) * dlog_lam)
+    new_wl[-1] = min(new_wl[-1], wave[-1])
+
+    # Build and evaluate the spline
+    spline = cubic_spline_build(wave, flux)
+    new_fl = cubic_spline_eval(spline, new_wl)
+
+    return new_wl, new_fl
+
+
+# -----------------------------------------------------------------------------
+# L2 spectra
+# -----------------------------------------------------------------------------
+
+
+def get_fiber_spectrum(
+    model,
+    fiber: int | str,
+    orders: list[int],
+) -> dict[int, dict[str, np.ndarray]]:
+    """
+    Returns the wavelengths, flux, errors and data-quality flags of each order of one fiber of an L2 spectrum.
+
+    The errors are ``SPEC_ERR_FIB*``. When the model has none, they are the errors of the
+    uncalibrated spectrum, scaled by the same factor that turned the uncalibrated flux into the
+    calibrated flux. They are NaN where the uncalibrated flux is 0.
+
+    Parameters
+    ----------
+    model : L2Model
+        The L2 spectrum.
+    fiber : int or str
+        The fiber, 1, 2 or 3.
+    orders : list of int
+        The echelle orders to return.
+
+    Returns
+    -------
+    dict of int to dict of str to np.ndarray
+        For each order in ``orders``, a dict with the keys ``"wave"`` (µm), ``"spec"``, ``"err"``
+        and ``"dq"``, each an array of length ``Ncols``.
+    """
+    wave = getattr(model, f"WAVE_FIB{fiber}")
+    spec = getattr(model, f"SPEC_FIB{fiber}")
+    dq = getattr(model, f"SPEC_DQ_FIB{fiber}")
+    err = getattr(model, f"SPEC_ERR_FIB{fiber}", None)
+
+    # Without SPEC_ERR, divide the uncalibrated error by the blaze, which is uncal / spec
+    if err is None:
+        uncal = getattr(model, f"SPEC_UNCAL_FIB{fiber}")
+        uncal_err = getattr(model, f"SPEC_UNCAL_ERR_FIB{fiber}")
+        ratio = np.divide(uncal_err, uncal, out=np.full(spec.shape, np.nan), where=uncal != 0)
+        err = np.abs(spec * ratio)
+
+    spectrum = {}
+    for order in orders:
+        row = model.order_index(order)
+        spectrum[order] = {
+            "wave": wave[row],
+            "spec": spec[row],
+            "err": err[row],
+            "dq": dq[row],
+        }
+    return spectrum

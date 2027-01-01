@@ -7,14 +7,12 @@ HISPECCalibrationStore (so they are copied into the cache and added to the local
 SQLite DB), then uses the store's sync_records_to_remote() to upload local-only
 entries to the Keck Observatory Archive (KOA) via koa_middleware.
 
-Requires KOA_CALIBRATION_CACHE to be set (or it will use the default cache).
+Uses the KOA_CALIBRATION_CACHE directory, or $HISPECDRP_CACHE/calibrations/ when it is unset.
 Requires remote authentication for upload (see KOA Middleware docs).
 
 Usage:
     python -m hispecdrp.scripts.upload_cals_to_koa /path/to/calibrations [--origin LOCAL] [--no-upload] [--dry-run]
 """
-
-from __future__ import annotations
 
 import argparse
 import glob
@@ -22,32 +20,14 @@ import logging
 import os
 
 from hispecdrp.calibrations import HISPECCalibrationStore
-from hispecdrp.driver.logging import LogConfig, ROOT_LOGGER
+from hispecdrp.driver.logging import ROOT_LOGGER, LogConfig
+
 
 logger = logging.getLogger(__name__)
 
 
-def _ensure_cache_env() -> None:
-    """Set KOA_CALIBRATION_CACHE to a default if not already set."""
-    if os.environ.get("KOA_CALIBRATION_CACHE"):
-        return
-    try:
-        from astropy.utils.data import get_cache_dir
-        cache_root = get_cache_dir()
-    except Exception:
-        cache_root = os.path.expanduser("~/.cache")
-    default_cache = os.path.join(cache_root, "hispecdrp_calibration_cache")
-    os.environ["KOA_CALIBRATION_CACHE"] = default_cache + os.sep
-    os.makedirs(default_cache, exist_ok=True)
-    logger.info(
-        "KOA_CALIBRATION_CACHE not set; using default: %s",
-        os.environ["KOA_CALIBRATION_CACHE"],
-    )
-
-
 def run(
     target_dir: str,
-    *,
     origin: str = "LOCAL",
     upload: bool = True,
     dry_run: bool = False,
@@ -87,8 +67,6 @@ def run(
             logger.info("  %s", os.path.basename(fp))
         return
 
-    _ensure_cache_env()
-
     with HISPECCalibrationStore(
         instrument_name=instrument_name,
         connect_remote=upload,
@@ -122,7 +100,9 @@ def run(
             except Exception as e:
                 logger.exception("Upload to KOA failed: %s", e)
         elif upload and store.remote_db is None:
-            logger.warning("Remote DB not available; skipping upload. Set connect_remote=True and check auth.")
+            logger.warning(
+                "Remote DB not available; skipping upload. Set connect_remote=True and check auth.",
+            )
 
 
 def main() -> None:

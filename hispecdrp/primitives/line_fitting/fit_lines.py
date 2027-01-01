@@ -1,44 +1,73 @@
-from __future__ import annotations
 from dataclasses import dataclass
+import logging
+
+from numba import njit
 import numpy as np
 import scipy.optimize
-from numba import njit
+from scipy.stats import median_abs_deviation
+
 from hispecdrp.primitives.utils.array_utils import polyval1d
+from hispecdrp.primitives.utils.stats import get_noiseless_errors
 
 
-import logging
 logger = logging.getLogger(__name__)
 
 SIGMA_TO_FWHM = 2 * np.sqrt(2 * np.log(2))
 
 
 def fit_lines_gauss(
-    x : np.ndarray,
-    y : np.ndarray, y_err : np.ndarray, dq : np.ndarray,
-    line_centers : np.ndarray,
-    fwhm_bounds : tuple[float, float] | None = None,
-    mu_bounds : tuple[float, float] | None = None,
-    min_fit_window : int | None = None,
-    max_fit_window : int | None = None,
-    background_poly_deg : int = 0,
-    absorption : bool = False,
+    x: np.ndarray,
+    y: np.ndarray,
+    y_err: np.ndarray,
+    dq: np.ndarray,
+    line_centers: np.ndarray,
+    fwhm_bounds: tuple[float, float] | None = None,
+    mu_bounds: tuple[float, float] | None = None,
+    min_fit_window: int | None = None,
+    max_fit_window: int | None = None,
+    background_poly_deg: int = 0,
+    absorption: bool = False,
+    half_windows: np.ndarray | None = None,
+    noiseless: bool | None = None,
 ) -> list[GaussianLineFitResult]:
+    """Fit each line in ``line_centers``. Always returns one result per input line, in input order
+    (failed fits are NaN), so callers can index results by input position.
+
+    half_windows : optional per-line fit half-widths in pixels. If given they are used instead of
+        the spacing between ``line_centers`` (e.g. computed from a complete line list, including
+        lines that are not being fit). Still clamped by ``min_fit_window`` / ``max_fit_window``.
+    noiseless : whether the spectrum is noiseless, usually ``meta.noiseless`` of its model. Noiseless
+        lines are fit with equal weights and get zero errors. If None, the errors in each line's
+        window decide (see :func:`fit_line_gauss`).
+    """
 
     nx = len(y)
+    line_centers = np.asarray(line_centers, dtype=float)
     n_lines = len(line_centers)
     if n_lines == 0:
         return []
-    if n_lines == 1:
-        default_spacing = float(max_fit_window) if max_fit_window is not None else 14.0
-        line_spacing = np.array([default_spacing], dtype=float)
+    default_half = (float(max_fit_window) if max_fit_window is not None else 14.0) / 2
+    if half_windows is not None:
+        half_windows = np.asarray(half_windows, dtype=float)
+        if half_windows.shape != line_centers.shape:
+            raise ValueError("half_windows must have the same shape as line_centers")
+    elif n_lines == 1:
+        half_windows = np.array([default_half])
     else:
-        line_spacing = np.gradient(line_centers)
+        # Same spacing rule as before (average of the gaps either side), so LFC / etalon fits are
+        # unchanged. Callers that need nearest-neighbour or full-line-list windows pass half_windows.
+        # abs(): centers in decreasing order gave negative spacings.
+        spacing = np.abs(np.gradient(line_centers))
+        half_windows = np.where(np.isfinite(spacing), spacing / 2, default_half)
 
     fit_results = []
     for i in range(n_lines):
+        if not np.isfinite(line_centers[i]) or not np.isfinite(half_windows[i]):
+            fit_results.append(_badfit_result(background_poly_deg))
+            continue
 
-        # Half-window from spacing to neighbors, then clamp to [min, max] (full-window widths in px)
-        half = line_spacing[i] / 2
+        # Half-window, clamped to [min, max] (full-window widths in px)
+        half = half_windows[i]
         if min_fit_window is not None:
             half = max(half, min_fit_window / 2)
         if max_fit_window is not None:
@@ -48,25 +77,45 @@ def fit_lines_gauss(
         # Only pass data in the fitting window
         ki = max(0, int(np.round(line_centers[i] + fit_window[0])))
         kf = min(nx - 1, int(np.round(line_centers[i] + fit_window[1])))
-        x_fit = x[ki:kf+1].copy()
-        y_fit = y[ki:kf+1].copy()
-        y_err_fit = y_err[ki:kf+1].copy() if y_err is not None else None
-        dq_fit = dq[ki:kf+1].copy() if dq is not None else None
+        if kf < ki:  # swap if these have somehow gotten backwards
+            ki, kf = kf, ki
+        x_fit = x[ki : kf + 1].copy()
+        y_fit = y[ki : kf + 1].copy()
+        y_err_fit = y_err[ki : kf + 1].copy() if y_err is not None else None
+        dq_fit = dq[ki : kf + 1].copy() if dq is not None else None
 
         # Fit the line
         fit_result = fit_line_gauss(
-            x_fit, y_fit, y_err_fit, dq_fit,
+            x_fit,
+            y_fit,
+            y_err_fit,
+            dq_fit,
             fwhm_bounds=fwhm_bounds,
             mu_bounds=mu_bounds,
             mu_guess=line_centers[i],
             background_poly_deg=background_poly_deg,
             absorption=absorption,
+            noiseless=noiseless,
         )
 
         # Append dict result to output list
         fit_results.append(fit_result)
 
     return fit_results
+
+
+def _badfit_result(background_poly_deg: int = 0) -> GaussianLineFitResult:
+    return GaussianLineFitResult(
+        amplitude=np.nan,
+        amplitude_err=np.nan,
+        mu=np.nan,
+        mu_err=np.nan,
+        fwhm=np.nan,
+        fwhm_err=np.nan,
+        background_coeffs=np.full(background_poly_deg + 1, np.nan),
+        background_coeffs_err=np.full(background_poly_deg + 1, np.nan),
+        redchi2=np.nan,
+    )
 
 
 @dataclass
@@ -80,7 +129,7 @@ class GaussianLineFitResult:
     background_coeffs: np.ndarray
     background_coeffs_err: np.ndarray
     redchi2: float
-    pcov : np.ndarray | None = None
+    pcov: np.ndarray | None = None
 
     @property
     def popt(self) -> np.ndarray:
@@ -88,7 +137,9 @@ class GaussianLineFitResult:
 
     @property
     def perr(self) -> np.ndarray:
-        return np.concatenate(([self.amplitude_err, self.mu_err, self.fwhm_err], self.background_coeffs_err))
+        return np.concatenate(
+            ([self.amplitude_err, self.mu_err, self.fwhm_err], self.background_coeffs_err),
+        )
 
     def to_row(self) -> dict:
         return {
@@ -105,15 +156,17 @@ class GaussianLineFitResult:
 
 
 def fit_line_gauss(
-    x : np.ndarray,
-    y : np.ndarray,
-    y_err : np.ndarray | None = None,
-    dq : np.ndarray | None = None,
-    fwhm_bounds : tuple[float, float] | None = None,
-    mu_guess : float | None = None,
-    mu_bounds : tuple[float, float] | None = None,
-    background_poly_deg : int = 0,
-    absorption : bool = False,
+    x: np.ndarray,
+    y: np.ndarray,
+    y_err: np.ndarray | None = None,
+    dq: np.ndarray | None = None,
+    fwhm_bounds: tuple[float, float] | None = None,
+    fwhm_guess: float | None = None,
+    mu_guess: float | None = None,
+    mu_bounds: tuple[float, float] | None = None,
+    background_poly_deg: int = 0,
+    absorption: bool = False,
+    noiseless: bool | None = None,
 ) -> GaussianLineFitResult:
     """
     Fit a Gaussian profile to an absorption or emission line plus polynomial background to data.
@@ -136,6 +189,9 @@ def fit_line_gauss(
         Data quality mask for data.
     fwhm_bounds : tuple | None
         Bounds on the FWHM parameter.
+    fwhm_guess : float | None
+        Initial guess for the FWHM. If None, it is estimated from the second moment of the data
+        about ``mu_guess``. A guess outside ``fwhm_bounds`` is replaced by the middle of the bounds.
     mu_guess : float | None
         Initial guess for line center.
     mu_bounds : tuple | None
@@ -145,6 +201,10 @@ def fit_line_gauss(
         is required, so this must be >= 0 (degree 0 = flat continuum).
     absorption : bool
         Whether to fit an absorption line (True) or emission line (False).
+    noiseless : bool | None
+        Whether the data are noiseless (infinite SNR), usually ``meta.noiseless`` of the
+        spectrum's model. A noiseless line is fit with equal weights, all its errors are
+        zero and its redchi2 is NaN. If None, it is noiseless when every usable error is zero.
 
     Returns
     -------
@@ -163,30 +223,35 @@ def fit_line_gauss(
     y = np.asarray(y)
     usable = np.isfinite(y)
     if y_err is not None:
-        y_err = np.asarray(y_err)
-        usable &= np.isfinite(y_err) & (y_err > 0)
+        y_err = np.asarray(y_err, dtype=float)
+        # A noiseless line is fit unweighted, and gets zero errors and a NaN redchi2 below.
+        valid = usable if dq is None else usable & (np.asarray(dq) == 0)
+        if np.any(valid):
+            _, noiseless = get_noiseless_errors(y_err, 1.0, valid=valid, noiseless=noiseless)
+        if noiseless:
+            y_err = None
+    noiseless = bool(noiseless)
     if dq is None:
         dq = (~usable).astype(np.uint32)
     else:
         dq = np.asarray(dq).copy()
         dq[~usable] = np.maximum(dq[~usable], 1)
+    # In noisy data, a pixel with zero error can't be weighted, so it is left out of the fit
+    if y_err is not None:
+        zero_err = y_err == 0
+        dq[zero_err] = np.maximum(dq[zero_err], 1)
     good = np.where(dq == 0)[0]
 
     def _output_badfit():
-        return GaussianLineFitResult(
-            amplitude=np.nan,
-            amplitude_err=np.nan,
-            mu=np.nan,
-            mu_err=np.nan,
-            fwhm=np.nan,
-            fwhm_err=np.nan,
-            background_coeffs=np.full(background_poly_deg + 1, np.nan),
-            background_coeffs_err=np.full(background_poly_deg + 1, np.nan),
-            redchi2=np.nan
-        )
+        return _badfit_result(background_poly_deg)
 
-    if len(good) < 3:
-        logger.warning("Not enough good data points to perform fit.")
+    # Need more points than free parameters (amp, mu, fwhm + background), otherwise
+    # n_dof <= 0, redchi2 is meaningless and the line escapes the redchi2 outlier flag.
+    n_params = 3 + background_poly_deg + 1
+    if len(good) < n_params + 1:
+        logger.warning(
+            f"Not enough good data points to perform fit. ({len(good)} good data points)",
+        )
         return _output_badfit()
 
     x_fit = x[good]
@@ -196,11 +261,8 @@ def fit_line_gauss(
     else:
         y_err_fit = np.ones_like(y_fit)
 
-    bad_errs = np.where((y_err_fit <= 0) | (~np.isfinite(y_err_fit)))[0]
-    if len(bad_errs) == len(y_fit):
-        y_err_fit = np.ones_like(y_fit)
-    elif len(bad_errs) > 0:
-        return _output_badfit()
+    # Without usable errors, the per-pixel noise is estimated from the fit residuals below
+    unweighted = y_err is None
 
     # Normalize. Emission: anchor peak to ~1 (subtract floor, divide by peak).
     # Absorption: a continuum is present by definition; anchor the continuum to
@@ -224,6 +286,13 @@ def fit_line_gauss(
         w_seed = np.clip(y_fit, 0, None)
     else:
         w_seed = np.clip(np.nanmax(y_fit) - y_fit, 0, None)
+    if not np.any(w_seed > 0):
+        logger.warning("Data in the fit window are flat; no line to fit.")
+        return _output_badfit()
+
+    if np.sum(w_seed) == 0.0 or ~np.isfinite(np.sum(w_seed)):
+        logger.warning("Seed weights sum to zero or are not finite, cannot fit line.")
+        return _output_badfit()
 
     # Default mu guess
     if mu_guess is None:
@@ -231,9 +300,11 @@ def fit_line_gauss(
     if mu_bounds is None:
         mu_bounds = (x_fit[-1] - x_fit[0]) * np.array([-0.1, 0.1])
 
-    # Estimate initial FWHM from data
-    sigma_equiv = np.sqrt(np.average((x_fit - mu_guess)**2, weights=w_seed))
+    # Initial FWHM: fwhm_guess when given, else estimated from data
+    sigma_equiv = np.sqrt(np.average((x_fit - mu_guess) ** 2, weights=w_seed))
     fwhm0 = sigma_equiv * SIGMA_TO_FWHM  # Convert sigma-equivalent to FWHM
+    if fwhm_guess is not None:
+        fwhm0 = fwhm_guess
     if fwhm_bounds is not None:
         if fwhm0 < fwhm_bounds[0] or fwhm0 > fwhm_bounds[1]:
             fwhm0 = np.mean(fwhm_bounds)
@@ -248,7 +319,9 @@ def fit_line_gauss(
     n_bkg_coeff = background_poly_deg + 1
     bkg0 = [0.0] * n_bkg_coeff
     amp0 = 1.0
-    if not absorption:
+    if (
+        absorption
+    ):  # (was `if not absorption`: emission started with the background at the peak level)
         bkg0[0] = 1.0  # continuum ~1 after normalization
         amp0 = np.clip(1.0 - np.nanmin(y_fit), 0.0, 1.5)  # depth guess
     p0 = np.array([amp0, mu_guess, fwhm0] + bkg0)
@@ -267,7 +340,7 @@ def fit_line_gauss(
             jac=jac_func,
             args=(x_fit, y_fit, y_err_fit),
             bounds=bounds,
-            x_scale='jac',
+            x_scale="jac",
             ftol=1e-8,
             xtol=1e-8,
             gtol=1e-8,
@@ -285,7 +358,12 @@ def fit_line_gauss(
         logger.exception("Covariance matrix could not be computed. Fit may be degenerate.")
         return _output_badfit()
 
-    #breakpoint()
+    # Unweighted fit: scale the covariance by the residual variance (redchi2 with unit errors),
+    # like scipy.optimize.curve_fit with absolute_sigma=False
+    if unweighted:
+        cov = cov * redchi2 if n_dof > 0 else np.full_like(cov, np.nan)
+
+    # breakpoint()
     # import matplotlib.pyplot as plt
     # if np.random.randint(0, 20) == 0:
     #     plt.plot(x_fit, y_fit, 'k.')
@@ -300,6 +378,12 @@ def fit_line_gauss(
     ok = np.isfinite(var) & (var >= 0.0)
     if np.any(ok):
         errors[ok] = np.sqrt(var[ok])
+
+    # Noiseless data have zero errors and no reduced chi2
+    if noiseless:
+        errors[np.isfinite(errors)] = 0.0
+        cov = np.zeros_like(cov)
+        redchi2 = np.nan
 
     # Scale amplitude and background back to original units. Emission subtracted
     # a floor then divided by norm; absorption only divided by norm. Restore the
@@ -318,7 +402,7 @@ def fit_line_gauss(
         background_coeffs=background_coeffs,
         background_coeffs_err=errors[3:] * norm,
         redchi2=redchi2,
-        pcov=cov
+        pcov=cov,
     )
 
     return out
@@ -331,6 +415,7 @@ def _gaussian(x, amp, mu, fwhm):
 
 
 # --- Emission: model = amplitude * gaussian + background ---------------------
+
 
 @njit(nogil=True)
 def _gauss_emission_model(params, x):
@@ -354,19 +439,20 @@ def _gauss_emission_jac(params, x, y, yerr):
     z = (x - mu) / sigma
     g = np.exp(-0.5 * z**2)
     J = np.empty((x.size, params.size))
-    J[:, 0] = -g / yerr                              # d/dA
-    J[:, 1] = -amp * g * z / sigma / yerr            # d/dmu
-    J[:, 2] = -amp * g * z**2 / fwhm / yerr          # d/dfwhm
+    J[:, 0] = -g / yerr  # d/dA
+    J[:, 1] = -amp * g * z / sigma / yerr  # d/dmu
+    J[:, 2] = -amp * g * z**2 / fwhm / yerr  # d/dfwhm
     # Polynomial background: polyval1d(x - mean(x), params[3:])
     xc = x - np.mean(x)
     p = np.ones(x.size)
     for k in range(n_poly):
-        J[:, 3 + k] = -p / yerr                      # d/d(coeff_k)
+        J[:, 3 + k] = -p / yerr  # d/d(coeff_k)
         p = p * xc
     return J
 
 
 # --- Absorption: model = background - amplitude * gaussian --------------------
+
 
 @njit(nogil=True)
 def _gauss_absorption_model(params, x):
@@ -391,13 +477,152 @@ def _gauss_absorption_jac(params, x, y, yerr):
     g = np.exp(-0.5 * z**2)
     J = np.empty((x.size, params.size))
     # Profile enters with a minus sign, so residual derivatives flip sign.
-    J[:, 0] = g / yerr                               # d/dA
-    J[:, 1] = amp * g * z / sigma / yerr             # d/dmu
-    J[:, 2] = amp * g * z**2 / fwhm / yerr           # d/dfwhm
+    J[:, 0] = g / yerr  # d/dA
+    J[:, 1] = amp * g * z / sigma / yerr  # d/dmu
+    J[:, 2] = amp * g * z**2 / fwhm / yerr  # d/dfwhm
     # Polynomial background: polyval1d(x - mean(x), params[3:])
     xc = x - np.mean(x)
     p = np.ones(x.size)
     for k in range(n_poly):
-        J[:, 3 + k] = -p / yerr                      # d/d(coeff_k)
+        J[:, 3 + k] = -p / yerr  # d/d(coeff_k)
         p = p * xc
     return J
+
+
+# --- line fit flagging utility functions ---
+
+
+def flag_low_amplitude_lines(
+    orders,
+    mu_pix,
+    amplitude,
+    fwhm_pix,
+    spec,
+    spec_dq,
+    order_start,
+    snr_threshold=3.0,
+    window_fwhm=15.0,
+    min_window_pix=20,
+    exclude_fwhm=3.0,
+    min_pixels=10,
+):
+    """
+    Flag fitted lines whose amplitude is low relative to the local noise.
+
+    The noise for each line is estimated as the robust scatter (1.4826 * MAD)
+    of good pixels in a window around the line, excluding the line core. Using
+    MAD makes the estimate insensitive to neighboring lines in the window.
+
+    Parameters
+    ----------
+    orders, mu_pix, amplitude, fwhm_pix : array-like
+        Columns from the fit-params table (ORDER, MU_PIX, AMPLITUDE, FWHM_PIX).
+    spec : ndarray (n_orders, n_pix)
+        Extracted spectrum for this fiber.
+    spec_dq : ndarray (n_orders, n_pix)
+        DQ array for this fiber. Pixels with nonzero DQ are ignored.
+    order_start : int
+        ``input_model.meta.order_start``, used to map order number -> row index.
+    snr_threshold : float
+        Lines with amplitude / local noise below this are flagged.
+    window_fwhm : float
+        Half-width of the noise window, in units of the line FWHM.
+    min_window_pix : int
+        Minimum half-width of the noise window in pixels.
+    exclude_fwhm : float
+        Half-width, in FWHM, of the region around the line excluded from the
+        noise estimate.
+    min_pixels : int
+        Minimum number of good pixels required to estimate the noise. Lines
+        with fewer are left unflagged (noise can't be assessed).
+
+    Returns
+    -------
+    mask : ndarray of bool
+        True where the line has low amplitude relative to the surrounding noise.
+    """
+    orders = np.asarray(orders)
+    mu_pix = np.asarray(mu_pix, dtype=float)
+    amplitude = np.asarray(amplitude, dtype=float)
+    fwhm_pix = np.asarray(fwhm_pix, dtype=float)
+
+    mask = np.zeros(len(orders), dtype=bool)
+    xarr = np.arange(spec.shape[1])
+
+    for k in range(len(orders)):
+        mu, amp, fwhm = mu_pix[k], amplitude[k], fwhm_pix[k]
+
+        # failed fits are handled by the FIT_FAILURE flag
+        if not (np.isfinite(mu) and np.isfinite(amp) and np.isfinite(fwhm)):
+            continue
+
+        oi = np.abs(int(orders[k]) - order_start)
+        dist = np.abs(xarr - mu)
+        half_window = max(window_fwhm * fwhm, min_window_pix)
+
+        sel = (
+            (dist > exclude_fwhm * fwhm)
+            & (dist < half_window)
+            & (spec_dq[oi, :] == 0)
+            & np.isfinite(spec[oi, :])
+        )
+        if sel.sum() < min_pixels:
+            continue
+
+        vals = spec[oi, sel]
+        noise = 1.4826 * np.median(np.abs(vals - np.median(vals)))
+        if not np.isfinite(noise) or noise <= 0:
+            continue
+
+        mask[k] = (amp / noise) < snr_threshold
+
+    return mask
+
+
+def flag_redchi2_outliers(redchi2, amplitude, nsigma=3.0, deg=1, max_iter=5):
+    """Flag lines whose redchi2 is high relative to the redchi2-amplitude trend."""
+    redchi2 = np.asarray(redchi2, dtype=float)
+    amp = np.asarray(amplitude, dtype=float)
+    outlier = np.zeros(len(redchi2), dtype=bool)
+
+    ok = np.isfinite(redchi2) & np.isfinite(amp) & (redchi2 > 0) & (amp > 0)
+    if ok.sum() < deg + 5:
+        return outlier
+
+    x, y = np.log10(amp[ok]), np.log10(redchi2[ok])
+    keep = np.ones(len(x), dtype=bool)
+    for _ in range(max_iter):
+        coeffs = np.polyfit(x[keep], y[keep], deg)
+        resid = y - np.polyval(coeffs, x)
+        sigma = median_abs_deviation(resid[keep], scale="normal")
+        new_keep = np.abs(resid) < nsigma * sigma
+        if np.array_equal(new_keep, keep):
+            break
+        keep = new_keep
+
+    outlier[ok] = resid > nsigma * sigma  # one-sided: only worse-than-trend fits
+    return outlier
+
+
+def flag_fwhm_outliers(fwhm, line_wavelength, nsigma=3.0, deg=1, max_iter=5):
+    """Flag lines whose fwhm is an outlier relative to the fwhm-wavelength trend."""
+    fwhm = np.asarray(fwhm, dtype=float)
+    outlier = np.zeros(len(fwhm), dtype=bool)
+
+    ok = np.isfinite(fwhm) & np.isfinite(line_wavelength) & (fwhm > 0) & (line_wavelength > 0)
+    if ok.sum() < deg + 5:
+        return outlier
+
+    x, y = line_wavelength[ok], fwhm[ok]
+    keep = np.ones(len(x), dtype=bool)
+    for _ in range(max_iter):
+        coeffs = np.polyfit(x[keep], y[keep], deg)
+        resid = y - np.polyval(coeffs, x)
+        sigma = median_abs_deviation(resid[keep], scale="normal")
+        new_keep = np.abs(resid) < nsigma * sigma
+        if np.array_equal(new_keep, keep):
+            break
+        keep = new_keep
+
+    outlier[ok] = resid > nsigma * sigma  # one-sided: only worse-than-trend fits
+    return outlier

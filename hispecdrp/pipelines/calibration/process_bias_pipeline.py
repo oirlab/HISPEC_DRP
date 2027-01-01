@@ -1,13 +1,15 @@
+from collections.abc import Sequence
 import logging
 
 from hispecdrp import datamodels
+
+from ...primitives import DQInitPrimitive, MakeBiasPrimitive, RegisterCalibrationPrimitive
 from ..calibration_pipeline_base import CalibrationPipeline
-from ...primitives import (DQInitPrimitive, MakeBiasPrimitive, RegisterCalibrationPrimitive)
-from typing import Sequence
+
 
 logger = logging.getLogger(__name__)
 
-__all__ = ['ProcessBiasPipeline']
+__all__ = ["ProcessBiasPipeline"]
 
 
 class ProcessBiasPipeline(CalibrationPipeline):
@@ -24,9 +26,9 @@ class ProcessBiasPipeline(CalibrationPipeline):
     """
 
     PRIMITIVES = {
-        'dq_init': DQInitPrimitive,
-        'make_bias': MakeBiasPrimitive,
-        'register_bias_cal' : RegisterCalibrationPrimitive,
+        "dq_init": DQInitPrimitive,
+        "make_bias": MakeBiasPrimitive,
+        "register_bias_cal": RegisterCalibrationPrimitive,
     }
 
     def _perform(self):
@@ -34,14 +36,14 @@ class ProcessBiasPipeline(CalibrationPipeline):
         # Making sure that the input is a list of models for processing
         if isinstance(self.dataset, (datamodels.DataModel, str)):
             _input_list = [self.dataset]
-        if  isinstance(self.dataset, Sequence):
+        if isinstance(self.dataset, Sequence):
             _input_list = self.dataset
 
         # First, loop over all inputs to apply DQ init
         results = []
         logger.info(f"Looping over a list of {len(_input_list)} inputs to apply dq_init.")
         for k, _input in enumerate(_input_list):
-            logger.info(f"Processing input {k+1}/{len(_input_list)}: {_input}")
+            logger.info(f"Processing input {k + 1}/{len(_input_list)}: {_input}")
             model_to_process = datamodels.open(_input)
             _result = self.dq_init.apply(model_to_process)
             results.append(_result)

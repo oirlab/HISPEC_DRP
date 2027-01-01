@@ -1,5 +1,5 @@
 =================================================
-Saturated detector Flatfield Calibration Pipeline
+Saturated Detector Flatfield Calibration Pipeline
 =================================================
 
 Overview

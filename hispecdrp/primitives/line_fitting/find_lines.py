@@ -1,23 +1,26 @@
+import logging
+
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy.signal import find_peaks, savgol_filter
 
-import logging
+
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "find_emission_lines",
 ]
 
+
 def _estimate_emission_spectrum_background(
-    spec : np.ndarray,
-    filter_width : int = 31,
-    deg : int = 1
+    spec: np.ndarray,
+    filter_width: int = 31,
+    deg: int = 1,
 ) -> np.ndarray:
     if filter_width % 2 == 0:
         filter_width += 1  # Ensure filter width is odd
     background = _nanmin_filter1d(spec, filter_width)
-    background = savgol_filter(background, filter_width, polyorder=deg, mode='nearest')
+    background = savgol_filter(background, filter_width, polyorder=deg, mode="nearest")
     return background
 
 
@@ -25,20 +28,20 @@ def _nanmin_filter1d(data: np.ndarray, width: int) -> np.ndarray:
     if width % 2 == 0:
         width += 1  # ensure odd
     pad = width // 2
-    padded = np.pad(data, pad_width=pad, mode='edge')
+    padded = np.pad(data, pad_width=pad, mode="edge")
     windows = sliding_window_view(padded, width)
     return np.nanmin(windows, axis=1)
 
 
 def find_emission_lines(
-    spec : np.ndarray,
-    spec_dq : np.ndarray,
-    min_line_spacing : int, # Pixels
-    background_filter_width : int | None = None, # Pixels
-    centroid_num_pixels : int = 3,
-    refine_with_centroid : bool = True,
-    drop_first_last : bool = True,
-    edge_margin_pix : int = 15
+    spec: np.ndarray,
+    spec_dq: np.ndarray,
+    min_line_spacing: int,  # Pixels
+    background_filter_width: int | None = None,  # Pixels
+    centroid_num_pixels: int = 3,
+    refine_with_centroid: bool = True,
+    drop_first_last: bool = True,
+    edge_margin_pix: int = 15,
 ) -> tuple[np.ndarray, dict[str, np.ndarray] | None]:
     """
     Find the initial line positions using a peak finding algorithm followed by a centroid refinement (optional).
@@ -77,13 +80,13 @@ def find_emission_lines(
     if len(good) == 0:
         logger.warning("No good pixels found in spectrum.")
         return np.array([]), None
-    
+
     # Estimate and remove background
     if background_filter_width is not None and background_filter_width > 0:
         background = _estimate_emission_spectrum_background(
             spec,
             filter_width=background_filter_width,
-            deg=2
+            deg=2,
         )
         spec_nobkg = spec - background
     else:
@@ -114,23 +117,21 @@ def find_emission_lines(
 
     # NOTE: Keep plots here for debugging.
     # import matplotlib.pyplot as plt
-    #plt.plot(spec); [plt.axvline(l, color='r', linestyle='--') for m in lines]
-    #plt.plot(spec); plt.plot(background, color='orange', label='Background'); plt.show()
+    # plt.plot(spec); [plt.axvline(l, color='r', linestyle='--') for m in lines]
+    # plt.plot(spec); plt.plot(background, color='orange', label='Background'); plt.show()
 
     # Refine lines based on centroid
     if refine_with_centroid:
-
         # Init output array
         lines_out = np.full(n_peaks, np.nan, dtype=np.float64)
 
         # Refine each peak with a centroid calculation
         for i in range(n_peaks):
-
             # Start/stop indices for each peak
-            ki = int(max(peaks[i] - centroid_num_pixels//2, 0))
-            kf = int(min(peaks[i] + centroid_num_pixels//2, n_pix - 1))
-            _good = np.where(spec_dq[ki:kf+1] == 0)[0]
-            _spec = spec[ki:kf+1][_good]
+            ki = int(max(peaks[i] - centroid_num_pixels // 2, 0))
+            kf = int(min(peaks[i] + centroid_num_pixels // 2, n_pix - 1))
+            _good = np.where(spec_dq[ki : kf + 1] == 0)[0]
+            _spec = spec[ki : kf + 1][_good]
             if len(_good) > 0:
                 lc = np.sum(_good * _spec) / np.sum(_spec) + ki
                 lines_out[i] = lc

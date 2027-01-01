@@ -6,7 +6,7 @@ _LAZY_RATE_MAP_EXPORTS = frozenset(
         "DEFAULT_PYECHELLE_FILENAME",
         "SimulateRateMap",
         "read_pyechelle_hdf",
-    }
+    },
 )
 
 

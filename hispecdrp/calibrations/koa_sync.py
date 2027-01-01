@@ -1,13 +1,13 @@
 """Helpers to sync KOA calibration metadata and download missing cache files."""
 
-from __future__ import annotations
-
+from collections.abc import Sequence
 import logging
 import os
-from typing import Any, Sequence
+from typing import Any
 
 from .download_verify import ensure_calibration_on_disk
 from .hispec_store import HISPECCalibrationStore
+
 
 logger = logging.getLogger(__name__)
 
@@ -18,10 +18,8 @@ __all__ = [
 ]
 
 
-
 def verify_koa_calibrations(
     spectrograph: str = "BSPEC",
-    *,
     connect_remote: bool = True,
     sync_remote: bool = True,
     download_missing: bool = True,
@@ -84,15 +82,10 @@ def verify_koa_calibrations(
         summary.setdefault("remote_mode", "remote" if connect_remote else "local")
         return summary
     except (RuntimeError, ValueError, OSError) as exc:
-        if not (
-            fallback_local
-            and connect_remote
-            and _is_recoverable_remote_error(exc)
-        ):
+        if not (fallback_local and connect_remote and _is_recoverable_remote_error(exc)):
             raise
         logger.warning(
-            "Remote KOA sync/login failed (%s: %s); "
-            "retrying with local cache only.",
+            "Remote KOA sync/login failed (%s: %s); retrying with local cache only.",
             type(exc).__name__,
             str(exc).splitlines()[0] if str(exc) else exc,
         )
@@ -111,7 +104,6 @@ def verify_koa_calibrations(
 
 def _verify_koa_calibrations_once(
     spectrograph: str = "BSPEC",
-    *,
     connect_remote: bool = True,
     sync_remote: bool = True,
     download_missing: bool = True,
@@ -124,9 +116,7 @@ def _verify_koa_calibrations_once(
         raise ValueError(f"spectrograph must be BSPEC or RSPEC, got {spectrograph!r}")
 
     ignore_types = {
-        str(t).strip().lower()
-        for t in (ignore_missing_cal_types or ())
-        if str(t).strip()
+        str(t).strip().lower() for t in (ignore_missing_cal_types or ()) if str(t).strip()
     }
 
     def _ignored(rec: dict) -> bool:
@@ -156,8 +146,7 @@ def _verify_koa_calibrations_once(
                     if "Failed to query metadata" not in msg and "404" not in msg:
                         raise
                     logger.warning(
-                        "Remote KOA metadata sync failed (%s); "
-                        "continuing with local caldb only.",
+                        "Remote KOA metadata sync failed (%s); continuing with local caldb only.",
                         msg.splitlines()[0] if msg else exc,
                     )
                     added = []
@@ -174,9 +163,7 @@ def _verify_koa_calibrations_once(
                 if str(r.get("spectrograph", "")).upper() == spec
             ]
             ignored_missing = [
-                str(r.get("filename") or r.get("id") or "?")
-                for r in missing_all
-                if _ignored(r)
+                str(r.get("filename") or r.get("id") or "?") for r in missing_all if _ignored(r)
             ]
             missing = [r for r in missing_all if not _ignored(r)]
             if ignored_missing:
@@ -232,8 +219,7 @@ def _verify_koa_calibrations_once(
                 if str(r.get("spectrograph", "")).upper() == spec and not _ignored(r)
             ]
             still_missing = [
-                str(r.get("filename") or r.get("id") or "?")
-                for r in still_missing_recs
+                str(r.get("filename") or r.get("id") or "?") for r in still_missing_recs
             ]
             # Refresh ignored list from the full re-scan.
             ignored_missing = [
@@ -279,9 +265,10 @@ def _verify_koa_calibrations_once(
             f"{len(failed)} failed, {len(still_missing)} still missing from cache "
             f"({still_missing[:5]}{'...' if len(still_missing) > 5 else ''}). "
             "Check KECK_OBSERVER_* credentials, network access to the Keck calibrations "
-            "API, and that KOA_CALIBRATION_CACHE is writable."
+            "API, and that KOA_CALIBRATION_CACHE is writable.",
         )
     return summary
+
 
 def _koa_cache_fit_count(cache_dir: str | os.PathLike[str]) -> int:
     root = os.path.join(str(cache_dir), "calibrations")
@@ -306,7 +293,6 @@ def _koa_cache_has_db(cache_dir: str | os.PathLike[str]) -> bool:
 
 def _discover_koa_cache_sources(
     dest: str,
-    *,
     extra: Sequence[str | os.PathLike[str]] | None = None,
 ) -> list[str]:
     """Candidate seed caches, richest first (by FITS count), excluding ``dest``."""
@@ -349,7 +335,6 @@ def _discover_koa_cache_sources(
 
 def seed_koa_calibration_cache(
     dest: str | os.PathLike[str] | None = None,
-    *,
     sources: Sequence[str | os.PathLike[str]] | None = None,
     min_fits: int = 1,
     force: bool = False,
@@ -385,7 +370,7 @@ def seed_koa_calibration_cache(
     ).strip()
     if not dest_path:
         raise ValueError(
-            "dest or KOA_CALIBRATION_CACHE must be set to seed a KOA cache."
+            "dest or KOA_CALIBRATION_CACHE must be set to seed a KOA cache.",
         )
     dest_path = os.path.abspath(os.path.expanduser(dest_path))
     os.makedirs(dest_path, exist_ok=True)
@@ -410,8 +395,7 @@ def seed_koa_calibration_cache(
         return result
     if not candidates:
         logger.warning(
-            "No KOA cache seed found for dest=%s (set HISPEC_KOA_CACHE_SEED "
-            "or pass sources=...).",
+            "No KOA cache seed found for dest=%s (set HISPEC_KOA_CACHE_SEED or pass sources=...).",
             dest_path,
         )
         return result
@@ -474,7 +458,6 @@ def _is_recoverable_remote_error(exc: BaseException) -> bool:
 
 def ensure_koa_calibrations(
     spectrograph: str = "BSPEC",
-    *,
     cache_dir: str | os.PathLike[str] | None = None,
     seed_sources: Sequence[str | os.PathLike[str]] | None = None,
     ignore_missing_cal_types: list[str] | tuple[str, ...] | None = None,
@@ -496,7 +479,7 @@ def ensure_koa_calibrations(
         os.environ["KOA_CALIBRATION_CACHE"] = cache_path
     elif not (os.environ.get("KOA_CALIBRATION_CACHE") or "").strip():
         raise ValueError(
-            "KOA_CALIBRATION_CACHE is unset; pass cache_dir= or set the env var."
+            "KOA_CALIBRATION_CACHE is unset; pass cache_dir= or set the env var.",
         )
 
     seed_info = seed_koa_calibration_cache(

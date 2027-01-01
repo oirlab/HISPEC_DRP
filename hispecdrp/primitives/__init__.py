@@ -26,11 +26,11 @@ from .telluric_correction import *
 # Registry of primitives
 _local_dict = locals()
 PRIMITIVE_REGISTER = {
-    name : _local_dict[name]
-    for name in _local_dict 
-        if isinstance(_local_dict[name], type)
-            and issubclass(_local_dict[name], BasePrimitive)
-            and _local_dict[name] not in (BasePrimitive,)
+    name: _local_dict[name]
+    for name in _local_dict
+    if isinstance(_local_dict[name], type)
+    and issubclass(_local_dict[name], BasePrimitive)
+    and _local_dict[name] not in (BasePrimitive,)
 }
 
 # Exclude the ``utils`` submodule from ``from hispecdrp.primitives import *``

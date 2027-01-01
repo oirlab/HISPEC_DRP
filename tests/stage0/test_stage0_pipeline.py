@@ -1,39 +1,43 @@
-"""Tests for ``Stage0Pipeline`` end-to-end on synthetic ramps.
-"""
-from hispecdrp import Stage0Pipeline
+"""Tests for ``Stage0Pipeline`` end-to-end on synthetic ramps."""
+
 import numpy as np
+
+from hispecdrp import Stage0Pipeline
 from hispecdrp.datamodels.dqflags import DQ_FLAGS
+from hispecdrp.simulations.simulate_cals import make_stage0_cals
+from tests.test_utils import make_ramp_model
 
-from tests.utils import make_stage0_cals, make_ramp_model
 
-def test_stage0_pipeline(tmp_path):
+def test_stage0_pipeline():
+    """Checks that the stage 0 pipeline turns a noiseless ramp with a nonlinearity, a dark current and a jump into the injected rate, and that a row flagged DO_NOT_USE in the DQ cal stays flagged. The reference pixel correction is skipped."""
     np.random.seed(12345)
 
     # --- Define parameters for the simulated ramp ---
     max_slope = 50  # e-/s
     readtime = 1.7  # seconds
-    n_reads = 10
+    Nreads = 10
     read_noise = 20.0
     gain = 1.0
     bias = 1000.0
     dark_current = 10.0  # e-/s
     kTC_noise = 1.0
-    shape = (10, 10) # size of the detector
+    Nrows, Ncols = 10, 10
 
     # --- Non-linearity and its inverse polynomial coefficients ---
-    
+
     # Create an ideal ramp
-    ideal_ramp = np.linspace(0, 1.5*np.iinfo(np.uint16).max, 1001, endpoint=True)
+    ideal_ramp = np.linspace(0, 1.5 * np.iinfo(np.uint16).max, 1001, endpoint=True)
 
     # Polynomial coeffs such that read_out = P(read_true)
-    nonlin_coeffs_inject = np.array([-1e-6, 1, 0]) # c2, c1, c0
+    nonlin_coeffs_inject = np.array([-1e-6, 1, 0])  # c2, c1, c0
     ramp_nonlinear = np.polyval(nonlin_coeffs_inject, ideal_ramp)
 
     # Polynomial coeffs such that read_true = P(read_out)
     nonlin_coeffs_correct = np.polyfit(ramp_nonlinear, ideal_ramp, 5)
 
     cals = make_stage0_cals(
-        shape=shape,
+        register=False,
+        shape=(Nrows, Ncols),
         nonlin_coeffs=nonlin_coeffs_correct,
         read_noise=read_noise,
         gain=gain,
@@ -44,20 +48,23 @@ def test_stage0_pipeline(tmp_path):
     )
 
     # Set one row to bad
-    cals['dq'].dq[5, :] |= DQ_FLAGS["DO_NOT_USE"]
+    cals["dq"].dq[5, :] |= DQ_FLAGS["DO_NOT_USE"]
 
     # --- Create a fake UTR cube ---
-    electron_rate_map = np.linspace(0, max_slope, shape[1], dtype=np.float32)[None, :] * np.ones((shape[0], 1), dtype=np.float32)
+    electron_rate_map = np.linspace(0, max_slope, Ncols, dtype=np.float32)[None, :] * np.ones(
+        (Nrows, 1),
+        dtype=np.float32,
+    )
 
     ramp_model = make_ramp_model(
         source=electron_rate_map,
-        gain=cals['gain'].gain,
-        bias=cals['bias'].bias,
-        kTC_noise=cals['bias'].ktc,
+        gain=gain,
+        bias=1000,
+        kTC_noise=kTC_noise,
         nonlin_coeffs=nonlin_coeffs_inject,
-        dark=cals['dark'].rate,
-        flat=cals['detflat'].flat,
-        n_reads=n_reads,
+        dark=dark_current,
+        flat=1.0,
+        n_reads=Nreads,
         readtime=readtime,
         poisson_noise=False,
         read_noise=0,
@@ -65,42 +72,50 @@ def test_stage0_pipeline(tmp_path):
         clip_ramps=True,
     )
 
-    #adding a jump
-    ramp_model.data[4::, :, 0:shape[1]//2] += 1000
-    ramp_model.meta.filename = "simulated_ramp.fits"
+    # Add a jump of 1000 DN from read 4 on in the left half of the columns.
+    ramp_model.data[4:, :, : Ncols // 2] += 1000
 
     # Setup and call the stage 0 pipeline
     primitives = {
-        'dq_init': {
-            'dq': cals['dq'],
+        "dq_init": {
+            "dq": cals["dq"],
         },
-        'saturation_check': {
-            'saturation': cals['saturation'],
+        "saturation_check": {
+            "saturation": cals["saturation"],
         },
-        'bias_sub': {
-            'bias': cals['bias'],
+        "bias_sub": {
+            "bias": cals["bias"],
         },
-        'nonlin_corr': {
-            'nonlin': cals['nonlin'],
+        "nonlin_corr": {
+            "nonlin": cals["nonlin"],
         },
-        'jump_detec': {
-            'rn': cals['rn'],
-            'gain': cals['gain'],
+        "jump_detec": {
+            "rn": cals["rn"],
+            "gain": cals["gain"],
         },
-        'ramp_fit': {
-            'rn': cals['rn'],
-            'gain': cals['gain'],
+        "ramp_fit": {
+            "rn": cals["rn"],
+            "gain": cals["gain"],
         },
-        'dark_sub' : {
-            'dark': cals['dark'],
+        "dark_sub": {
+            "dark": cals["dark"],
         },
-        'gain_corr' : {
-            'gain': cals['gain'],
+        "gain_corr": {
+            "gain": cals["gain"],
         },
-        'detflat_corr' : {
-            'detflat': cals['detflat'],
-        }
+        "detflat_corr": {
+            "detflat": cals["detflat"],
+        },
     }
-    model_result = Stage0Pipeline.call(ramp_model, primitives=primitives, output_dir=tmp_path)
-    where_good = np.where(~(model_result.dq & np.full(shape, DQ_FLAGS["DO_NOT_USE"])).astype(bool))
-    np.testing.assert_allclose(model_result.rate[where_good], electron_rate_map[where_good], rtol=1e-6, atol=1)
+    model_result = Stage0Pipeline.call(ramp_model, primitives=primitives, save_result=False)
+
+    # The row flagged in the DQ cal is still DO_NOT_USE in the L0 output.
+    assert np.all(model_result.dq[5] & DQ_FLAGS["DO_NOT_USE"])
+
+    where_good = (model_result.dq & DQ_FLAGS["DO_NOT_USE"]) == 0
+    np.testing.assert_allclose(
+        model_result.rate[where_good],
+        electron_rate_map[where_good],
+        rtol=1e-6,
+        atol=1,
+    )
